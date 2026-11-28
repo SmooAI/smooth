@@ -645,6 +645,8 @@ mod tests {
         let out = dir.path().join("out");
         store.restore(&key(2), &meta, &out, &roots).expect("restore");
         assert!(!fs::metadata(out.join("f")).expect("meta").permissions().readonly());
+        // Stored files are made read-only by mode bits, which only Unix has.
+        #[cfg(unix)]
         assert!(fs::metadata(store.object_dir(&key(2)).join("f0")).expect("meta").permissions().readonly());
         // Restoring over an existing file replaces it.
         store.restore(&key(2), &meta, &out, &roots).expect("restore again");
