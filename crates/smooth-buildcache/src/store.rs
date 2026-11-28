@@ -460,9 +460,12 @@ fn restore_file(object_dir: &Path, file: &StoredFile, dest: &Path, roots: &Roots
             clone_or_copy(&blob, &tmp)?;
         }
         set_mode(&tmp, file.exec, false);
-        // Now, not the store's time: Cargo compares output mtimes to decide
-        // whether dependents are stale.
-        OpenOptions::new().write(true).open(&tmp)?.set_modified(SystemTime::now())?;
+        if !file.templated {
+            // A clone keeps the store's time. Cargo compares output mtimes to
+            // decide whether dependents are stale, so it has to be now. (A
+            // templated file was just written and already is.)
+            OpenOptions::new().write(true).open(&tmp)?.set_modified(filesystem_now(&tmp))?;
+        }
         fs::rename(&tmp, dest)?;
         Ok(())
     })();
@@ -474,6 +477,20 @@ fn restore_file(object_dir: &Path, file: &StoredFile, dest: &Path, roots: &Roots
         set_memo(dest, hash);
     }
     Ok(())
+}
+
+/// The time the filesystem would stamp on a file written now, read off a
+/// scratch file beside `near`.
+///
+/// Not [`SystemTime::now`]: Linux stamps files from a coarser clock that can
+/// trail it by milliseconds. A restored input stamped with the precise clock
+/// could then look newer than the timestamp file Cargo creates a moment later,
+/// and Cargo would rebuild the unit on the next run.
+fn filesystem_now(near: &Path) -> SystemTime {
+    let probe = near.with_extension(format!("now{}", STAGE_SEQ.fetch_add(1, Ordering::Relaxed)));
+    let stamp = fs::write(&probe, b"").and_then(|()| fs::metadata(&probe)?.modified());
+    let _ = fs::remove_file(&probe);
+    stamp.unwrap_or_else(|_| SystemTime::now())
 }
 
 /// Clone `from` to `to` (which must not exist), copying where the filesystem
@@ -648,6 +665,13 @@ mod tests {
         // Stored files are made read-only by mode bits, which only Unix has.
         #[cfg(unix)]
         assert!(fs::metadata(store.object_dir(&key(2)).join("f0")).expect("meta").permissions().readonly());
+        // Stamped by the filesystem's clock: never newer than a file created
+        // afterwards (Cargo's timestamp file, on Linux's coarse clock).
+        let later = dir.path().join("later");
+        fs::write(&later, b"").expect("write");
+        let mtime = |p: &Path| fs::metadata(p).expect("meta").modified().expect("mtime");
+        assert!(mtime(&out.join("f")) <= mtime(&later));
+        assert_eq!(fs::read_dir(&out).expect("list").count(), 1, "no scratch file left behind");
         // Restoring over an existing file replaces it.
         store.restore(&key(2), &meta, &out, &roots).expect("restore again");
     }
