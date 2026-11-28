@@ -770,6 +770,12 @@ mod tests {
         let other = OpenOptions::new().write(true).open(store.root().join("locks").join(key(5))).expect("open");
         assert!(other.try_lock().is_err());
         drop(held);
-        assert!(other.try_lock().is_ok());
+        // A process another test is spawning holds a copy of the descriptor
+        // (and so the lock) between its fork and its exec: give it a moment.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while other.try_lock().is_err() {
+            assert!(std::time::Instant::now() < deadline, "the lock was never released");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

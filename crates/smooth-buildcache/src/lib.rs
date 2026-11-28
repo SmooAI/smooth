@@ -3,8 +3,8 @@
 //! Cargo stays the build's planner and executor. `th` is its `RUSTC_WRAPPER`:
 //! each cacheable `rustc` call is keyed by everything it reads and its outputs
 //! are kept once per machine in a content-addressed [`store`], then cloned into
-//! whichever target directory asks next. Build scripts of registry packages are
-//! replaced by a `th` shim ([`script`]) that caches their runs the same way.
+//! whichever target directory asks next. Build scripts of registry packages get
+//! a stand-in ([`script`]) that caches their runs the same way.
 //!
 //! The rule throughout: an input that cannot be accounted for means the real
 //! tool runs. Nothing is ever guessed into a hit.
@@ -34,12 +34,14 @@ pub const ENV_RUN: &str = "TH_BUILDCACHE_RUN";
 pub const ENV_LINKER: &str = "TH_BUILDCACHE_LINKER";
 /// `0` turns build-script run caching off.
 pub const ENV_SCRIPTS: &str = "TH_BUILDCACHE_SCRIPTS";
-/// The `th` binary to leave in place of a build script.
-pub const ENV_TH: &str = "TH_BUILDCACHE_TH";
+/// The `th-build-script` link a build script's stand-in hands its run to.
+pub const ENV_SHIM: &str = "TH_BUILDCACHE_SHIM";
 
 /// The name `th` is invoked under when it is the rustc wrapper.
 pub const WRAPPER_NAME: &str = "th-rustc";
-/// The suffix of the real build script kept beside its shim.
+/// The name `th` is invoked under to run a build script through the cache.
+pub const SCRIPT_NAME: &str = "th-build-script";
+/// The suffix of the real build script kept beside its stand-in.
 pub const REAL_SUFFIX: &str = ".th-real";
 
 /// What `th` is being asked to be, judged by the name it was started under.
@@ -47,7 +49,7 @@ pub const REAL_SUFFIX: &str = ".th-real";
 pub enum Role {
     /// Cargo's `RUSTC_WRAPPER`.
     Rustc,
-    /// A build script's stand-in.
+    /// Running a build script on behalf of its stand-in.
     BuildScript,
 }
 
@@ -60,7 +62,7 @@ pub fn role_for(argv0: &OsStr) -> Option<Role> {
     let name = name.strip_suffix(".exe").unwrap_or(name);
     if name == WRAPPER_NAME {
         Some(Role::Rustc)
-    } else if name.starts_with("build-script-") || name.starts_with("build_script_") {
+    } else if name == SCRIPT_NAME {
         Some(Role::BuildScript)
     } else {
         None
@@ -73,7 +75,6 @@ pub struct Ctx {
     pub run_log: Option<PathBuf>,
     pub linker_id: String,
     pub scripts: bool,
-    pub th_exe: Option<PathBuf>,
 }
 
 impl Ctx {
@@ -87,7 +88,6 @@ impl Ctx {
             run_log: std::env::var_os(ENV_RUN).filter(|p| !p.is_empty()).map(PathBuf::from),
             linker_id: std::env::var(ENV_LINKER).unwrap_or_default(),
             scripts: std::env::var(ENV_SCRIPTS).map_or(true, |v| v != "0"),
-            th_exe: std::env::var_os(ENV_TH).filter(|p| !p.is_empty()).map(PathBuf::from),
         })
     }
 
@@ -121,9 +121,10 @@ mod tests {
         for (argv0, role) in [
             ("/store/bin/abc/th-rustc", Some(Role::Rustc)),
             ("th-rustc.exe", Some(Role::Rustc)),
-            ("/t/debug/build/libc-1/build-script-build", Some(Role::BuildScript)),
-            ("/t/debug/build/libc-1/build_script_build-f6573390390f0fc6", Some(Role::BuildScript)),
-            ("/t/debug/build/x-1/build_script_main-00", Some(Role::BuildScript)),
+            ("/store/bin/abc/th-build-script", Some(Role::BuildScript)),
+            ("th-build-script.exe", Some(Role::BuildScript)),
+            // A build script itself is never `th`.
+            ("/t/debug/build/libc-1/build-script-build", None),
             ("/usr/local/bin/th", None),
             ("smoo", None),
             ("/th-rustc/th", None),

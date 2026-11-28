@@ -15,7 +15,8 @@ name = "smooth_buildcache"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-blake3 = "1"
+# `pure`: no C or assembly, so every cross target builds without a C toolchain.
+blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
 memchr = "2"
 # Safe clonefile (APFS) / FICLONE (Btrfs, XFS) with a copy fallback; the workspace forbids unsafe.
 reflink-copy = "0.1"

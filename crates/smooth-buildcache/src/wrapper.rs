@@ -19,7 +19,7 @@ use anyhow::{bail, Context, Result};
 use crate::args::{self, Parsed};
 use crate::hash::{file_hash, file_hash_memo, normalized_file_hash, tree_hash, Hasher};
 use crate::runlog::{Event, Outcome};
-use crate::store::{clone_or_copy, Entry, ObjectMeta};
+use crate::store::{Entry, ObjectMeta};
 use crate::template::{path_bytes, Roots};
 use crate::{depinfo, exit_code, toolchain, Ctx, REAL_SUFFIX, SCHEMA};
 
@@ -450,14 +450,14 @@ fn cargo_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
 }
 
-/// Leave `th` where a registry package's build script was just built, keeping
-/// the real one beside it, so the script's *run* goes through the cache too
-/// (see [`crate::script`]). Failure leaves the real script in place.
+/// Leave a stand-in where a registry package's build script was just built,
+/// keeping the real one beside it, so the script's *run* goes through the cache
+/// too (see [`crate::script`]). Failure leaves the real script in place.
 fn install_shim(ctx: &Ctx, unit: &Unit) {
-    if !cfg!(unix) || !ctx.scripts || !unit.parsed.is_build_script() {
+    if !ctx.scripts || !unit.parsed.is_build_script() {
         return;
     }
-    let (Some(th), Some(home)) = (&ctx.th_exe, cargo_home()) else { return };
+    let Some(home) = cargo_home() else { return };
     if !is_immutable_source(&unit.cwd.join(&unit.parsed.input), &home) {
         return;
     }
@@ -466,10 +466,26 @@ fn install_shim(ctx: &Ctx, unit: &Unit) {
     if fs::rename(&script, &real).is_err() {
         return;
     }
-    if clone_or_copy(th, &script).is_err() {
+    if write_stand_in(&script).is_err() {
         let _ = fs::remove_file(&script);
         let _ = fs::rename(&real, &script);
     }
+}
+
+#[cfg(unix)]
+fn write_stand_in(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, crate::script::STAND_IN)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+}
+
+/// The stand-in is a shell script: build-script run caching is Unix only.
+#[cfg(not(unix))]
+fn write_stand_in(_path: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "no build-script stand-in on this platform",
+    ))
 }
 
 #[cfg(test)]
@@ -593,14 +609,13 @@ mod tests {
             run_log: None,
             linker_id: String::new(),
             scripts: false,
-            th_exe: None,
         };
         let roots = Roots::new(&dir.path().join("target"));
         let src = dir.path().join("lib.rs");
         fs::write(&src, "one").expect("write");
         assert_eq!(lookup(&ctx, "k", &roots, dir.path()).expect_err("empty"), "new");
 
-        let mut stage = ctx.store.stage("rustc", "x").expect("stage");
+        let stage = ctx.store.stage("rustc", "x").expect("stage");
         stage.add_stream("stderr", b"", &roots).expect("stream");
         ctx.store.publish("obj-one", stage).expect("publish");
         let entry = |object: &str, env: Option<&str>| Entry {

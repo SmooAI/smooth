@@ -2384,6 +2384,14 @@ slot within `run.max_wait_secs` is reported as **could not run (97)** and posts
 nothing, so CI runs that row. Remote checks do not queue here; the build box is
 another machine.
 
+### Rust build cache — `th cargo` (SMOODEV-4275)
+
+`th cargo <any cargo command>` runs Cargo with a machine-wide cache of compiled
+crates in front of the compiler, and builds into the checkout's own `target/`.
+`th cargo cache stats | explain [crate] | gc [--max-size N]` inspects and prunes
+the store. Settings: `buildcache.dir`, `buildcache.max_size`,
+`buildcache.target`. Full guide: [[Rust-Build-Cache]].
+
 ### Machine-wide check queue — `th ci-queue` (SMOODEV-3355)
 
 Runs a git-hook or CI check through a queue that every session on the machine

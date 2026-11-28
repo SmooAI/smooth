@@ -10,6 +10,8 @@
 //! directories. Nothing touches the network or the machine's real store.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test assertions")]
+#![allow(clippy::many_single_char_names, reason = "checkouts a, b, c of fixture f")]
+#![allow(clippy::literal_string_with_formatting_args, reason = "the fixture is Rust source containing format strings")]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -102,9 +104,9 @@ fn main() {
         write(
             &app.join("Cargo.toml"),
             &format!(
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\ndep = {{ path = {:?} }}\nmac = {{ path = {:?} }}\n",
-                sources.join("dep-1.0.0"),
-                sources.join("mac-1.0.0")
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\ndep = {{ path = \"{}\" }}\nmac = {{ path = \"{}\" }}\n",
+                sources.join("dep-1.0.0").display(),
+                sources.join("mac-1.0.0").display()
             ),
         );
         write(
@@ -156,7 +158,7 @@ fn main() {
     }
 
     fn script_runs(&self) -> usize {
-        fs::read_to_string(self.path("script-runs.log")).map(|t| t.lines().count()).unwrap_or(0)
+        fs::read_to_string(self.path("script-runs.log")).map_or(0, |t| t.lines().count())
     }
 }
 

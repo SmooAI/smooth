@@ -1,13 +1,15 @@
-//! `th` standing in for a build script, so the script's *run* is cached.
+//! Build-script runs through the cache.
 //!
-//! The rustc wrapper leaves `th` where a registry package's build script was
-//! built and keeps the real binary beside it (`<name>.th-real`). Cargo runs
-//! what it thinks is the script; this module keys the run on the real binary
-//! and the environment Cargo gives build scripts, and on a hit restores
-//! `OUT_DIR` and replays the script's output instead of running it.
+//! The rustc wrapper leaves a small shell stand-in ([`STAND_IN`]) where a
+//! registry package's build script was built and keeps the real binary beside
+//! it (`<name>.th-real`). Cargo runs what it thinks is the script. Inside a
+//! `th cargo` build the stand-in hands the run to `th-build-script <real>`,
+//! which keys it on the real binary and the environment Cargo gives build
+//! scripts, and on a hit restores `OUT_DIR` and replays the script's output
+//! instead of running it. Anywhere else the stand-in just runs the real script.
 //!
 //! A cached run is reused only while every `rerun-if-changed` path and
-//! `rerun-if-env-changed` variable the script declared is unchanged — the same
+//! `rerun-if-env-changed` variable the script declared is unchanged, the same
 //! evidence Cargo uses. A script that reads something it did not declare can
 //! be stale here exactly as it can be with Cargo.
 
@@ -79,41 +81,34 @@ fn is_keyed_env(name: &str) -> bool {
     KEYED_ENV.contains(&name) || KEYED_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-/// Run as a build script's stand-in: `argv[0]` is the path Cargo executed.
-/// Returns the exit code.
+/// What is left in place of a build script. It depends on nothing but
+/// `/bin/sh`: not on a particular `th`, and not on the store still existing.
+pub const STAND_IN: &str = r#"#!/bin/sh
+# th cargo build-script stand-in (ADR-013). The real script is beside this file.
+real="$0.th-real"
+if [ ! -f "$real" ]; then
+    for candidate in "${0%/*}"/*.th-real; do real="$candidate"; done
+fi
+if [ -n "${TH_BUILDCACHE_DIR:-}" ] && [ -x "${TH_BUILDCACHE_SHIM:-}" ]; then
+    exec "$TH_BUILDCACHE_SHIM" "$real" "$@"
+fi
+exec "$real" "$@"
+"#;
+
+/// Run a build script through the cache: `argv` is
+/// `[th-build-script, <real script>, <args…>]`. Returns the exit code.
 #[must_use]
 pub fn main(argv: &[OsString]) -> i32 {
-    let me = PathBuf::from(argv.first().cloned().unwrap_or_default());
-    let Some(real) = find_real(&me) else {
-        eprintln!(
-            "th: {} is a build-script stand-in but the real script (*{REAL_SUFFIX}) is missing beside it; run `cargo clean -p <package>` and rebuild",
-            me.display()
-        );
+    let Some(real) = argv.get(1).map(PathBuf::from).filter(|p| p.is_file()) else {
+        eprintln!("th-build-script: expected the real build script as the first argument (the `*{REAL_SUFFIX}` file beside a stand-in); `cargo clean -p <package>` rebuilds a broken one");
         return 101;
     };
-    let rest = argv.get(1..).unwrap_or_default();
+    let rest = argv.get(2..).unwrap_or_default();
     let started = Instant::now();
     let Some(run) = Ctx::from_env().filter(|ctx| ctx.scripts).and_then(|ctx| Run::plan(ctx, &real)) else {
         return exec_real(&real, rest);
     };
     run.go(&real, rest, started)
-}
-
-/// The real script beside the stand-in at `me`: `<me>.th-real`, or, for the
-/// `build-script-<name>` hard link Cargo makes, the only `*.th-real` there.
-fn find_real(me: &Path) -> Option<PathBuf> {
-    let mut direct = me.as_os_str().to_owned();
-    direct.push(REAL_SUFFIX);
-    if Path::new(&direct).is_file() {
-        return Some(PathBuf::from(direct));
-    }
-    let mut found = fs::read_dir(me.parent()?)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.to_string_lossy().ends_with(REAL_SUFFIX));
-    let only = found.next()?;
-    found.next().is_none().then_some(only)
 }
 
 fn exec_real(real: &Path, args: &[OsString]) -> i32 {
@@ -418,22 +413,49 @@ mod tests {
         assert_eq!(Directives::parse(b""), Directives::default());
     }
 
+    #[cfg(unix)]
     #[test]
-    fn the_real_script_is_found_beside_either_name() {
+    fn the_stand_in_runs_the_real_script_or_hands_it_to_th() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("tempdir");
-        let shim = dir.path().join("build_script_build-abc");
+        let exe = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, body).expect("write");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
+            path
+        };
+        exe(&format!("build_script_build-abc{REAL_SUFFIX}"), "#!/bin/sh\necho real \"$@\"\n");
+        let stand_in = exe("build_script_build-abc", STAND_IN);
+        // Cargo runs the script through a hard link with another name.
         let link = dir.path().join("build-script-build");
-        fs::write(&shim, "").expect("write");
-        fs::write(&link, "").expect("write");
-        assert_eq!(find_real(&shim), None);
-        assert_eq!(find_real(&link), None);
+        fs::hard_link(&stand_in, &link).expect("link");
+        let shim = exe("th-build-script", "#!/bin/sh\necho cached \"$@\"\n");
+        let run = |path: &Path, env: &[(&str, &Path)]| {
+            let mut cmd = Command::new(path);
+            cmd.arg("x").env_remove(crate::ENV_DIR).env_remove(crate::ENV_SHIM);
+            for (name, value) in env {
+                cmd.env(name, value);
+            }
+            String::from_utf8(cmd.output().expect("run").stdout).expect("utf8").trim().to_string()
+        };
         let real = dir.path().join(format!("build_script_build-abc{REAL_SUFFIX}"));
-        fs::write(&real, "").expect("write");
-        assert_eq!(find_real(&shim).as_deref(), Some(real.as_path()));
-        assert_eq!(find_real(&link).as_deref(), Some(real.as_path()));
-        // Two candidates and no exact match: refuse to guess.
-        fs::write(dir.path().join(format!("build_script_build-def{REAL_SUFFIX}")), "").expect("write");
-        assert_eq!(find_real(&link), None);
-        assert_eq!(find_real(&shim).as_deref(), Some(real.as_path()));
+        for path in [&stand_in, &link] {
+            assert_eq!(run(path, &[]), "real x", "plain cargo");
+            assert_eq!(
+                run(path, &[(crate::ENV_DIR, dir.path()), (crate::ENV_SHIM, &shim)]),
+                format!("cached {} x", real.display())
+            );
+            // A store whose `th` is gone must not break the build.
+            assert_eq!(
+                run(path, &[(crate::ENV_DIR, dir.path()), (crate::ENV_SHIM, &dir.path().join("gone"))]),
+                "real x"
+            );
+        }
+    }
+
+    #[test]
+    fn main_refuses_a_missing_script() {
+        assert_eq!(main(&[OsString::from("th-build-script")]), 101);
+        assert_eq!(main(&[OsString::from("th-build-script"), OsString::from("/no/such/script.th-real")]), 101);
     }
 }

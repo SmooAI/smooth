@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use crate::hash::Hasher;
 use crate::runlog::{self, Summary};
 use crate::store::{clone_or_copy, now_secs, GcReport, Store, GC_GRACE};
-use crate::{toolchain, ENV_DIR, ENV_LINKER, ENV_RUN, ENV_SCRIPTS, ENV_TH, WRAPPER_NAME};
+use crate::{toolchain, ENV_DIR, ENV_LINKER, ENV_RUN, ENV_SCRIPTS, ENV_SHIM, SCRIPT_NAME, WRAPPER_NAME};
 
 /// The default size cap: 100 GiB.
 pub const DEFAULT_MAX_BYTES: u64 = 100 * 1024 * 1024 * 1024;
@@ -45,7 +45,7 @@ pub struct Prepared {
 /// When the store cannot be opened or the wrapper cannot be installed.
 pub fn prepare(config: &Config, th_exe: &Path) -> Result<Prepared> {
     let store = Store::open(&config.dir)?;
-    let (th, wrapper) = install_wrapper(&store, th_exe)?;
+    let (wrapper, shim) = install_wrapper(&store, th_exe)?;
     let run_log = store.root().join("runs").join(format!("{}-{}.jsonl", now_secs(), std::process::id()));
     let env = vec![
         ("RUSTC_WRAPPER", wrapper.into_os_string()),
@@ -53,16 +53,15 @@ pub fn prepare(config: &Config, th_exe: &Path) -> Result<Prepared> {
         (ENV_RUN, run_log.clone().into_os_string()),
         (ENV_LINKER, toolchain::linker_identity().into()),
         (ENV_SCRIPTS, if config.scripts { "1" } else { "0" }.into()),
-        (ENV_TH, th.into_os_string()),
+        (ENV_SHIM, shim.into_os_string()),
     ];
     Ok(Prepared { store, run_log, env })
 }
 
 /// Keep a copy of this `th` inside the store, with the wrapper name beside it.
 ///
-/// The copy lives on the store's volume, so leaving it in place of a build
-/// script is a clone, not a copy of the whole binary, and a build keeps working
-/// while `th` itself is being upgraded. Returns `(th, th-rustc)`.
+/// A private copy means a build keeps working while `th` itself is being
+/// upgraded or rebuilt. Returns `(th-rustc, th-build-script)`.
 fn install_wrapper(store: &Store, th_exe: &Path) -> Result<(PathBuf, PathBuf)> {
     let real = th_exe.canonicalize().with_context(|| format!("resolve {}", th_exe.display()))?;
     let meta = fs::metadata(&real)?;
@@ -81,13 +80,17 @@ fn install_wrapper(store: &Store, th_exe: &Path) -> Result<(PathBuf, PathBuf)> {
     let exe_suffix = std::env::consts::EXE_SUFFIX;
     let th = dir.join(format!("th{exe_suffix}"));
     let wrapper = dir.join(format!("{WRAPPER_NAME}{exe_suffix}"));
-    if !(th.is_file() && wrapper.exists()) {
+    let shim = dir.join(format!("{SCRIPT_NAME}{exe_suffix}"));
+    if !(th.is_file() && wrapper.exists() && shim.exists()) {
+        // (Also replaces a directory an interrupted or older install left incomplete.)
+        let _ = fs::remove_dir_all(&dir);
         let staging = store.root().join("tmp").join(format!("bin-{}-{}", std::process::id(), &id[..16]));
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging)?;
         let staged_th = staging.join(format!("th{exe_suffix}"));
         clone_or_copy(&real, &staged_th).with_context(|| format!("copy {} into the store", real.display()))?;
         link_wrapper(&staged_th, &staging.join(format!("{WRAPPER_NAME}{exe_suffix}")))?;
+        link_wrapper(&staged_th, &staging.join(format!("{SCRIPT_NAME}{exe_suffix}")))?;
         if fs::rename(&staging, &dir).is_err() {
             // Another build installed the same one first.
             let _ = fs::remove_dir_all(&staging);
@@ -108,7 +111,7 @@ fn install_wrapper(store: &Store, th_exe: &Path) -> Result<(PathBuf, PathBuf)> {
             let _ = fs::remove_dir_all(&other);
         }
     }
-    Ok((th, wrapper))
+    Ok((wrapper, shim))
 }
 
 fn link_wrapper(th: &Path, wrapper: &Path) -> Result<()> {
@@ -399,7 +402,8 @@ mod tests {
         let wrapper = get("RUSTC_WRAPPER");
         assert_eq!(wrapper.file_stem().and_then(|s| s.to_str()), Some(WRAPPER_NAME));
         assert_eq!(fs::read(&wrapper).expect("read through the link"), b"#!/bin/sh\n");
-        assert_eq!(fs::read(get(ENV_TH)).expect("read"), b"#!/bin/sh\n");
+        assert_eq!(fs::read(get(ENV_SHIM)).expect("read"), b"#!/bin/sh\n");
+        assert_eq!(get(ENV_SHIM).file_stem().and_then(|s| s.to_str()), Some(SCRIPT_NAME));
         assert_eq!(get(ENV_DIR), config.dir);
         // Idempotent: a second build reuses the same copy.
         let again = prepare(&config, &exe).expect("prepare again");

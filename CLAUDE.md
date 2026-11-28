@@ -30,6 +30,7 @@ Smooth is the Smoo AI CLI and orchestration platform — a **single Rust binary*
 | `smooth-diver`      | Pearl lifecycle manager + Jira sync                                                       |
 | `smooth-flow`       | SmoothFlow engine: sessions under tmux, PTY streaming, supervision, fan-out               |
 | `smooth-tmux`       | tmux driver (drives Claude Code for `th claude`)                                          |
+| `smooth-buildcache` | `th cargo`: machine-wide Rust build cache (rustc wrapper + store), ADR-013                |
 | `smooth-api-client` | Generated api.smoo.ai client + auth wrapper                                               |
 | `smooth-web`        | Embedded Vite SPA (`web/`, React + TS) via rust-embed                                     |
 
@@ -41,6 +42,7 @@ Also: `apps/smoothflow/` (macOS SmoothFlow app), `rustfmt.toml` (160 width), `in
 
 - Everything that talks to smoo.ai lives under **`smoo <resource> <verb>`** (= `th smoo …`). `smoo auth` is the ONE identity surface; sessions live in `~/.config/smooth/auth/`. Provider (LLM) creds are separate: `~/.smooth/providers.json`.
 - `th attest <check>… | --all` — run the repo's `scripts/ci/<name>.sh` and credit passes as `ci-attest/<check>` statuses. Run it **instead of `git push`**.
+- `th cargo <any cargo command>` — Cargo through the machine-wide build cache, into this checkout's own `target/`; `th cargo cache stats|explain|gc`. Guide: [`docs/Engineering/Rust-Build-Cache.md`](docs/Engineering/Rust-Build-Cache.md).
 - `th ci-queue run --lock cargo -- <cmd…>` — run heavy checks through the machine-wide queue (exit 75 = no slot).
 - `th harness enable claude-code|codex|opencode|cursor|all` (idempotent; doubles as update) · `th pkg install <source>` · `th settings list|set` (NOT `th config`, which is `smoo config`).
 - `th jira sync [--dry-run] [--pull] [--push]` — reconcile-only by default.

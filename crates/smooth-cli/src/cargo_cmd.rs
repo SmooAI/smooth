@@ -121,7 +121,7 @@ fn build(config: &Config, args: &[OsString]) -> Result<i32> {
     if let Some(target) = &target {
         cargo.env("CARGO_TARGET_DIR", target);
     }
-    if let Some(target) = target.as_deref().or(env_target.as_deref().map(Path::new)) {
+    if let Some(target) = target.as_deref().or_else(|| env_target.as_deref().map(Path::new)) {
         if driver::same_volume(target, &config.dir) == Some(false) {
             eprintln!(
                 "th cache: the store ({}) and the target directory ({}) are on different volumes, so restores copy instead of clone. Fix: th settings set buildcache.dir <a directory on the checkout's volume>",

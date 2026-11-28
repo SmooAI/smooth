@@ -26,6 +26,7 @@ smooth/
 │   ├── smooth-diver/        # Library — pearl lifecycle manager + Jira sync
 │   ├── smooth-flow/         # Library — SmoothFlow engine: sessions under tmux, PTY streaming, supervision, fan-out
 │   ├── smooth-tmux/         # Library — tmux driver (drives Claude Code for `th claude`)
+│   ├── smooth-buildcache/   # Library — `th cargo`: machine-wide Rust build cache (rustc wrapper + store)
 │   ├── smooth-api-client/   # Library — generated api.smoo.ai client + auth wrapper
 │   └── smooth-web/          # Library — embedded Vite SPA via rust-embed
 │       └── web/             # React + Vite source (TypeScript)
@@ -51,6 +52,7 @@ smooth/
 - **smooth-code** (`crates/smooth-code/`): `th code` — ratatui AI coding TUI: streaming chat, tool calls, file browser, git, sessions, model picker, extensions.
 - **smooth-diver** (`crates/smooth-diver/`): Pearl Diver — pearl lifecycle (create on dispatch, close on completion, sub-pearls, deps/labels/costs) plus the bidirectional Jira client.
 - **smooth-tmux** (`crates/smooth-tmux/`): dependency-light tmux driver (per-driver socket isolation, bracketed-paste send, full scrollback capture) — how `th claude` supervises Claude Code. Also carries `detect` (the Claude Code pane-state heuristics), shared by `th claude` and SmoothFlow.
+- **smooth-buildcache** (`crates/smooth-buildcache/`): the cache behind `th cargo` ([[../Decisions/ADR-013-th-cargo-build-cache]]). `th` runs as Cargo's `RUSTC_WRAPPER` (`wrapper`) and as a stand-in for registry build scripts (`script`); `args` decides which compiles are cacheable, `store` is the content-addressed object store (clone restore, per-key locks, LRU pruning), `driver` is what the command does around Cargo. Synchronous, no `unsafe`. See [[../Engineering/Rust-Build-Cache]].
 - **smooth-flow** (`crates/smooth-flow/`): **SmoothFlow** (epic th-6ac036). Agent/shell sessions run under one long-lived `tmux -L smooth-flow` server (they outlive the daemon), PTY bytes stream to attached clients via a `portable-pty` on `tmux attach`, Claude Code hooks drive state, a supervision tick resumes crashes / schedules usage-limit resumes / guards duplicate resumes, and fan-out races N worktrees. SQLite at `~/.smooth/flow.db`. Hosted by smooth-daemon (`/api/flow/*`); `th flow` is the CLI. See [`docs/Architecture/SmoothFlow.md`](../Architecture/SmoothFlow.md).
 - **smooth-api-client** (`crates/smooth-api-client/`): api.smoo.ai client generated at build time by progenitor from `openapi.json`, plus the auth wrapper (token store, bearer middleware, refresh-on-401).
 - **smooth-web** (`crates/smooth-web/`): rust-embed serves the compiled Vite SPA. On a WebSocket reconnect the chat (`web/src/operator.ts`) re-binds the conversation on screen (`create_conversation_session` with its `conversationId`) and reloads its history before the composer re-enables — it used to open a fresh conversation and silently send the next message there (SMOODEV-3708). An image-only send goes out with the message `(image attached)`, because the engine rejects an empty one.
