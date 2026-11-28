@@ -13,6 +13,7 @@ mod boot_ui;
 /// macOS calendar setup driven by `th doctor --setup-calendar` (pearl th-94cc4a).
 #[cfg(target_os = "macos")]
 mod calendar_setup;
+mod cargo_cmd;
 // Chrome talks to its native host over a Unix socket; `th chrome install` is macOS/Linux only.
 #[cfg(unix)]
 mod chrome;
@@ -143,6 +144,23 @@ enum Commands {
     /// longer while memory, swap, load or disk is under pressure, and runs at
     /// `nice` priority. `th ci-queue status` shows who is running and waiting
     /// (SMOODEV-3355).
+    /// Run Cargo through the machine-wide build cache.
+    ///
+    /// `th cargo build`, `th cargo test -p x`, `th cargo clippy`: any Cargo
+    /// command, unchanged. Cargo still plans and runs the build; `th` sits in
+    /// front of each `rustc` call and restores a compiled dependency from one
+    /// store shared by every checkout on the machine instead of compiling it
+    /// again. Each checkout builds into its own `target/`, so builds in two
+    /// worktrees no longer wait on one lock.
+    ///
+    /// `th cargo cache stats | explain [crate] | gc [--max-size N]` inspects
+    /// the store; `explain` says why each unit of the last build was restored,
+    /// compiled or not cacheable (ADR-016).
+    Cargo {
+        /// Arguments passed to Cargo verbatim (or `cache …`).
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     #[command(name = "ci-queue")]
     CiQueue {
         #[command(subcommand)]
@@ -2150,6 +2168,12 @@ fn smoo_argv(mut args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
 const MAIN_STACK_SIZE: usize = 8 * 1024 * 1024;
 
 fn main() -> Result<()> {
+    // ADR-016: as Cargo's rustc wrapper (`th-rustc`) or a build script's
+    // stand-in, `th` runs once per compile. Decide on the name alone, before
+    // the 8 MB thread and the tokio runtime exist.
+    if let Some(code) = cargo_cmd::dispatch_wrapper() {
+        std::process::exit(code);
+    }
     let runner = std::thread::Builder::new().name("main".into()).stack_size(MAIN_STACK_SIZE).spawn(|| {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -2376,6 +2400,7 @@ async fn run_main() -> Result<()> {
         Some(Commands::Cancel { bead_id }) => cmd_steer(&bead_id, "cancel", None).await,
         Some(Commands::Attest(args)) => attest::cmd(&args),
         Some(Commands::CiQueue { cmd }) => ci_queue::cmd(cmd),
+        Some(Commands::Cargo { args }) => cargo_cmd::cmd(&args),
         Some(Commands::Harness { cmd }) => harness::cmd(cmd).await,
         Some(Commands::Hooks { cmd }) => cmd_hooks(cmd),
         Some(Commands::Pkg { cmd }) => pkg::cmd(cmd),

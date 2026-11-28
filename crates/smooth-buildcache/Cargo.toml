@@ -1,0 +1,32 @@
+[package]
+name = "smooai-smooth-buildcache"
+# Internal crate — part of the `th` binary, not a public library.
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Smooth build cache — th as a rustc wrapper over a machine-wide content-addressed store (th cargo)"
+
+[lib]
+name = "smooth_buildcache"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# `pure`: no C or assembly, so every cross target builds without a C toolchain.
+blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
+memchr = "2"
+# Safe clonefile (APFS) / FICLONE (Btrfs, XFS) with a copy fallback; the workspace forbids unsafe.
+reflink-copy = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+# Content-hash memo on build outputs (validated by size + mtime).
+xattr = "1"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

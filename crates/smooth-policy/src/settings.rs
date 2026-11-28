@@ -126,6 +126,9 @@ pub const AUTO_MODES: &[&str] = &["bypass", "accept-edits", "ask", "deny"];
 /// budget, or hand off through `/th-clear`.
 pub const CONTEXT_RESETS: &[&str] = &["compact", "clear"];
 
+/// Allowed values of `buildcache.target`.
+const BUILDCACHE_TARGETS: &[&str] = &["worktree", "inherit"];
+
 /// Every setting `th settings` knows. Keep sorted by key; a test enforces it.
 ///
 /// Only user-facing toggles belong here. Internal path overrides
@@ -141,6 +144,37 @@ pub const REGISTRY: &[SettingDef] = &[
         description: "Big Smooth's permission gate mode: bypass (allow benign, deny-policy + Narc still block danger), accept-edits, ask, or deny",
         component: "daemon",
         apply: Apply::RestartBigSmooth,
+    },
+    // ADR-016: `th cargo`, the machine-wide Rust build cache.
+    SettingDef {
+        key: "buildcache.dir",
+        kind: Kind::String,
+        default: None,
+        default_note: "unset: ~/.smooth/buildcache",
+        env: "SMOOTH_BUILDCACHE_DIR",
+        description: "Where `th cargo` keeps compiled crates; put it on the same volume as your checkouts so a restore is a clone, not a copy",
+        component: "th",
+        apply: Apply::Immediate,
+    },
+    SettingDef {
+        key: "buildcache.max_size",
+        kind: Kind::String,
+        default: Some("100G"),
+        default_note: "",
+        env: "SMOOTH_BUILDCACHE_MAX_SIZE",
+        description: "Size cap for the `th cargo` store (bytes, or K/M/G/T); least recently used entries are pruned past it",
+        component: "th",
+        apply: Apply::Immediate,
+    },
+    SettingDef {
+        key: "buildcache.target",
+        kind: Kind::Enum(BUILDCACHE_TARGETS),
+        default: Some("worktree"),
+        default_note: "",
+        env: "SMOOTH_BUILDCACHE_TARGET",
+        description: "Where `th cargo` builds: worktree (each checkout's own target/, so builds do not queue on one lock) or inherit (whatever Cargo is configured with)",
+        component: "th",
+        apply: Apply::Immediate,
     },
     SettingDef {
         key: "cloud_memory",
