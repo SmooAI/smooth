@@ -25,7 +25,7 @@
 //! `~/.kube`, `~/.docker`, `~/.gnupg`, `~/.netrc`) — including the daemon's
 //! *own* secrets and state in `~/.smooth` (`providers.json`'s LLM key, the
 //! `auth/` JWT, the `operator-token` WS bearer, `operator-storage.db`,
-//! `schedules.db`), so a sandboxed tool can't exfil what drives it or schedule
+//! `schedules.db`, the credential `vault/`), so a sandboxed tool can't exfil what drives it or schedule
 //! itself a second turn.
 //!
 //! With a proxy configured ([`SandboxPolicy::with_proxy`]) an enforced sandbox
@@ -351,7 +351,8 @@ fn macos_profile(policy: &SandboxPolicy) -> String {
              \x20  (subpath \"{h}/.smooth/auth\")\n\
              \x20  (literal \"{h}/.smooth/operator-token\")\n\
              \x20  (regex #\"/\\.smooth/operator-storage\\.db\")\n\
-             \x20  (regex #\"/\\.smooth/schedules\\.db\"))\n"
+             \x20  (regex #\"/\\.smooth/schedules\\.db\")\n\
+             \x20  (subpath \"{h}/.smooth/vault\"))\n"
         );
         // Crown-jewel WRITE deny: even with writes allowed by default, a
         // hijacked shell must not overwrite credentials or plant persistence.
@@ -374,6 +375,7 @@ fn macos_profile(policy: &SandboxPolicy) -> String {
              \x20  (regex #\"/\\.smooth/operator-storage\\.db\")\n\
              \x20  (regex #\"/\\.smooth/schedules\\.db\")\n\
              \x20  (literal \"{h}/.smooth/settings.toml\")\n\
+             \x20  (subpath \"{h}/.smooth/vault\")\n\
              \x20  (subpath \"{h}/Library/LaunchAgents\"))\n"
         );
     }
@@ -697,6 +699,10 @@ mod tests {
             ] {
                 std::fs::write(smooth.join(name), sentinel).unwrap();
             }
+            // The vault (ADR-015): its files are encrypted, but a sandboxed
+            // shell has no business copying or deleting them.
+            std::fs::create_dir_all(smooth.join("vault/items")).unwrap();
+            std::fs::write(smooth.join("vault/vault.toml"), "SMOOTH_VAULT_SENTINEL_7b1e").unwrap();
 
             let ws = tempfile::tempdir().unwrap();
             let mut policy = enforced(ws.path().to_path_buf());
@@ -705,7 +711,9 @@ mod tests {
 
             let (_c, out) = run(
                 &policy,
-                &format!("cat '{s}/operator-token' '{s}/operator-storage.db' '{s}/schedules.db' '{s}/schedules.db-wal' 2>&1; echo DONE"),
+                &format!(
+                    "cat '{s}/operator-token' '{s}/operator-storage.db' '{s}/schedules.db' '{s}/schedules.db-wal' '{s}/vault/vault.toml' 2>&1; ls '{s}/vault' 2>&1; echo DONE"
+                ),
             )
             .await;
             assert!(out.contains("DONE"));
@@ -718,7 +726,9 @@ mod tests {
             // same primitive as the already-denied `~/Library/LaunchAgents`.
             let (_c2, out2) = run(
                 &policy,
-                &format!("echo pwned > '{s}/operator-token' 2>&1; echo pwned > '{s}/schedules.db' 2>&1; echo DONE"),
+                &format!(
+                    "echo pwned > '{s}/operator-token' 2>&1; echo pwned > '{s}/schedules.db' 2>&1; rm -rf '{s}/vault' 2>&1; echo x > '{s}/vault/items/planted.enc' 2>&1; echo DONE"
+                ),
             )
             .await;
             assert!(out2.contains("DONE"));
@@ -732,6 +742,12 @@ mod tests {
                 "SMOOTH_SCHEDULE_SENTINEL_7b1e",
                 "{out2}"
             );
+            assert_eq!(
+                std::fs::read_to_string(smooth.join("vault/vault.toml")).unwrap(),
+                "SMOOTH_VAULT_SENTINEL_7b1e",
+                "{out2}"
+            );
+            assert!(!smooth.join("vault/items/planted.enc").exists(), "{out2}");
         }
 
         /// th-f95ecf: `~/.smooth/settings.toml` holds `sandbox.enabled` itself,

@@ -18,6 +18,19 @@ Every tool call the operative makes passes two in-process hooks on its `ToolRegi
 
 `smooth-policy` TOML is still parsed by the operative, but only to log the intended network allowlist and phase and to feed Narc's surveillance context. **It no longer enforces anything** — the Wonk rule engine and the Goalie iptables/FUSE proxy that turned that policy into a kernel boundary were removed.
 
+## Credential vault (ADR-015)
+
+`th vault` stores logins, authenticator seeds, cards and addresses so an agent can use them without reading them. Full design: [ADR-015](../Decisions/ADR-015-smooth-vault.md).
+
+- **Guarantee:** no command, tool or API returns a stored secret. The model-visible view of an item is its title, sites, username and a card's last four digits.
+- **Entry:** a secret is typed at a masked prompt or piped on stdin. No flag accepts one, so none reaches argv or shell history.
+- **At rest:** one XChaCha20-Poly1305 file per item; the key is random and wrapped by an Argon2id key from the passphrase. A file moved onto another item, or in from another vault, fails authentication.
+- **Anti-phishing:** a login fills only on an exact origin it lists. No suffix or wildcard matching.
+- **Sandbox:** the opt-in kernel sandbox denies reads and writes under `~/.smooth/vault`. A vault relocated with `vault.path` relies on its encryption alone.
+- **Not covered:** a hostile process already running as the user.
+
+Shipped so far: the store and the offline `th vault` commands. Filling a tab (daemon broker, Touch ID and phone approval, extension sealing) lands in later phases of SMOODEV-4276; until then no agent surface can reach the vault.
+
 ## What was removed (July 2026, `th-f4a801`)
 
 - Per-task **microsandbox microVM** — hardware isolation around the agent.

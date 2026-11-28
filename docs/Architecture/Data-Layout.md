@@ -38,6 +38,7 @@ text; queries compare against a Rust `Utc::now()` literal, never SQLite `now`.
 - `mail.db` — Agent mail + the agent roster (SQLite; `$SMOOTH_MAIL_DB` overrides). Machine-level on purpose — see [ADR-010](../Decisions/ADR-010-centralized-agent-mail.md)
 - `agent-sessions/<session_id>` — Handle each harness session registered under (written by the smooth-agent SessionStart hook, rewritten by `th agent claim`/`rename`)
 - `audit/` — Rotating tool usage logs per actor
+- `vault/` — The credential vault ([ADR-015](../Decisions/ADR-015-smooth-vault.md)): `vault.toml` (format, Argon2id parameters, salt, the wrapped vault key; no plaintext secret) and `items/<uuid>.enc` (one encrypted item each). Relocatable with `th settings set vault.path <dir>`, so it can live in a Dropbox, Google Drive or iCloud Drive folder. Files are `0600`, the folder `0700`, and the opt-in kernel sandbox denies reads and writes of the default location.
 - `providers.json` — LLM credentials
 - `auth/` — **legacy** Smoo AI session tree (pre-SMOODEV-1739). Live sessions moved to `~/.config/smooth/auth/` (see §1a); these files remain only as a migration backup.
 - `mcp.toml` — MCP server configs (see `docs/extending.md`)

@@ -218,18 +218,19 @@ th settings path [--json]
 th settings ai                       # the generated guide, for handing to an agent
 ```
 
-| Key                 | Type                                  | Default                  | Legacy env var             | Read by |
-| ------------------- | ------------------------------------- | ------------------------ | -------------------------- | ------- |
-| `auto_mode`         | enum: bypass, accept-edits, ask, deny | `bypass`                 | `SMOOTH_AUTO_MODE`         | daemon  |
-| `cloud_memory`      | bool                                  | `false`                  | `SMOOTH_CLOUD_MEMORY`      | daemon  |
-| `daemon.prefer_own` | bool                                  | `false`                  | `SMOOTH_PREFER_OWN_DAEMON` | th      |
-| `egress.allowlist`  | list                                  | unset (no egress proxy)  | `SMOOTH_EGRESS_ALLOWLIST`  | daemon  |
-| `fast_mode`         | bool                                  | `false`                  | `SMOOTH_FAST_MODE`         | daemon  |
-| `model`             | string                                | unset (routing decides)  | `SMOOTH_AGENT_MODEL`       | daemon  |
-| `relay.enabled`     | bool                                  | `true`                   | `SMOOTH_RELAY`             | daemon  |
-| `relay.url`         | string                                | `wss://relay.smoo.ai/ws` | `SMOOTH_RELAY_URL`         | daemon  |
-| `sandbox.enabled`   | bool                                  | `false`                  | `SMOOTH_SANDBOX`           | tools   |
-| `tailscale.serve`   | bool                                  | `true`                   | `SMOOTH_TAILSCALE_SERVE`   | daemon  |
+| Key                 | Type                                  | Default                   | Legacy env var             | Read by |
+| ------------------- | ------------------------------------- | ------------------------- | -------------------------- | ------- |
+| `auto_mode`         | enum: bypass, accept-edits, ask, deny | `bypass`                  | `SMOOTH_AUTO_MODE`         | daemon  |
+| `cloud_memory`      | bool                                  | `false`                   | `SMOOTH_CLOUD_MEMORY`      | daemon  |
+| `daemon.prefer_own` | bool                                  | `false`                   | `SMOOTH_PREFER_OWN_DAEMON` | th      |
+| `egress.allowlist`  | list                                  | unset (no egress proxy)   | `SMOOTH_EGRESS_ALLOWLIST`  | daemon  |
+| `fast_mode`         | bool                                  | `false`                   | `SMOOTH_FAST_MODE`         | daemon  |
+| `model`             | string                                | unset (routing decides)   | `SMOOTH_AGENT_MODEL`       | daemon  |
+| `relay.enabled`     | bool                                  | `true`                    | `SMOOTH_RELAY`             | daemon  |
+| `relay.url`         | string                                | `wss://relay.smoo.ai/ws`  | `SMOOTH_RELAY_URL`         | daemon  |
+| `sandbox.enabled`   | bool                                  | `false`                   | `SMOOTH_SANDBOX`           | tools   |
+| `tailscale.serve`   | bool                                  | `true`                    | `SMOOTH_TAILSCALE_SERVE`   | daemon  |
+| `vault.path`        | string                                | unset (`~/.smooth/vault`) | `SMOOTH_VAULT_PATH`        | th      |
 
 Every key except `daemon.prefer_own` is read when Big Smooth starts, so `set`
 ends with `restart Big Smooth to apply: th down && th up`. `daemon.prefer_own`
@@ -275,6 +276,54 @@ Rules worth knowing:
   `smooth_policy::settings::raw("x")` (it returns the env-var string shape, so
   the call site's parsing is unchanged), and add a test feeding the call
   site's pure core through `Resolver::new(env, SettingsFile::parse(..))`.
+
+### 1d-2. `th vault` — credentials an agent can use but never read (ADR-015)
+
+A local, encrypted vault for logins, authenticator (2FA) seeds, cards and
+addresses. It lives in `~/.smooth/vault/`, one encrypted file per item. Alias:
+`th vaults`. Design and threat model:
+[ADR-015](../Decisions/ADR-015-smooth-vault.md).
+
+```bash
+th vault init                          # create it; prompts for a passphrase (8+ characters)
+th vault status [--json]               # where it is and what it holds
+th vault add login --title GitHub --origin github.com --username you [--totp]
+th vault add card --title Visa --holder "Your Name" --exp 04/29 [--origin shop.example]
+th vault add address --title Home --line1 "1 Main St" --city Columbus --region OH --postal-code 43004 --country US
+th vault list [--kind login|card|address] [--json]
+th vault show <title|id>  [--json]
+th vault rm <title|id> --confirm       # without --confirm it only previews
+th vault import lastpass export.csv [--dry-run]
+th vault doctor [--fix]                # unreadable files and sync-conflict copies
+th vault passwd                        # change the passphrase
+th vault path
+```
+
+- **Secrets are never flags.** `add login` prompts for the password (and the
+  seed with `--totp`); `add card` prompts for the number and security code.
+  For scripts, `--stdin` reads them one per line in that order. The passphrase
+  is prompted for, or read with `--passphrase-file <path>`.
+- **Nothing prints a secret.** There is no reveal command. `list` and `show`
+  give the title, sites, username and a card's last four digits; `--json`
+  carries the same fields.
+- **Sites are exact.** `--origin github.com` means `https://github.com` and
+  nothing else: not `gist.github.com`, not `github.com.evil.test`. Repeat
+  `--origin` for each site a login is used on. A card or address with no
+  `--origin` may be offered on any site, always behind an approval.
+- **2FA seeds** take the base32 seed or the `otpauth://` link behind the QR
+  code. The seed is part of the login, so it syncs with it.
+- **Sync between machines:** `th settings set vault.path ~/Dropbox/smooth-vault`
+  (or a Google Drive / iCloud Drive / Syncthing folder) on each machine, and
+  use the same passphrase. If two machines edit one item while offline, the
+  provider leaves a conflict copy; `th vault doctor --fix` keeps the newer.
+- **LastPass:** export from Account Options → Advanced → Export, run
+  `import lastpass` (try `--dry-run` first; it needs no passphrase), then
+  delete the CSV, which is plaintext. Logins, 2FA seeds, cards and addresses
+  come across; other secure notes are listed as skipped.
+- **A lost passphrase cannot be recovered.**
+- **Not yet:** agents filling a tab from the vault. That needs the daemon
+  broker and approval (Touch ID, phone), which are later phases of
+  SMOODEV-4276.
 
 ### 1e. Who runs the daemon, and mixed versions (ADR-012)
 

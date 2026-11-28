@@ -295,6 +295,16 @@ pub const REGISTRY: &[SettingDef] = &[
         component: "daemon",
         apply: Apply::RestartBigSmooth,
     },
+    SettingDef {
+        key: "vault.path",
+        kind: Kind::String,
+        default: None,
+        default_note: "~/.smooth/vault",
+        env: "SMOOTH_VAULT_PATH",
+        description: "Folder holding the credential vault; point it inside Dropbox, Google Drive or iCloud Drive to sync the (encrypted) vault between machines",
+        component: "th",
+        apply: Apply::Immediate,
+    },
 ];
 
 /// Look up a registered key.

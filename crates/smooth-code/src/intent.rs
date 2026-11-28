@@ -459,10 +459,7 @@ pub fn looks_like_factual_shell_query(message: &str) -> bool {
     }
     // If the message contains "can you" + a shell verb, treat as
     // factual ("can you run git status", "can you show me the diff").
-    if lower.starts_with("can you ") {
-        return true;
-    }
-    false
+    lower.starts_with("can you ")
 }
 
 async fn classify_via_llm(message: &str) -> Option<Intent> {
