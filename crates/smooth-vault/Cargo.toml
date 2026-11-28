@@ -1,0 +1,39 @@
+[package]
+name = "smooai-smooth-vault"
+# Internal crate — part of the `th` binary, not a public library.
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Smooth Vault — local-first encrypted store for logins, TOTP seeds, cards and addresses an agent can use but never read (ADR-015)."
+
+[lib]
+name = "smooth_vault"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+thiserror.workspace = true
+tempfile.workspace = true
+dirs-next.workspace = true
+# ADR-015: standard constructions only. XChaCha20-Poly1305 per file (random
+# 192-bit nonce, so no counter to keep in sync across devices), Argon2id for
+# the passphrase. RustCrypto, pure Rust; `chacha20poly1305` is the same crate
+# the SmoothFlow relay encryption already uses.
+chacha20poly1305 = "0.10"
+argon2 = "0.5"
+# RFC 6238 one-time codes.
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+zeroize = "1"
+data-encoding = "2"
+# LastPass exports quote multi-line secure notes, which a line splitter mangles.
+csv = "1"
+url = "2"
+
+[lints]
+workspace = true

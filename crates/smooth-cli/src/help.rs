@@ -111,6 +111,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("doctor", "health check, auto-fix, guided setup"),
             ("install-prompt", "the prompt that sets th up from inside your coding agent (--copy)"),
             ("settings", "machine settings — sandbox, egress, model, relay, … (~/.smooth/settings.toml)"),
+            ("vault", "logins, 2FA seeds, cards and addresses an agent can use but never read"),
             ("service", "run Smooth as a background service"),
             ("audit", "tool-usage audit logs"),
             ("tailscale", "tailnet devices Smooth can see"),
@@ -229,6 +230,17 @@ const EXAMPLES: &[(&str, &[&str])] = &[
             "th settings set sandbox.enabled true   # then: th down && th up",
             "th settings set egress.allowlist defaults,github.com",
             "th settings unset auto_mode",
+        ],
+    ),
+    (
+        "vault",
+        &[
+            "th vault init                       # create it and set the passphrase",
+            "th vault add login --title GitHub --origin github.com --username you --totp",
+            "th vault add card --title Visa --exp 04/29   # number and code are prompted for",
+            "th vault import lastpass export.csv --dry-run",
+            "th vault list --json                # titles, sites, usernames — never a secret",
+            "th vault doctor --fix               # settle sync-conflict copies",
         ],
     ),
 ];

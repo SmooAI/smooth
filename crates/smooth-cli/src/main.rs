@@ -69,6 +69,8 @@ mod service;
 mod settings;
 mod smooai;
 mod statusline_setup;
+/// `th vault` — credentials an agent can use but never read (ADR-015).
+mod vault;
 
 use smooai::cmd_orgs;
 
@@ -579,6 +581,19 @@ enum Commands {
     Settings {
         #[command(subcommand)]
         cmd: settings::Cmd,
+    },
+    /// Logins, 2FA seeds, cards and addresses an agent can use but never read.
+    ///
+    /// A local, encrypted vault (~/.smooth/vault, or `vault.path`): one
+    /// encrypted file per item, so the folder can live in Dropbox, Google
+    /// Drive or iCloud Drive. Secrets are typed at a prompt, never passed as
+    /// flags, and no command prints one back. ADR-015.
+    #[command(visible_alias = "vaults")]
+    Vault {
+        #[command(flatten)]
+        opts: vault::Opts,
+        #[command(subcommand)]
+        cmd: vault::Cmd,
     },
     /// Pearl tracking (built-in work-item tracker).
     ///
@@ -2365,6 +2380,7 @@ async fn run_main() -> Result<()> {
         Some(Commands::Hooks { cmd }) => cmd_hooks(cmd),
         Some(Commands::Pkg { cmd }) => pkg::cmd(cmd),
         Some(Commands::Settings { cmd }) => settings::cmd(cmd),
+        Some(Commands::Vault { opts, cmd }) => vault::cmd(opts, cmd),
         Some(Commands::Pearls { cmd }) => cmd_pearls(cmd).await,
         Some(Commands::Agent { cmd }) => mail::cmd_agent(cmd).await,
         Some(Commands::Msg { cmd }) => mail::cmd_msg(cmd).await,
@@ -8455,6 +8471,9 @@ mod cli_dispatch_tests {
             "th plugin",
             // th-55b2c7: package renderings + ~/.smooth/pkg provenance — all local.
             "th pkg",
+            // ADR-015: the vault is files on this machine; `rm` previews
+            // unless `--confirm` is passed.
+            "th vault",
             "th providers",
             "th model",
             "th auth profile",

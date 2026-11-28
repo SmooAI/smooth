@@ -36,6 +36,7 @@ smooth-tools.workspace = true
 # `smooth_policy::auth_paths`) so `th` and `smooth-daemon` resolve the same
 # credential files regardless of which one is launched how.
 smooth-policy.workspace = true
+smooth-vault.workspace = true
 # skills discovery + the smooth cast roles (re-homed from the engine at 0.14.0)
 smooth-cast.workspace = true
 smooth-api-client.workspace = true

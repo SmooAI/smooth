@@ -232,6 +232,7 @@ smooth-policy = { path = "crates/smooth-policy", version = "0.95.1", package = "
 smooth-web = { version = "0.95.1", path = "crates/smooth-web", package = "smooai-smooth-web" }
 smooth-code = { version = "0.95.1", path = "crates/smooth-code", package = "smooai-smooth-code" }
 smooth-pearls = { path = "crates/smooth-pearls", version = "0.95.1", package = "smooai-smooth-pearls" }
+smooth-vault = { path = "crates/smooth-vault", version = "0.95.1", package = "smooai-smooth-vault" }
 smooth-diver = { version = "0.95.1", path = "crates/smooth-diver", package = "smooai-smooth-diver" }
 smooth-tmux = { version = "0.95.1", path = "crates/smooth-tmux", package = "smooai-smooth-tmux" }
 # SmoothFlow engine (epic th-6ac036, lane A th-7f0af3): sessions under tmux, PTY streaming, supervision, fan-out.
