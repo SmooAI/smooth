@@ -145,7 +145,7 @@ pub const REGISTRY: &[SettingDef] = &[
         component: "daemon",
         apply: Apply::RestartBigSmooth,
     },
-    // ADR-013: `th cargo`, the machine-wide Rust build cache.
+    // ADR-015: `th cargo`, the machine-wide Rust build cache.
     SettingDef {
         key: "buildcache.dir",
         kind: Kind::String,

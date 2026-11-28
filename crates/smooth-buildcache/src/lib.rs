@@ -1,4 +1,4 @@
-//! `th cargo`: a machine-wide build cache for Rust (ADR-013).
+//! `th cargo`: a machine-wide build cache for Rust (ADR-015).
 //!
 //! Cargo stays the build's planner and executor. `th` is its `RUSTC_WRAPPER`:
 //! each cacheable `rustc` call is keyed by everything it reads and its outputs

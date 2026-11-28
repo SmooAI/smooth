@@ -3,7 +3,7 @@
 `th cargo` runs any Cargo command with a machine-wide cache of compiled crates
 in front of the compiler. A dependency is compiled once per machine and cloned
 into every checkout that needs it. Design and trade-offs:
-[[../Decisions/ADR-013-th-cargo-build-cache]].
+[[../Decisions/ADR-015-th-cargo-build-cache]].
 
 ## Use
 

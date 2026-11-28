@@ -155,7 +155,7 @@ enum Commands {
     ///
     /// `th cargo cache stats | explain [crate] | gc [--max-size N]` inspects
     /// the store; `explain` says why each unit of the last build was restored,
-    /// compiled or not cacheable (ADR-013).
+    /// compiled or not cacheable (ADR-015).
     Cargo {
         /// Arguments passed to Cargo verbatim (or `cache …`).
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -2168,7 +2168,7 @@ fn smoo_argv(mut args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
 const MAIN_STACK_SIZE: usize = 8 * 1024 * 1024;
 
 fn main() -> Result<()> {
-    // ADR-013: as Cargo's rustc wrapper (`th-rustc`) or a build script's
+    // ADR-015: as Cargo's rustc wrapper (`th-rustc`) or a build script's
     // stand-in, `th` runs once per compile. Decide on the name alone, before
     // the 8 MB thread and the tokio runtime exist.
     if let Some(code) = cargo_cmd::dispatch_wrapper() {
