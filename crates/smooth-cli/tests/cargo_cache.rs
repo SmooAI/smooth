@@ -177,6 +177,25 @@ fn ok(out: &Output) {
     );
 }
 
+/// Where Cargo kept a build script's stdout: `build/<pkg>-<hash>/output`
+/// through 1.9x, `build/<pkg>/<hash>/run/stdout` in the newer layout.
+fn saved_script_output(build: &Path) -> Option<PathBuf> {
+    let dirs = |dir: &Path| {
+        fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .collect::<Vec<_>>()
+    };
+    let packages = dirs(build);
+    packages
+        .iter()
+        .map(|p| p.join("output"))
+        .chain(packages.iter().flat_map(|p| dirs(p)).map(|unit| unit.join("run/stdout")))
+        .find(|p| p.is_file())
+}
+
 fn run_app(app: &Path) -> String {
     let out = Command::new(app.join("target/debug/app")).output().unwrap();
     ok(&out);
@@ -216,12 +235,7 @@ fn a_second_checkout_restores_everything_and_runs_no_build_script() {
     assert_eq!(run_app(&b), "hello unset one 42");
 
     // What the script printed was replayed for the new target directory.
-    let saved = fs::read_dir(b.join("target/debug/build"))
-        .unwrap()
-        .filter_map(Result::ok)
-        .map(|e| e.path().join("output"))
-        .find(|p| p.is_file())
-        .expect("saved script output");
+    let saved = saved_script_output(&b.join("target/debug/build")).expect("saved script output");
     let output = fs::read_to_string(saved).unwrap();
     let b_target = b.join("target").canonicalize().unwrap();
     assert!(output.contains("cargo:rustc-cfg=from_script"));

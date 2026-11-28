@@ -22,7 +22,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 
-use crate::args::root_above_profile;
+use crate::args::{profile_dir, root_above_profile};
 use crate::hash::{file_hash_memo, Hasher};
 use crate::runlog::{Event, Outcome};
 use crate::store::Entry;
@@ -141,8 +141,7 @@ impl Run {
     /// real script then just runs.
     fn plan(ctx: Ctx, real: &Path) -> Option<Self> {
         let out_dir = PathBuf::from(std::env::var_os("OUT_DIR")?);
-        // OUT_DIR is <target>[/<triple>]/<profile>/build/<pkg>-<hash>/out.
-        let profile = out_dir.parent()?.parent()?.parent()?;
+        let profile = profile_dir(&out_dir)?;
         let target = std::env::var("TARGET").ok();
         let roots = Roots::new(&root_above_profile(profile, target.as_deref())?);
         let cwd = std::env::current_dir().ok()?;

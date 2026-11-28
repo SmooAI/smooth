@@ -224,7 +224,11 @@ fn pre_key(ctx: &Ctx, rustc: &Path, parsed: &Parsed, roots: &Roots, cwd: &Path) 
         // source file.
         h.text("out tree", &tree_hash(&out_dir, roots)?);
         // The build script's directives (`rustc-env`, link lines), as Cargo saved them.
-        if let Some(saved) = out_dir.parent().map(|p| p.join("output")).filter(|p| p.is_file()) {
+        // Beside OUT_DIR: `output` through Cargo 1.9x, `run/stdout` in the newer layout.
+        let saved = out_dir
+            .parent()
+            .and_then(|p| [p.join("output"), p.join("run/stdout")].into_iter().find(|f| f.is_file()));
+        if let Some(saved) = saved {
             h.text("script output", &normalized_file_hash(&saved, roots)?);
         }
     }

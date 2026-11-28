@@ -78,6 +78,11 @@ Not cached: workspace crates in dev builds (Cargo builds them incrementally),
 final binaries and test executables (linking), `cargo check` and `cargo clippy`
 units. These run exactly as they do without `th`.
 
+Both of Cargo's target layouts are understood: `deps/` (through 1.9x) and one
+`build/<pkg>/<hash>/out` directory per unit (1.100). A Cargo that lays its
+output out some other way shows up as `unrecognised output directory` on every
+unit in `explain`, and the build runs uncached.
+
 ## Trouble
 
 - **A unit is wrong after a restore.** Run `th cargo cache explain <crate>`,

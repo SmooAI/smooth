@@ -50,7 +50,8 @@ pub struct Parsed {
     pub crate_types: Vec<String>,
     pub input: PathBuf,
     pub out_dir: PathBuf,
-    /// Cargo's `-C extra-filename`, e.g. `-00d71d6ae24f4836`.
+    /// Cargo's `-C extra-filename`, e.g. `-00d71d6ae24f4836`. Empty only for a
+    /// unit with a directory of its own ([`Parsed::has_own_dir`]).
     pub extra_filename: String,
     pub externs: Vec<Extern>,
     pub target: Option<String>,
@@ -97,19 +98,33 @@ impl Parsed {
     }
 
     /// The target directory this unit builds into, from the layout of its
-    /// output directory: `<target>[/<triple>]/<profile>/deps` for libraries,
-    /// `<target>[/<triple>]/<profile>/build/<pkg>-<hash>` for build scripts.
+    /// output directory (see [`profile_dir`]).
     #[must_use]
     pub fn target_root(&self) -> Option<PathBuf> {
-        let profile = if self.out_dir.file_name()? == "deps" {
-            self.out_dir.parent()?
-        } else if self.out_dir.parent()?.file_name()? == "build" {
-            self.out_dir.parent()?.parent()?
-        } else {
-            return None;
-        };
-        root_above_profile(profile, self.target.as_deref())
+        root_above_profile(profile_dir(&self.out_dir)?, self.target.as_deref())
     }
+
+    /// Whether the output directory belongs to this unit alone, as in Cargo's
+    /// newer layout (`build/<pkg>/<hash>/out`). There a build script has no
+    /// `-C extra-filename`: the directory already tells units apart.
+    #[must_use]
+    pub fn has_own_dir(&self) -> bool {
+        self.out_dir.file_name().is_some_and(|n| n == "out") && self.out_dir.ancestors().nth(3).and_then(Path::file_name).is_some_and(|n| n == "build")
+    }
+}
+
+/// The profile directory (`<target>[/<triple>]/<profile>`) that an output
+/// directory or an `OUT_DIR` sits under. Cargo has two layouts:
+///
+/// - through 1.9x: `<profile>/deps` for libraries, `<profile>/build/<pkg>-<hash>`
+///   for a build script and `…/<pkg>-<hash>/out` for its `OUT_DIR`;
+/// - newer: `<profile>/build/<pkg>/<hash>/out` for every unit and `OUT_DIR`.
+#[must_use]
+pub fn profile_dir(dir: &Path) -> Option<&Path> {
+    if dir.file_name()? == "deps" {
+        return dir.parent();
+    }
+    dir.ancestors().skip(1).take(3).find(|a| a.file_name().is_some_and(|n| n == "build"))?.parent()
 }
 
 /// The target directory above a profile directory: one level up, or two when
@@ -208,11 +223,16 @@ pub fn parse(args: &[OsString]) -> Result<Parsed, String> {
         crate_types,
         input: input.ok_or("no source file")?,
         out_dir: out_dir.ok_or("no --out-dir")?,
-        extra_filename: extra_filename.filter(|e| !e.is_empty()).ok_or("no -C extra-filename")?,
+        extra_filename: extra_filename.unwrap_or_default(),
         externs,
         target,
         keyed,
     };
+    // In a directory shared with other units the suffix is what names this
+    // unit's files.
+    if parsed.extra_filename.is_empty() && !parsed.has_own_dir() {
+        return Err("no -C extra-filename".into());
+    }
     let emit = emit.ok_or("no --emit")?;
     if !emit.split(',').any(|kind| kind == "dep-info") {
         return Err("no dep-info".into());
@@ -475,16 +495,62 @@ mod tests {
     }
 
     #[test]
-    fn an_odd_out_dir_has_no_target_root() {
-        let args: Vec<&str> = lib_args()
+    fn the_newer_layout_gives_every_unit_its_own_directory() {
+        let lib: Vec<&str> = lib_args()
             .into_iter()
             .map(|a| {
                 if a == "/w/a/target/debug/deps" {
-                    "/w/a/target/debug/build/x-1/out"
+                    "/w/a/target/debug/build/serde/00d71d6ae24f4836/out"
                 } else {
                     a
                 }
             })
+            .collect();
+        let p = parse(&os(&lib)).expect("library");
+        assert!(p.has_own_dir());
+        assert_eq!(p.target_root().as_deref(), Some(Path::new("/w/a/target")));
+
+        // A build script there has no extra-filename, and its file is just the crate name.
+        let script = [
+            "--crate-name",
+            "build_script_build",
+            "/reg/libc-0.2.191/build.rs",
+            "--crate-type",
+            "bin",
+            "--emit=dep-info,link",
+            "--out-dir",
+            "/w/a/target/x86_64-unknown-linux-gnu/debug/build/libc/b1fc7e89983e640d/out",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+        ];
+        let p = parse(&os(&script)).expect("build script");
+        assert!(p.is_build_script() && p.has_own_dir());
+        assert_eq!(p.stem(), "build_script_build");
+        assert_eq!(p.target_root().as_deref(), Some(Path::new("/w/a/target")));
+        assert!(p.owns("build_script_build") && p.owns("build_script_build.d"));
+    }
+
+    #[test]
+    fn profile_dir_reads_both_layouts() {
+        for (dir, profile) in [
+            ("/t/debug/deps", Some("/t/debug")),
+            ("/t/debug/build/libc-1", Some("/t/debug")),
+            ("/t/debug/build/libc-1/out", Some("/t/debug")),
+            ("/t/debug/build/libc/1/out", Some("/t/debug")),
+            // A target directory that is itself under a `build` directory.
+            ("/build/t/debug/build/libc/1/out", Some("/build/t/debug")),
+            ("/t/debug/examples", None),
+            ("/t/debug", None),
+        ] {
+            assert_eq!(profile_dir(Path::new(dir)), profile.map(Path::new), "{dir}");
+        }
+    }
+
+    #[test]
+    fn an_odd_out_dir_has_no_target_root() {
+        let args: Vec<&str> = lib_args()
+            .into_iter()
+            .map(|a| if a == "/w/a/target/debug/deps" { "/w/a/somewhere/else" } else { a })
             .collect();
         assert_eq!(parse(&os(&args)).expect("parsed").target_root(), None);
     }
