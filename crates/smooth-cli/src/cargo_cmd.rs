@@ -1,4 +1,4 @@
-//! `th cargo`: Cargo through the machine-wide build cache (ADR-015).
+//! `th cargo`: Cargo through the machine-wide build cache (ADR-016).
 //!
 //! The cache itself is `smooth-buildcache`. This module is the command: it
 //! resolves settings, picks the target directory, runs Cargo with `th` as its

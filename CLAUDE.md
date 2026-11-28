@@ -30,7 +30,7 @@ Smooth is the Smoo AI CLI and orchestration platform — a **single Rust binary*
 | `smooth-diver`      | Pearl lifecycle manager + Jira sync                                                       |
 | `smooth-flow`       | SmoothFlow engine: sessions under tmux, PTY streaming, supervision, fan-out               |
 | `smooth-tmux`       | tmux driver (drives Claude Code for `th claude`)                                          |
-| `smooth-buildcache` | `th cargo`: machine-wide Rust build cache (rustc wrapper + store), ADR-015                |
+| `smooth-buildcache` | `th cargo`: machine-wide Rust build cache (rustc wrapper + store), ADR-016                |
 | `smooth-api-client` | Generated api.smoo.ai client + auth wrapper                                               |
 | `smooth-web`        | Embedded Vite SPA (`web/`, React + TS) via rust-embed                                     |
 

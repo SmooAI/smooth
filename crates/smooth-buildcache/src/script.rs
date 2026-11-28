@@ -84,7 +84,7 @@ fn is_keyed_env(name: &str) -> bool {
 /// What is left in place of a build script. It depends on nothing but
 /// `/bin/sh`: not on a particular `th`, and not on the store still existing.
 pub const STAND_IN: &str = r#"#!/bin/sh
-# th cargo build-script stand-in (ADR-015). The real script is beside this file.
+# th cargo build-script stand-in (ADR-016). The real script is beside this file.
 real="$0.th-real"
 if [ ! -f "$real" ]; then
     for candidate in "${0%/*}"/*.th-real; do real="$candidate"; done

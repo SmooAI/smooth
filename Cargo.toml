@@ -235,7 +235,7 @@ smooth-pearls = { path = "crates/smooth-pearls", version = "0.95.1", package = "
 smooth-vault = { path = "crates/smooth-vault", version = "0.95.1", package = "smooai-smooth-vault" }
 smooth-diver = { version = "0.95.1", path = "crates/smooth-diver", package = "smooai-smooth-diver" }
 smooth-tmux = { version = "0.95.1", path = "crates/smooth-tmux", package = "smooai-smooth-tmux" }
-# th cargo: rustc wrapper + machine-wide content-addressed build cache (SMOODEV-4275, ADR-015).
+# th cargo: rustc wrapper + machine-wide content-addressed build cache (SMOODEV-4275, ADR-016).
 smooth-buildcache = { version = "0.96.0", path = "crates/smooth-buildcache", package = "smooai-smooth-buildcache" }
 # SmoothFlow engine (epic th-6ac036, lane A th-7f0af3): sessions under tmux, PTY streaming, supervision, fan-out.
 smooth-flow = { version = "0.96.0", path = "crates/smooth-flow", package = "smooai-smooth-flow" }

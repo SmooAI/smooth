@@ -5,7 +5,7 @@ jira: SMOODEV-4275
 pearl: th-553e7d
 ---
 
-# ADR-015 — `th cargo`: a machine-wide Rust build cache behind Cargo
+# ADR-016 — `th cargo`: a machine-wide Rust build cache behind Cargo
 
 ## Status
 
