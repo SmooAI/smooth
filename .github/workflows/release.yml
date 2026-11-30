@@ -299,6 +299,9 @@ jobs:
               with:
                   name: ${{ matrix.asset_name }}
                   path: dist/${{ matrix.asset_name }}
+                  # Only the `release` job below reads these, minutes later, and attaches
+                  # them to the GitHub Release. ~50 MB each, three per release.
+                  retention-days: 1
 
     release:
         name: Create Release

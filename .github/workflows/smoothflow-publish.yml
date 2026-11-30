@@ -226,6 +226,8 @@ jobs:
                   path: |
                       apps/smoothflow/dist/*.dmg
                       apps/smoothflow/dist/appcast.xml
+                  # The OTA bucket holds the copy users get; this one is for debugging the run.
+                  retention-days: 3
 
             - name: Configure AWS credentials
               if: vars.DOWNLOADS_BUCKET != '' && env.OTA_PUBLISH_ROLE_ARN != ''
