@@ -70,6 +70,8 @@ mod service;
 mod settings;
 mod smooai;
 mod statusline_setup;
+/// `th train`: verify attested PRs as one tree, then land them (SMOODEV-4288).
+mod train;
 /// `th vault` — credentials an agent can use but never read (ADR-015).
 mod vault;
 
@@ -165,6 +167,18 @@ enum Commands {
     CiQueue {
         #[command(subcommand)]
         cmd: Option<ci_queue::CiQueueCmd>,
+    },
+    /// Verify several attested PRs as one tree, then land them together.
+    ///
+    /// `th train run 12 15 19 --confirm` squash-merges the PRs, in order, onto
+    /// a throwaway worktree of the default branch, runs the repo's attest
+    /// checks once on the result, and merges the ones that pass back to back
+    /// so post-merge workflows fire once for the burst. A PR that conflicts
+    /// is dropped; a failing train is bisected to the PR that broke it.
+    /// Without `--confirm` it previews and merges nothing.
+    Train {
+        #[command(subcommand)]
+        cmd: train::TrainCmd,
     },
     /// Smoo AI platform — everything that talks to smoo.ai lives here.
     ///
@@ -2400,6 +2414,7 @@ async fn run_main() -> Result<()> {
         Some(Commands::Cancel { bead_id }) => cmd_steer(&bead_id, "cancel", None).await,
         Some(Commands::Attest(args)) => attest::cmd(&args),
         Some(Commands::CiQueue { cmd }) => ci_queue::cmd(cmd),
+        Some(Commands::Train { cmd }) => train::cmd(cmd),
         Some(Commands::Cargo { args }) => cargo_cmd::cmd(&args),
         Some(Commands::Harness { cmd }) => harness::cmd(cmd).await,
         Some(Commands::Hooks { cmd }) => cmd_hooks(cmd),

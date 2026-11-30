@@ -101,6 +101,71 @@ impl Gh {
     }
 }
 
+/// The facts about a pull request `th train` decides on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrInfo {
+    pub number: u64,
+    pub title: String,
+    /// `OPEN`, `CLOSED` or `MERGED`, as GitHub spells it.
+    pub state: String,
+    pub is_draft: bool,
+    pub head_sha: String,
+    pub base_branch: String,
+    pub url: String,
+}
+
+impl Gh {
+    pub fn pr_view(&self, number: u64) -> Result<PrInfo> {
+        let raw = run(
+            &self.bin,
+            &[
+                "pr",
+                "view",
+                &number.to_string(),
+                "--repo",
+                &self.repo,
+                "--json",
+                "number,title,state,isDraft,headRefOid,baseRefName,url",
+            ],
+        )?;
+        parse_pr(&raw).with_context(|| format!("unexpected `gh pr view {number}` output"))
+    }
+
+    /// Squash-merge `number`, but only while its head is still `head_sha`: the
+    /// commit that was verified is the commit that lands.
+    pub fn pr_merge_squash(&self, number: u64, head_sha: &str) -> Result<()> {
+        run(
+            &self.bin,
+            &[
+                "pr",
+                "merge",
+                &number.to_string(),
+                "--repo",
+                &self.repo,
+                "--squash",
+                "--match-head-commit",
+                head_sha,
+            ],
+        )
+        .map(drop)
+    }
+}
+
+fn parse_pr(raw: &str) -> Result<PrInfo> {
+    let v: serde_json::Value = serde_json::from_str(raw).context("not JSON")?;
+    let text = |key: &str| v.get(key).and_then(serde_json::Value::as_str).map(ToString::to_string);
+    let field = |key: &str| text(key).with_context(|| format!("missing `{key}`"));
+    Ok(PrInfo {
+        number: v.get("number").and_then(serde_json::Value::as_u64).context("missing `number`")?,
+        title: field("title")?,
+        state: field("state")?,
+        is_draft: v.get("isDraft").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        head_sha: field("headRefOid")?,
+        base_branch: field("baseRefName")?,
+        url: text("url").unwrap_or_default(),
+    })
+}
+
 fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
@@ -165,6 +230,30 @@ mod tests {
     fn a_commit_with_no_statuses_is_not_an_error() {
         assert!(parse_statuses(r#"{"statuses":[]}"#).is_empty());
         assert!(parse_statuses("").is_empty());
+    }
+
+    #[test]
+    fn parses_a_pr_view() {
+        let raw = r#"{"number":12,"title":"Fix it","state":"OPEN","isDraft":true,"headRefOid":"abc","baseRefName":"main","url":"https://x/pull/12"}"#;
+        assert_eq!(
+            parse_pr(raw).unwrap(),
+            PrInfo {
+                number: 12,
+                title: "Fix it".into(),
+                state: "OPEN".into(),
+                is_draft: true,
+                head_sha: "abc".into(),
+                base_branch: "main".into(),
+                url: "https://x/pull/12".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_pr_view_missing_a_field_is_an_error_not_a_default() {
+        assert!(parse_pr(r#"{"number":12,"title":"t","state":"OPEN"}"#).is_err(), "no head SHA");
+        assert!(parse_pr("").is_err());
+        assert!(parse_pr("not json").is_err());
     }
 
     #[test]

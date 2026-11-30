@@ -2384,6 +2384,81 @@ slot within `run.max_wait_secs` is reported as **could not run (97)** and posts
 nothing, so CI runs that row. Remote checks do not queue here; the build box is
 another machine.
 
+### Landing several PRs at once — `th train` (SMOODEV-4288)
+
+Verify N already-attested PRs as **one tree**, then squash-merge them back to
+back, so post-merge workflows fire once for the burst instead of once per PR.
+Decision record: [[ADR-017-th-train]].
+
+```bash
+th train run 812 815 819             # preview: verify together, merge nothing
+th train run 812 815 819 --confirm   # verify, then gh pr merge --squash each, in order
+th train run 812 815 --skip-checks   # only report conflicts; runs no checks
+th train run 812 815 --no-reuse      # run every check even if a pass carries over
+th train run 812 815 --json          # machine-readable report on stdout
+th train status [--json]             # the running train, or the last one's result
+```
+
+A PR is named as `123`, `#123` or its URL. Run it inside a clone of the repo
+the PRs belong to. What a run does:
+
+1. **Resolve.** Each PR is read with `gh`. It rides only if it is open, not a
+   draft, aimed at the default branch, and every `ci-attest/*` status on its
+   head commit is `success` (at least one must exist: run `th attest --all` on
+   the PR first). Anything else is `refused` with the reason, and the rest
+   continue.
+2. **Assemble.** A throwaway worktree is created next to the checkout
+   (`<repo>-train-<timestamp>`, branch `train/<timestamp>`) from
+   `origin/<default>`, freshly fetched. Each PR is applied in the order given
+   with `git merge --squash` and committed as `<title> (#N)`. A PR that
+   conflicts is dropped (`conflict`) and the rest continue.
+3. **Verify.** The repo's `scripts/ci/*.sh` checks run once on the combined
+   tree, through `th ci-queue` and the reuse ledger, exactly as `th attest`
+   runs them. A check whose inputs did not change since it last passed is
+   reused without running. Checks run locally: `[remote]` routing in
+   `.smooth/attest.toml` is not used, because the train tree is never pushed.
+4. **Land.** With `--confirm`, each PR that passed is merged with
+   `gh pr merge <#> --squash --match-head-commit <sha>`, in order, without
+   waiting between them. If one merge is refused, the PRs behind it are left
+   unmerged (`not_merged`): they were verified with it, not without it.
+5. **Bisect.** If the combined tree fails, the list is halved and each half is
+   verified on top of the PRs already known to pass, until the PR that broke
+   the checks is isolated (`culprit`). The PRs that passed together still land.
+   A check that modifies a tracked file counts as a failure (generated output
+   is stale). The base branch is assumed green.
+
+The train branch is never pushed and no commit status is posted for it. The
+worktree and branch are removed on every path out; if a train is killed, the
+next `th train run` in that repo removes what it left. One train runs per repo
+at a time.
+
+| PR state       | Meaning                                                               |
+| -------------- | --------------------------------------------------------------------- |
+| `ready`        | Passed with the rest of the train. `--confirm` would merge it.        |
+| `landed`       | Merged by this run.                                                   |
+| `refused`      | Did not ride: not open, a draft, wrong base, not attested, unreadable |
+| `conflict`     | Dropped: conflicts with the base or a PR ahead of it. Rebase it.      |
+| `culprit`      | Broke the train's checks. `reason` names the failed checks.           |
+| `undetermined` | The checks could not run (attest's 97), so nothing is known.          |
+| `unchecked`    | Applies cleanly; `--skip-checks` skipped verification.                |
+| `merge_failed` | Verified, but `gh pr merge` refused it. `reason` is gh's message.     |
+| `not_merged`   | Verified, but a PR ahead of it failed to merge.                       |
+
+| Exit | Meaning                                                                   |
+| ---- | ------------------------------------------------------------------------- |
+| 0    | Every PR named is `ready`, `landed` or `unchecked`.                       |
+| 1    | A PR was refused, dropped, broke the train or failed to merge.            |
+| 97   | The checks could not run; nothing was merged on an unverified tree.       |
+| 2    | Usage: an argument is not a PR, or the repo defines no `scripts/ci/*.sh`. |
+
+Progress and the checks' own output go to stderr; stdout carries only the
+report, so `--json` output can be piped. The JSON report has `repo`,
+`base_branch`, `base_sha`, `branch`, `confirmed`, `verdict` (`pass`, `fail`,
+`blocked`, `unchecked` or `empty`), `verification_runs`, `prs[]` (`number`,
+`title`, `url`, `head`, `state`, `reason`), `checks[]` (the first run, on the
+whole train) and `exit`. `th train status` reads
+`<git-common-dir>/th-train/state.json`.
+
 ### Rust build cache — `th cargo` (SMOODEV-4275)
 
 `th cargo <any cargo command>` runs Cargo with a machine-wide cache of compiled

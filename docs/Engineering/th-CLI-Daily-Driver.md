@@ -70,6 +70,10 @@ th pearls create / ready / list / show / update / close / push / pull
 # `# ci-queue: light` comment (a quick lint/guard; ignored when it runs cargo).
 th attest <check>… | --all | --status | --no-push | --remote <host> | --local
 
+# Land several attested PRs after ONE combined check, back to back. No
+# --confirm = preview. Conflicting PRs are dropped; a failing train is bisected.
+th train run <pr>… [--confirm] [--json] | th train status
+
 # Run a heavy check (typecheck, clippy, a test suite) through the machine-wide
 # queue: N kernel-flock slots per class, FIFO, held while memory/swap/load/disk
 # are under pressure, `nice` priority. Exit 75 = no slot within --max-wait.
