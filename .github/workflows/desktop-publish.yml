@@ -205,6 +205,8 @@ jobs:
               with:
                   name: BigSmooth-${{ steps.build.outputs.version }}-arm64.dmg
                   path: desktop/release/*.dmg
+                  # The OTA bucket holds the copy users get; this one is for debugging the run.
+                  retention-days: 3
 
             # Publish to the OTA channel. Needs the notarized artifacts + AWS creds
             # + the SST-provisioned bucket; skips cleanly if any are absent.

@@ -94,3 +94,5 @@ jobs:
                   name: smoothflow-uitests-xcresult
                   path: apps/smoothflow/build/UITests.xcresult
                   if-no-files-found: ignore
+                  # ~100 MB per failed run; only useful while the failure is being debugged.
+                  retention-days: 3

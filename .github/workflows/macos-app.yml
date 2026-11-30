@@ -141,6 +141,8 @@ jobs:
               with:
                   name: BigSmooth-${{ steps.package.outputs.version }}.dmg
                   path: ${{ steps.package.outputs.dmg }}
+                  # Tagged runs attach the DMG to the release below; this copy is short-lived.
+                  retention-days: 3
 
             # Attach to the GitHub Release when this ran for a tag. `--clobber`
             # so a re-run replaces the asset instead of failing.
