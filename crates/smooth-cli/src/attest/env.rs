@@ -22,6 +22,7 @@ pub const EXIT_PRECONDITION: i32 = 97;
 /// names that a test can point at a temp-dir script instead. Same fidelity — real
 /// subprocesses, real exit codes — without mutating process-global `PATH`.
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools, reason = "independent switches, each set from its own env var or caller")]
 pub struct Sys {
     pub gh: OsString,
     pub ssh: OsString,
@@ -50,6 +51,9 @@ pub struct Sys {
     /// Where passes are recorded for reuse (SMOODEV-4160). `None` turns reuse
     /// off (`SMOOAI_CI_NO_REUSE=1`); tests point it at a temp dir.
     pub ledger: Option<super::reuse::Ledger>,
+    /// Send every check's output and attest's own progress lines to stderr, so
+    /// the caller's stdout carries only its result (`th train`).
+    pub progress_to_stderr: bool,
 }
 
 impl Default for Sys {
@@ -75,6 +79,7 @@ impl Default for Sys {
                 let hours = env_u64("REUSE_MAX_HOURS").unwrap_or(72);
                 super::reuse::Ledger::new(super::reuse::Ledger::default_path(), Duration::from_secs(hours * 3600))
             }),
+            progress_to_stderr: false,
         }
     }
 }

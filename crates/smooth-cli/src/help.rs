@@ -72,6 +72,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("attest", "run CI checks locally and credit the passes"),
             ("cargo", "run Cargo through the machine-wide build cache"),
             ("ci-queue", "run heavy checks through the machine-wide queue"),
+            ("train", "verify attested PRs together, then land them in one burst"),
             ("worktree", "git worktree management"),
             ("hooks", "git hook management"),
             ("prime", "print the workflow-rules context block"),
@@ -222,6 +223,7 @@ const EXAMPLES: &[(&str, &[&str])] = &[
         "ci-queue",
         &["th ci-queue run --class heavy --label typecheck -- pnpm typecheck", "th ci-queue status"],
     ),
+    ("train", &["th train run 812 815 819", "th train run 812 815 819 --confirm", "th train status"]),
     ("harness", &["th harness enable all", "th harness doctor", "th harness status"]),
     ("pkg", &["th pkg install owner/repo --harness all", "th pkg status", "th pkg rm <name>"]),
     (

@@ -263,6 +263,7 @@ pub fn run(q: &Queue, a: &RunArgs) -> i32 {
             kill_grace: Duration::from_secs(q.config.run.kill_grace_secs),
             null_stdin: false,
             sample_every: Some(Duration::from_millis(q.config.budget.sample_ms)),
+            stdout_to_stderr: false,
         },
         |pid| admission.set_child(pid),
         progress,

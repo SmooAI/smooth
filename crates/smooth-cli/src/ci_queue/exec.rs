@@ -76,6 +76,9 @@ pub struct Spec<'a> {
     pub null_stdin: bool,
     /// Sample the job's process-group memory this often (see `sampler`).
     pub sample_every: Option<Duration>,
+    /// Send the job's stdout to our stderr, for a caller whose own stdout is a
+    /// result document (`th train --json`).
+    pub stdout_to_stderr: bool,
 }
 
 /// What a job used, for history and future estimates. Each field is `None`
@@ -136,6 +139,9 @@ pub fn run_measured<S: FnMut(u64) + Send + 'static>(spec: &Spec<'_>, on_spawn: i
     // only when stdin is not a tty.
     if spec.null_stdin || std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         cmd.stdin(Stdio::null());
+    }
+    if spec.stdout_to_stderr {
+        cmd.stdout(Stdio::from(std::io::stderr()));
     }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
@@ -479,6 +485,7 @@ mod tests {
             kill_grace: Duration::from_millis(500),
             null_stdin: true,
             sample_every: None,
+            stdout_to_stderr: false,
         }
     }
 

@@ -43,8 +43,11 @@ use anyhow::{bail, Context, Result};
 use clap::Args;
 
 use crate::ci_queue;
-use env::{Sys, EXIT_PRECONDITION};
-use gh::Gh;
+pub use env::Sys;
+use env::EXIT_PRECONDITION;
+pub use gh::{Gh, PrInfo};
+#[cfg(all(test, unix))]
+pub use reuse::Ledger;
 
 /// Exit code for a usage error — an unknown check, or no check named at all.
 const EXIT_USAGE: i32 = 2;
@@ -107,14 +110,14 @@ pub struct AttestArgs {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Outcome {
+pub enum Outcome {
     Pass,
     Fail,
     Blocked,
 }
 
 impl Outcome {
-    const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Pass => "pass",
             Self::Fail => "fail",
@@ -134,16 +137,16 @@ impl Outcome {
 }
 
 #[derive(Debug)]
-struct CheckResult {
-    name: String,
-    outcome: Outcome,
-    secs: u64,
+pub struct CheckResult {
+    pub name: String,
+    pub outcome: Outcome,
+    pub secs: u64,
     /// Where it ran, phrased for a status description: `locally` or a hostname.
     location: String,
-    note: Option<String>,
+    pub note: Option<String>,
     /// The commit whose pass this credit carries over from, when the check was
     /// not re-run because none of its inputs changed (SMOODEV-4160).
-    reused_from: Option<String>,
+    pub reused_from: Option<String>,
 }
 
 impl CheckResult {
@@ -234,25 +237,13 @@ fn run(args: &AttestArgs, sys: &Sys, root: &Path) -> Result<i32> {
     let ledger = sys.ledger.as_ref().filter(|_| !args.no_reuse && dirty_before.is_empty());
     let repo_key = reuse::repo_key(root);
     let base = reuse::merge_base(root, &sha, &default_branch);
-    let mut reused = Vec::new();
-    if let (Some(ledger), Some(repo), Some(base)) = (ledger, &repo_key, &base) {
-        let finder = reuse::Finder::new(ledger, root, repo, &sha, base);
-        for check in &requested {
-            if let Some(r) = finder.find(check) {
-                reused.push(CheckResult {
-                    name: check.clone(),
-                    outcome: Outcome::Pass,
-                    secs: r.secs,
-                    location: "locally".into(),
-                    note: None,
-                    reused_from: Some(r.sha),
-                });
-            }
-        }
-        local_checks.retain(|c| !reused.iter().any(|r| &r.name == c));
-        if let Some((_, checks)) = remote_plan.as_mut() {
-            checks.retain(|c| !reused.iter().any(|r| &r.name == c));
-        }
+    let reused = match (ledger, &repo_key, &base) {
+        (Some(ledger), Some(repo), Some(base)) => carried_over(ledger, root, repo, &sha, base, &requested),
+        _ => Vec::new(),
+    };
+    local_checks.retain(|c| !reused.iter().any(|r| &r.name == c));
+    if let Some((_, checks)) = remote_plan.as_mut() {
+        checks.retain(|c| !reused.iter().any(|r| &r.name == c));
     }
 
     env::apply_path(sys);
@@ -301,21 +292,7 @@ fn run(args: &AttestArgs, sys: &Sys, root: &Path) -> Result<i32> {
     // GitHub does not. A reused pass is recorded too: the newer commit is the
     // closer candidate next time.
     if let (Some(ledger), Some(repo), Some(base)) = (ledger, &repo_key, &base) {
-        let at_ms = reuse::now_ms();
-        for r in results.iter().filter(|r| r.outcome == Outcome::Pass) {
-            let pass = reuse::Pass {
-                sha: sha.clone(),
-                base: base.clone(),
-                secs: r.secs,
-                at_ms,
-            };
-            if let Err(e) = ledger.record(repo, &r.name, &pass) {
-                eprintln!(
-                    "· could not record {} in the credit ledger ({e:#}) — the next run of it will not be reused",
-                    r.name
-                );
-            }
-        }
+        record_passes(ledger, repo, &sha, base, &results);
     }
 
     if published_attest_ref {
@@ -329,6 +306,89 @@ fn run(args: &AttestArgs, sys: &Sys, root: &Path) -> Result<i32> {
 
     summarise(&results, args.json, &sha);
     Ok(exit_code(&results))
+}
+
+/// The requested checks whose earlier pass carries over to `sha` (SMOODEV-4160),
+/// as ready-made passing results.
+fn carried_over(ledger: &reuse::Ledger, root: &Path, repo: &str, sha: &str, base: &str, requested: &[String]) -> Vec<CheckResult> {
+    let finder = reuse::Finder::new(ledger, root, repo, sha, base);
+    requested
+        .iter()
+        .filter_map(|check| {
+            finder.find(check).map(|r| CheckResult {
+                name: check.clone(),
+                outcome: Outcome::Pass,
+                secs: r.secs,
+                location: "locally".into(),
+                note: None,
+                reused_from: Some(r.sha),
+            })
+        })
+        .collect()
+}
+
+/// Record every pass in `results` against `sha`. Advisory: a ledger that cannot
+/// be written costs a re-run later, never a wrong credit.
+fn record_passes(ledger: &reuse::Ledger, repo: &str, sha: &str, base: &str, results: &[CheckResult]) {
+    let at_ms = reuse::now_ms();
+    for r in results.iter().filter(|r| r.outcome == Outcome::Pass) {
+        let pass = reuse::Pass {
+            sha: sha.to_string(),
+            base: base.to_string(),
+            secs: r.secs,
+            at_ms,
+        };
+        if let Err(e) = ledger.record(repo, &r.name, &pass) {
+            eprintln!(
+                "· could not record {} in the credit ledger ({e:#}) — the next run of it will not be reused",
+                r.name
+            );
+        }
+    }
+}
+
+/// What [`verify_tree`] found.
+pub struct TreeRun {
+    pub results: Vec<CheckResult>,
+    /// Tracked files a check modified (`git status --porcelain` lines). Not
+    /// empty means the tree's generated output is stale: CI would fail it.
+    pub drift: Vec<String>,
+}
+
+/// Run `checks` on the committed tree at `root` and return the verdicts,
+/// publishing nothing: no push, no commit status, no remote delegation. This is
+/// the part of [`run`] between "what was asked" and "tell GitHub", for a caller
+/// that verifies a tree no PR points at (`th train`'s combined tree).
+///
+/// Passes are still carried over from, and recorded in, the reuse ledger: a
+/// pass is a fact about the inputs, whoever asked. A run that left drift
+/// records nothing.
+pub fn verify_tree(sys: &Sys, root: &Path, default_branch: &str, checks: &[String], reuse_passes: bool) -> Result<TreeRun> {
+    let sha = git(root, &["rev-parse", "HEAD"])?;
+    let ledger = sys.ledger.as_ref().filter(|_| reuse_passes);
+    let repo_key = reuse::repo_key(root);
+    let base = reuse::merge_base(root, &sha, default_branch);
+
+    let mut results = match (ledger, &repo_key, &base) {
+        (Some(ledger), Some(repo), Some(base)) => carried_over(ledger, root, repo, &sha, base, checks),
+        _ => Vec::new(),
+    };
+    let to_run: Vec<String> = checks.iter().filter(|c| !results.iter().any(|r| &r.name == *c)).cloned().collect();
+
+    env::apply_path(sys);
+    let (ran, _) = execute_all(sys, root, &sha, &to_run, None)?;
+    results.extend(ran);
+
+    let drift: Vec<String> = git(root, &["status", "--porcelain", "--untracked-files=no"])?
+        .lines()
+        .map(ToString::to_string)
+        .collect();
+    if drift.is_empty() {
+        if let (Some(ledger), Some(repo), Some(base)) = (ledger, &repo_key, &base) {
+            record_passes(ledger, repo, &sha, base, &results);
+        }
+    }
+    Ok(TreeRun { results, drift })
 }
 
 /// Which checks the invocation asked for, or `None` after printing why it was a
@@ -399,7 +459,11 @@ fn execute_all(
 
     let mut results: Vec<CheckResult> = Vec::new();
     for check in local_checks {
-        println!("\n▸ attest: {check}");
+        if sys.progress_to_stderr {
+            eprintln!("\n▸ attest: {check}");
+        } else {
+            println!("\n▸ attest: {check}");
+        }
         results.push(blocked_all.as_ref().map_or_else(
             || run_local(sys, root, check),
             |reason| CheckResult {
@@ -425,7 +489,7 @@ fn execute_all(
 /// `scripts/ci/<name>.sh` in the repo root **is** a check called `<name>`. Files
 /// starting with `_` are shared helpers and `*.test.sh` are the checks' own
 /// tests, so neither is a check.
-fn discover(root: &Path) -> Vec<String> {
+pub fn discover(root: &Path) -> Vec<String> {
     let dir = root.join("scripts/ci");
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
@@ -716,6 +780,7 @@ fn run_local_once(sys: &Sys, root: &Path, check: &str) -> (CheckResult, bool) {
             kill_grace: Duration::from_secs(sys.queue.config.run.kill_grace_secs),
             null_stdin: true,
             sample_every: Some(Duration::from_millis(sys.queue.config.budget.sample_ms)),
+            stdout_to_stderr: sys.progress_to_stderr,
         },
         |pid| admission.set_child(pid),
         progress,
