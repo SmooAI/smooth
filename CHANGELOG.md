@@ -1,5 +1,25 @@
 # @smooai/smooth
 
+## 0.98.0
+
+### Minor Changes
+
+- 0a66c14: Agent messages now arrive on their own in Claude Code and Codex. The full text of a message is put in front of the receiving agent within a few seconds, even if its session is idle, and is marked as read. Agents no longer need to arm a watcher, check an inbox or acknowledge.
+
+  - `th msg send` tells the sender whether the message was delivered or is waiting, and refuses a name nobody has instead of losing the message. Names copied from the status line (`th:name`) and names from before a rename now work.
+  - Codex sessions register themselves, and `th msg` knows who they are.
+  - The status line shows an agent's name without the `th:` prefix.
+
+  Run `th harness enable all` to get this. Codex then asks you to review its changed hooks. Set `SMOOTH_MAIL_WATCH=0` to turn delivery off.
+
+- d8441bb: Sharing Big Smooth over Tailscale is now off unless you turn it on: `th settings set tailscale.serve true`, then restart with `th down` and `th up`. Before, `th up` shared it with your whole tailnet whenever Tailscale was running. The setup scripts for smoo-hub turn it on explicitly.
+
+  Removed `th operatives`, `pause`, `resume`, `steer`, `cancel`, `approve` and `access`. They called daemon routes that no longer exist and could only fail.
+
+### Patch Changes
+
+- 73ee9d7: SMOODEV-4289: The curl installer works again (it asked for asset names the releases never publish), the README explains what Smooth is for, and SECURITY.md describes the protections that exist today.
+
 ## 0.97.0
 
 ### Minor Changes
