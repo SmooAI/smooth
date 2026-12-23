@@ -908,10 +908,12 @@ impl SmoothMcp {
             Some(t) => store.get_message(t).map_err(mail_err)?.map(|m| m.thread_root().to_string()),
             None => None,
         };
+        let to = store.resolve_recipient(&a.recipient_agent_id).map_err(mail_err)?;
         let id = store
-            .send(&from, &a.recipient_agent_id, &a.body, kind, a.priority.unwrap_or(0), thread_id.as_deref())
+            .send(&from, &to, &a.body, kind, a.priority.unwrap_or(0), thread_id.as_deref())
             .map_err(mail_err)?;
-        Ok(format!("Sent {id} to `{}` as a {kind}.", a.recipient_agent_id))
+        let how = crate::mail_delivery::after_send(Some(&store), &to, &id);
+        Ok(format!("Sent {id} to `{to}` as a {kind}{how}."))
     }
 
     /// Acknowledge a message — after handling it, not on read.

@@ -3,7 +3,7 @@
 # much mail is waiting for it (pearl th-2f33b6), and how full its context is
 # against the session's budget (SMOODEV-3891).
 #
-#     ⚙ th:fix-auth ✉3 ◔ 162k/300k 54%
+#     ⚙ fix-auth ✉3 ◔ 162k/300k 54%
 #
 # The context segment comes from `th harness budget --statusline`: dim under
 # harness.context_suggest, yellow past it (a good time to /th-clear), red past
@@ -51,7 +51,7 @@ if command -v jq >/dev/null 2>&1; then
     [ -n "$SESSION_ID" ] && HANDLE="$(cat "$STATE_DIR/$SESSION_ID" 2>/dev/null || true)"
     # Strip ALL whitespace, not just newlines: handles are `[a-z0-9-]` by
     # construction, so any is stray, and a file holding only spaces must read as
-    # "no handle" rather than render `th:  `.
+    # "no handle" rather than render an empty name.
     HANDLE="$(printf '%s' "$HANDLE" | tr -d '[:space:]')"
 fi
 
@@ -73,7 +73,7 @@ if [ -n "$HAVE_TH" ]; then
 fi
 
 OUT=""
-[ -n "$HANDLE" ] && OUT="${DIM}⚙ ${RESET}${CYAN}th:${HANDLE}${RESET}"
+[ -n "$HANDLE" ] && OUT="${DIM}⚙ ${RESET}${CYAN}${HANDLE}${RESET}"
 [ -n "$UNREAD" ] && OUT="$OUT ${YELLOW}✉${UNREAD}${RESET}"
 [ -n "$CTX" ] && OUT="${OUT:+$OUT }$CTX"
 printf '%s' "$OUT"

@@ -49,6 +49,7 @@ mod help;
 /// SQLite mail store (ADR-010), separate from the pearl store.
 mod mail;
 mod mail_backend;
+mod mail_delivery;
 #[cfg(unix)]
 mod mcp_chrome;
 mod mcp_flow;

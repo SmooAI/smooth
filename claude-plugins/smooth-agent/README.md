@@ -11,10 +11,11 @@ Code worker sessions in tmux, coordinate them over
   `manual`, `mail`, `status`, `ls`, `attach`. Drives the `th claude` engine.
 - **`agent-comms`** skill — teaches a worker session to report status, answer
   pings, and hand off work over `th msg`/`th agent`.
-- **`th-mail`** skill — `/th-mail` arms a background `th msg watch --once`
-  watcher so an arriving message _pulls the session back in_ instead of it
-  polling. The only surface that gets you _pushed_ mail rather than checking for
-  it.
+- **Agent mail that arrives by itself** — `th msg hook claude-code` runs as an
+  `asyncRewake` hook. It waits in the background and puts each message's full
+  text in front of the agent, even in an idle session. Codex gets the same from
+  `harness/codex/hooks.json` plus a push from the sender (`codex queue`). The
+  `th-mail` skill covers sending.
 - **`th-handoff`** skill — `/th-handoff` moves a session's work to a fresh
   session: it writes the state into one pearl (`th pearls checkpoint`), makes
   every live worker push and append to that pearl first, reads it back, and
@@ -45,7 +46,7 @@ Code worker sessions in tmux, coordinate them over
 codex|opencode|cursor` is `th pkg install <this dir> --harness <x>` plus the
   MCP entry. Layout spec: `docs/Engineering/Harness-Packages.md`.
 - **`smooth-statusline.sh`** — shows which agent this session is and how much
-  mail is waiting: `⚙ th:fix-auth ✉3`. Not wired automatically (Claude Code
+  mail is waiting: `⚙ fix-auth ✉3`. Not wired automatically (Claude Code
   allows exactly one `statusLine` and clobbering yours would be rude) — run
   **`th doctor --setup-statusline`**, which installs it only if the slot is free
   and otherwise offers `smooth-statusline-with-ponytail.sh`, which renders
@@ -64,9 +65,7 @@ codex|opencode|cursor` is `th pkg install <this dir> --harness <x>` plus the
       over). Workers are never nudged.
       Registration is always-on and safe — since pearl th-374f85 the mailbox is a
       machine-level SQLite file, so a register is a millisecond-scale local write.
-      The hooks still do **not** auto-start a background `th msg watch`: a watcher
-      per session is a lot of processes for something most sessions never need.
-      Background mail-watching stays **opt-in** via the `/th-mail` skill. No `th` on PATH → the hooks are a no-op and the rest of
+      No `th` on PATH → the hooks are a no-op and the rest of
       the plugin still works.
 - **Shared repo guardrail hooks** — the SmooAI worktree/pearls guardrails that
   used to be hand-copied into every repo's `.claude/hooks/`, now one source of

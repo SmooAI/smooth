@@ -57,15 +57,15 @@ check() { # description, expected(literal, plain text after stripping ANSI), pay
 payload() { jq -cn --arg s "$1" '{session_id:$s, cwd:"/tmp", model:{display_name:"x"}}'; }
 
 # --- the happy path --------------------------------------------------------
-check 'handle renders'            '⚙ th:fix-auth'    "$(payload sess-1)" "$LINE"
-TH_FAKE_UNREAD=3 check 'unread count appended' '⚙ th:fix-auth ✉3' "$(payload sess-1)" "$LINE"
-TH_FAKE_UNREAD=0 check 'zero unread is not shown' '⚙ th:fix-auth' "$(payload sess-1)" "$LINE"
+check 'handle renders'            '⚙ fix-auth'    "$(payload sess-1)" "$LINE"
+TH_FAKE_UNREAD=3 check 'unread count appended' '⚙ fix-auth ✉3' "$(payload sess-1)" "$LINE"
+TH_FAKE_UNREAD=0 check 'zero unread is not shown' '⚙ fix-auth' "$(payload sess-1)" "$LINE"
 
 # The context segment follows, and stands alone without a handle.
-TH_FAKE_CTX=$'\033[33m◔ 162k/300k 54%\033[0m' check 'context segment appended' '⚙ th:fix-auth ◔ 162k/300k 54%' "$(payload sess-1)" "$LINE"
-TH_FAKE_UNREAD=2 TH_FAKE_CTX='◔ 9k/300k 3%' check 'handle, mail, context' '⚙ th:fix-auth ✉2 ◔ 9k/300k 3%' "$(payload sess-1)" "$LINE"
+TH_FAKE_CTX=$'\033[33m◔ 162k/300k 54%\033[0m' check 'context segment appended' '⚙ fix-auth ◔ 162k/300k 54%' "$(payload sess-1)" "$LINE"
+TH_FAKE_UNREAD=2 TH_FAKE_CTX='◔ 9k/300k 3%' check 'handle, mail, context' '⚙ fix-auth ✉2 ◔ 9k/300k 3%' "$(payload sess-1)" "$LINE"
 TH_FAKE_CTX='◔ 162k/300k 54%' check 'context without a handle' '◔ 162k/300k 54%' "$(payload sess-missing)" "$LINE"
-TH_FAKE_CTX='error: junk' check 'non-segment output is dropped' '⚙ th:fix-auth' "$(payload sess-1)" "$LINE"
+TH_FAKE_CTX='error: junk' check 'non-segment output is dropped' '⚙ fix-auth' "$(payload sess-1)" "$LINE"
 
 # No trailing newline — Claude Code renders the raw bytes.
 raw=$(run "$(payload sess-1)" "$LINE"; printf X)
@@ -86,11 +86,11 @@ check 'blank state file'          '' "$(payload sess-blank)"   "$LINE"
 # A handle written with a trailing newline (any `echo >` would) must not drag it
 # into the rendered line.
 printf 'nl-handle\n' >"$STATE/sess-nl"
-check 'trailing newline in state file is stripped' '⚙ th:nl-handle' "$(payload sess-nl)" "$LINE"
+check 'trailing newline in state file is stripped' '⚙ nl-handle' "$(payload sess-nl)" "$LINE"
 
 # th absent → still render the handle, just no count.
 out=$(printf '%s' "$(payload sess-1)" | PATH="$(dirname "$(command -v jq)"):/bin" bash "$LINE" 2>/dev/null | sed $'s/\033\\[[0-9;]*m//g')
-if [[ "$out" == '⚙ th:fix-auth' ]]; then pass=$((pass + 1)); else
+if [[ "$out" == '⚙ fix-auth' ]]; then pass=$((pass + 1)); else
     fail=$((fail + 1)); printf 'FAIL  no th on PATH should still show the handle, got %q\n' "$out"
 fi
 
@@ -101,13 +101,13 @@ echo "error: something went wrong" >&2
 exit 1
 EOF
 chmod +x "$TMP/bin/th"
-check 'failing th degrades to handle only' '⚙ th:fix-auth' "$(payload sess-1)" "$LINE"
+check 'failing th degrades to handle only' '⚙ fix-auth' "$(payload sess-1)" "$LINE"
 cat >"$TMP/bin/th" <<'EOF'
 #!/bin/bash
 echo "not a number"
 EOF
 chmod +x "$TMP/bin/th"
-check 'non-numeric count is ignored' '⚙ th:fix-auth' "$(payload sess-1)" "$LINE"
+check 'non-numeric count is ignored' '⚙ fix-auth' "$(payload sess-1)" "$LINE"
 
 # --- the ponytail wrapper --------------------------------------------------
 # With no ponytail installed the wrapper is just our segment, with no stray
@@ -115,12 +115,12 @@ check 'non-numeric count is ignored' '⚙ th:fix-auth' "$(payload sess-1)" "$LIN
 HOME_BAK="$HOME"
 export HOME="$TMP/home"
 mkdir -p "$HOME"
-check 'wrapper alone == our segment' '⚙ th:fix-auth' "$(payload sess-1)" "$WRAPPER"
+check 'wrapper alone == our segment' '⚙ fix-auth' "$(payload sess-1)" "$WRAPPER"
 
 PONY="$HOME/.claude/plugins/cache/ponytail/ponytail/1.0.0/hooks"
 mkdir -p "$PONY"
 printf '#!/bin/bash\ncat >/dev/null\nprintf "[PONYTAIL]"\n' >"$PONY/ponytail-statusline.sh"
-check 'wrapper joins both, in order' '[PONYTAIL] ⚙ th:fix-auth' "$(payload sess-1)" "$WRAPPER"
+check 'wrapper joins both, in order' '[PONYTAIL] ⚙ fix-auth' "$(payload sess-1)" "$WRAPPER"
 
 # Newest version wins — the cache keeps every version ever installed, and a plain
 # glob would pick by name.
@@ -128,12 +128,12 @@ PONY2="$HOME/.claude/plugins/cache/ponytail/ponytail/0.9.0/hooks"
 mkdir -p "$PONY2"
 printf '#!/bin/bash\ncat >/dev/null\nprintf "[OLD]"\n' >"$PONY2/ponytail-statusline.sh"
 touch "$PONY2/ponytail-statusline.sh"   # older name, newer mtime
-check 'newest ponytail wins over name order' '[OLD] ⚙ th:fix-auth' "$(payload sess-1)" "$WRAPPER"
+check 'newest ponytail wins over name order' '[OLD] ⚙ fix-auth' "$(payload sess-1)" "$WRAPPER"
 
 # A ponytail that blows up must not take our segment with it.
 printf '#!/bin/bash\nexit 7\n' >"$PONY2/ponytail-statusline.sh"
 touch "$PONY2/ponytail-statusline.sh"
-check 'broken ponytail degrades to our segment' '⚙ th:fix-auth' "$(payload sess-1)" "$WRAPPER"
+check 'broken ponytail degrades to our segment' '⚙ fix-auth' "$(payload sess-1)" "$WRAPPER"
 export HOME="$HOME_BAK"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

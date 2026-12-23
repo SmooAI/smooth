@@ -225,6 +225,14 @@ impl MailMessage {
     }
 }
 
+/// How alike two handles are: the number of `-`-separated words they share, or
+/// a match when one contains the other. `None` when they have nothing in common.
+fn similarity(a: &str, b: &str) -> Option<usize> {
+    let shared = a.split('-').filter(|w| w.len() > 1 && b.split('-').any(|x| x == *w)).count();
+    let shared = if a.contains(b) || b.contains(a) { shared + 2 } else { shared };
+    (shared > 0).then_some(shared)
+}
+
 /// Where the mail database lives: `$SMOOTH_MAIL_DB`, else `~/.smooth/mail.db`.
 #[must_use]
 pub fn default_path() -> PathBuf {
@@ -427,6 +435,10 @@ impl MailStore {
                  read_at    TEXT NOT NULL,
                  PRIMARY KEY (message_id, agent)
              );
+             CREATE TABLE IF NOT EXISTS agent_aliases (
+                 old_name TEXT PRIMARY KEY,
+                 new_name TEXT NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS mail_watch_offsets (
                  agent      TEXT PRIMARY KEY,
                  last_seq   INTEGER NOT NULL DEFAULT 0
@@ -438,6 +450,7 @@ impl MailStore {
         // after the first release has to heal on open. Ignoring the duplicate
         // error is the whole migration.
         let _ = conn.execute("ALTER TABLE agents ADD COLUMN machine TEXT", []);
+        let _ = conn.execute("ALTER TABLE agents ADD COLUMN session_id TEXT", []);
         Ok(Self { conn })
     }
 
@@ -475,7 +488,87 @@ impl MailStore {
                 params![name, harness.trim(), pid, repo, worktree, branch, ts, short_hostname()],
             )
             .context("register agent")?;
+        // Someone holds this name again, so mail for it is theirs.
+        self.conn.execute("DELETE FROM agent_aliases WHERE old_name = ?1", params![name])?;
         Ok(())
+    }
+
+    /// Record which harness session currently runs as `name`, so a sender can
+    /// push into it (`codex queue --thread <id>`). No-op if unregistered.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn set_session(&self, name: &str, session_id: &str) -> Result<()> {
+        self.conn
+            .execute("UPDATE agents SET session_id = ?1 WHERE name = ?2", params![session_id.trim(), name.trim()])
+            .context("record agent session")?;
+        Ok(())
+    }
+
+    /// The harness session last recorded for `name`.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn session_of(&self, name: &str) -> Result<Option<String>> {
+        let id: Option<Option<String>> = self
+            .conn
+            .query_row("SELECT session_id FROM agents WHERE name = ?1", params![name.trim()], |r| r.get(0))
+            .optional()?;
+        Ok(id.flatten().filter(|s| !s.is_empty()))
+    }
+
+    /// Turn what a sender typed into the name mail should go to.
+    ///
+    /// Accepts `th:<name>` and `@<name>` (the statusline printed `th:<name>`,
+    /// and 52 messages were sent to that literal string), and follows renames,
+    /// so a name noted before its owner ran `th agent claim` still reaches it.
+    /// A name that isn't registered but has sent mail is a real mailbox too
+    /// (`user@host` never registers).
+    ///
+    /// # Errors
+    /// Returns an error naming the closest known agents when nobody has ever
+    /// used the name: a message there would never be read.
+    pub fn resolve_recipient(&self, typed: &str) -> Result<String> {
+        let typed = typed.trim();
+        if typed == BROADCAST || self.is_mailbox(typed)? {
+            return Ok(typed.to_string());
+        }
+        let bare = typed.trim_start_matches('@');
+        let bare = bare.strip_prefix("th:").unwrap_or(bare).trim();
+        if bare.is_empty() {
+            bail!("missing recipient name");
+        }
+        if bare == BROADCAST || self.is_mailbox(bare)? {
+            return Ok(bare.to_string());
+        }
+        let alias: Option<String> = self
+            .conn
+            .query_row("SELECT new_name FROM agent_aliases WHERE old_name = ?1", params![bare], |r| r.get(0))
+            .optional()?;
+        if let Some(name) = alias {
+            return Ok(name);
+        }
+        let mut near: Vec<(usize, String)> = self
+            .list_agents()?
+            .into_iter()
+            .filter(|a| a.status != AgentStatus::Offline)
+            .filter_map(|a| similarity(bare, &a.name).map(|n| (n, a.name)))
+            .collect();
+        near.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let near: Vec<String> = near.into_iter().take(3).map(|(_, n)| n).collect();
+        if near.is_empty() {
+            bail!("no agent is called '{bare}', so nothing was sent. `th agent list` shows who is around.");
+        }
+        bail!("no agent is called '{bare}', so nothing was sent. Did you mean: {}?", near.join(", "));
+    }
+
+    /// Is `name` registered, or has it ever sent mail?
+    fn is_mailbox(&self, name: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agents WHERE name = ?1) OR EXISTS(SELECT 1 FROM messages WHERE from_agent = ?1)",
+            params![name],
+            |r| r.get(0),
+        )?)
     }
 
     /// Refresh an agent's `last_seen` (heartbeat). No-op if unregistered.
@@ -512,6 +605,10 @@ impl MailStore {
         let tx = self.conn.unchecked_transaction().context("begin rename")?;
         tx.execute("UPDATE agents SET name = ?1, last_seen = ?2 WHERE name = ?3", params![new, now(), old])?;
         tx.execute("UPDATE messages SET to_agent = ?1 WHERE to_agent = ?2", params![new, old])?;
+        // Leave a forwarding address: others may still know the old name.
+        tx.execute("DELETE FROM agent_aliases WHERE old_name = ?1", params![new])?;
+        tx.execute("UPDATE agent_aliases SET new_name = ?1 WHERE new_name = ?2", params![new, old])?;
+        tx.execute("INSERT OR REPLACE INTO agent_aliases (old_name, new_name) VALUES (?1, ?2)", params![old, new])?;
         tx.execute("UPDATE messages SET from_agent = ?1 WHERE from_agent = ?2", params![new, old])?;
         tx.execute("UPDATE message_reads SET agent = ?1 WHERE agent = ?2", params![new, old])?;
         tx.execute("UPDATE mail_watch_offsets SET agent = ?1 WHERE agent = ?2", params![new, old])?;
@@ -855,6 +952,52 @@ mod tests {
         let db = tmp.path().join("mail.db");
         let s = MailStore::open(&db).expect("open");
         (tmp, s)
+    }
+
+    #[test]
+    fn recipients_resolve_through_prefixes_and_renames() {
+        let (_t, s) = store();
+        reg(&s, "cc-repo-1234");
+        assert_eq!(s.resolve_recipient("all").unwrap(), "all");
+        assert_eq!(s.resolve_recipient("th:cc-repo-1234").unwrap(), "cc-repo-1234");
+        assert_eq!(s.resolve_recipient(" @cc-repo-1234 ").unwrap(), "cc-repo-1234");
+        s.rename("cc-repo-1234", "fix-auth").unwrap();
+        s.rename("fix-auth", "fix-login").unwrap();
+        for old in ["cc-repo-1234", "th:cc-repo-1234", "fix-auth"] {
+            assert_eq!(s.resolve_recipient(old).unwrap(), "fix-login", "{old}");
+        }
+        // Renaming back must not leave a loop.
+        s.rename("fix-login", "fix-auth").unwrap();
+        assert_eq!(s.resolve_recipient("fix-auth").unwrap(), "fix-auth");
+        assert_eq!(s.resolve_recipient("fix-login").unwrap(), "fix-auth");
+        // A new owner of an old name gets that name's mail.
+        reg(&s, "fix-login");
+        assert_eq!(s.resolve_recipient("fix-login").unwrap(), "fix-login");
+    }
+
+    #[test]
+    fn an_unknown_recipient_is_refused_with_suggestions() {
+        let (_t, s) = store();
+        reg(&s, "fix-auth-refresh");
+        let e = s.resolve_recipient("fix-auth").unwrap_err().to_string();
+        assert!(e.contains("nothing was sent") && e.contains("fix-auth-refresh"), "{e}");
+        let e = s.resolve_recipient("zebra").unwrap_err().to_string();
+        assert!(e.contains("th agent list"), "{e}");
+        assert!(s.resolve_recipient("th:").is_err());
+        // Never registered, but it writes mail, so it can be answered.
+        s.send("brent@laptop", "fix-auth-refresh", "hi", MessageKind::Note, 0, None).unwrap();
+        assert_eq!(s.resolve_recipient("brent@laptop").unwrap(), "brent@laptop");
+    }
+
+    #[test]
+    fn a_session_id_is_recorded_and_follows_a_rename() {
+        let (_t, s) = store();
+        reg(&s, "a");
+        assert_eq!(s.session_of("a").unwrap(), None);
+        s.set_session("a", "thread-1").unwrap();
+        s.rename("a", "b").unwrap();
+        assert_eq!(s.session_of("b").unwrap().as_deref(), Some("thread-1"));
+        assert_eq!(s.session_of("nobody").unwrap(), None);
     }
 
     fn reg(s: &MailStore, name: &str) {

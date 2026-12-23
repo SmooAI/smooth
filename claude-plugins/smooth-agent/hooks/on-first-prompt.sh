@@ -27,7 +27,7 @@ INPUT="$(cat 2>/dev/null || true)"
 session_id="$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null || true)"
 [ -n "$session_id" ] || exit 0
 
-state_file="$HOME/.smooth/agent-sessions/$session_id"
+state_file="${SMOOTH_AGENT_SESSIONS_DIR:-$HOME/.smooth/agent-sessions}/$session_id"
 nudged_file="$state_file.nudged"
 
 [ -f "$state_file" ] || exit 0

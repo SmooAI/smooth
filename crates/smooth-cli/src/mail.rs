@@ -211,12 +211,16 @@ pub enum MsgCommands {
         #[arg(long, conflicts_with = "direct")]
         wake: bool,
     },
-    /// Reply to a message (threads automatically).
+    /// Reply to a message: `th msg reply <id> <body...>` (threads automatically).
     Reply {
         /// Message id being replied to.
         id: String,
+        /// Reply text — the remaining words. May also be given as --body.
+        #[arg(value_name = "BODY")]
+        body_pos: Vec<String>,
+        /// Body (flag form, for compatibility).
         #[arg(long)]
-        body: String,
+        body: Option<String>,
         #[arg(long)]
         from: Option<String>,
         #[arg(long = "type", default_value = "result")]
@@ -226,6 +230,13 @@ pub enum MsgCommands {
     },
     /// Show a full thread (a root message + its replies).
     Thread { id: String },
+    /// Harness hook: put waiting mail in front of the agent. Reads the hook
+    /// payload on stdin. Wired up by `th harness enable`, not run by hand.
+    #[command(hide = true)]
+    Hook {
+        /// claude-code | codex
+        harness: String,
+    },
     /// Poll for new messages and print them as they arrive.
     Watch {
         /// Whose inbox (defaults to the resolved handle).
@@ -293,7 +304,7 @@ fn env_handle(var: &str) -> Option<String> {
 /// registered under. `$SMOOTH_AGENT_SESSIONS_DIR` relocates it — tests use that
 /// rather than moving `$HOME`, which is process-global and would break any
 /// unrelated test running in parallel.
-fn session_state_dir() -> PathBuf {
+pub(crate) fn session_state_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("SMOOTH_AGENT_SESSIONS_DIR") {
         if !dir.is_empty() {
             return PathBuf::from(dir);
@@ -314,7 +325,14 @@ fn session_state_dir() -> PathBuf {
 /// of the handle the SessionStart hook registered (pearl th-fa9f40: a whole
 /// session's mail read from an inbox nobody was writing to). Both are kept; a
 /// second `getenv` is cheaper than guessing which one a harness exports.
-const SESSION_ID_VARS: [&str; 2] = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"];
+///
+/// Codex exports `CODEX_THREAD_ID` to the commands it runs.
+const SESSION_ID_VARS: [&str; 3] = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID"];
+
+/// The id of the harness session this command runs in, if any.
+fn current_session_id() -> Option<String> {
+    SESSION_ID_VARS.iter().find_map(|v| env_handle(v))
+}
 
 /// The handle identifying THIS session — `$SMOOTH_AGENT_HANDLE`, else
 /// `$SMOOTH_AGENT`, else whatever the SessionStart hook recorded for this
@@ -368,7 +386,23 @@ fn supervised_pid() -> Option<i64> {
 }
 
 fn default_harness() -> String {
-    env_handle("SMOOTH_HARNESS").unwrap_or_else(|| "unknown".to_string())
+    env_handle("SMOOTH_HARNESS").unwrap_or_else(|| {
+        if env_handle("CODEX_THREAD_ID").is_some() {
+            "codex"
+        } else if env_handle("CLAUDE_CODE_SESSION_ID").is_some() {
+            "claude-code"
+        } else {
+            "unknown"
+        }
+        .to_string()
+    })
+}
+
+/// Tie `name` to the session this command runs in, so mail can be pushed there.
+fn record_session(s: &Mail, name: &str) {
+    if let (Some(store), Some(id)) = (s.local(), current_session_id()) {
+        let _ = store.set_session(name, &id);
+    }
 }
 
 /// Point every session-state file that still names `old` at `new`, so the
@@ -524,8 +558,8 @@ pub async fn cmd_agent(cmd: AgentCommands) -> Result<()> {
             }
             let harness = harness.unwrap_or_else(default_harness);
             s.register(&name, &harness, pid.or_else(supervised_pid), &cwd()).await?;
+            record_session(&s, &name);
             println!("{} registered as {} ({})", "✓".green().bold(), name.green().bold(), harness.dimmed());
-            println!("  {} continuously check: {}", "→".dimmed(), format!("th msg watch --agent {name}").cyan());
         }
         AgentCommands::List { json } => {
             let agents = s.list_agents().await?;
@@ -626,6 +660,7 @@ pub async fn cmd_agent(cmd: AgentCommands) -> Result<()> {
                     println!("{} claimed {}", "✓".green().bold(), name.green().bold());
                 }
             }
+            record_session(&s, &name);
             let rewritten = rewrite_session_handles(&previous, &name);
             if rewritten > 0 {
                 println!("  {} updated {rewritten} session handle file(s)", "→".dimmed());
@@ -769,6 +804,11 @@ async fn cmd_backend(cmd: BackendCommands) -> Result<()> {
 /// Returns an error if the store can't be opened, arguments are missing, or
 /// the operation fails.
 pub async fn cmd_msg(cmd: MsgCommands) -> Result<()> {
+    // Before the store opens: a hook must stay silent when it can't.
+    if let MsgCommands::Hook { harness } = &cmd {
+        crate::mail_delivery::run_hook(harness).await;
+        return Ok(());
+    }
     let s = store().await?;
     match cmd {
         MsgCommands::Send {
@@ -792,6 +832,7 @@ pub async fn cmd_msg(cmd: MsgCommands) -> Result<()> {
             if body.trim().is_empty() {
                 bail!("missing body — usage: th msg send <to|all> <body...>");
             }
+            let to = s.resolve_recipient(&to)?;
             let from = from.unwrap_or_else(resolve_handle);
             let kind: MessageKind = kind.parse()?;
             // Replies inherit the original message's thread root.
@@ -800,7 +841,13 @@ pub async fn cmd_msg(cmd: MsgCommands) -> Result<()> {
                 None => None,
             };
             let id = s.send(&from, &to, &body, kind, priority, thread_id.as_deref()).await?;
-            println!("{} sent {} to {}", "✓".green().bold(), id.dimmed(), to.green());
+            println!(
+                "{} sent {} to {}{}",
+                "✓".green().bold(),
+                id.dimmed(),
+                to.green(),
+                crate::mail_delivery::after_send(s.local(), &to, &id).dimmed()
+            );
         }
         MsgCommands::Inbox {
             agent,
@@ -861,22 +908,34 @@ pub async fn cmd_msg(cmd: MsgCommands) -> Result<()> {
         }
         MsgCommands::Reply {
             id,
+            body_pos,
             body,
             from,
             kind,
             priority,
         } => {
+            let body = body.unwrap_or_else(|| body_pos.join(" "));
+            if body.trim().is_empty() {
+                bail!("missing body — usage: th msg reply <id> <body...>");
+            }
             let from = from.unwrap_or_else(resolve_handle);
             let Some(orig) = s.get_message(&id).await? else {
                 bail!("no message {id}");
             };
             let root = orig.thread_root().to_string();
-            let to = orig.from_agent;
+            let to = s.resolve_recipient(&orig.from_agent).unwrap_or(orig.from_agent);
             let new_id = s.send(&from, &to, &body, kind.parse()?, priority, Some(&root)).await?;
             // Replying is reading: don't leave the message we just answered unread.
             s.ack(&from, &id).await?;
-            println!("{} replied {} to {}", "✓".green().bold(), new_id.dimmed(), to.green());
+            println!(
+                "{} replied {} to {}{}",
+                "✓".green().bold(),
+                new_id.dimmed(),
+                to.green(),
+                crate::mail_delivery::after_send(s.local(), &to, &new_id).dimmed()
+            );
         }
+        MsgCommands::Hook { .. } => unreachable!("handled above"),
         MsgCommands::Thread { id } => {
             let Some(m) = s.get_message(&id).await? else {
                 bail!("no message {id}");

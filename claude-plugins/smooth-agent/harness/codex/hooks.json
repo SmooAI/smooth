@@ -8,6 +8,14 @@
                         "command": "th flow hook codex SessionStart || exit 0"
                     }
                 ]
+            },
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "th msg hook codex 2>/dev/null || exit 0"
+                    }
+                ]
             }
         ],
         "UserPromptSubmit": [
@@ -16,6 +24,14 @@
                     {
                         "type": "command",
                         "command": "th flow hook codex UserPromptSubmit || exit 0"
+                    }
+                ]
+            },
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "th msg hook codex 2>/dev/null || exit 0"
                     }
                 ]
             }
@@ -48,6 +64,14 @@
                         "command": "th flow hook codex PostToolUse || exit 0"
                     }
                 ]
+            },
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "th msg hook codex 2>/dev/null || exit 0"
+                    }
+                ]
             }
         ],
         "Stop": [
@@ -56,6 +80,14 @@
                     {
                         "type": "command",
                         "command": "th flow hook codex Stop || exit 0"
+                    }
+                ]
+            },
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "th msg hook codex 2>/dev/null || exit 0"
                     }
                 ]
             }
