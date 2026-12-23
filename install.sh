@@ -7,39 +7,42 @@ REPO="SmooAI/smooth"
 BIN_NAME="th"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
 
-# Detect platform
-OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-ARCH=$(uname -m)
-
-case "$OS" in
-    darwin) OS="apple-darwin" ;;
-    linux) OS="unknown-linux-gnu" ;;
-    *) echo "Unsupported OS: $OS"; exit 1 ;;
+# Detect platform. The names must match `asset_name` in
+# .github/workflows/release.yml; scripts/install.test.sh checks that they do.
+case "$(uname -s)" in
+    Darwin) OS="macos" ;;
+    Linux) OS="linux" ;;
+    *)
+        echo "Unsupported OS: $(uname -s). On Windows, run this inside WSL." >&2
+        exit 1
+        ;;
 esac
 
-case "$ARCH" in
-    x86_64|amd64) ARCH="x86_64" ;;
-    arm64|aarch64) ARCH="aarch64" ;;
-    *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
+case "$(uname -m)" in
+    x86_64 | amd64) ARCH="x86_64" ;;
+    arm64 | aarch64) ARCH="arm64" ;;
+    *)
+        echo "Unsupported architecture: $(uname -m)" >&2
+        exit 1
+        ;;
 esac
 
-TARGET="${ARCH}-${OS}"
-
-# Get latest release
-echo "Detecting latest release..."
-LATEST=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name"' | sed -E 's/.*"v([^"]+)".*/\1/')
-
-if [ -z "$LATEST" ]; then
-    echo "Could not detect latest version. Using main branch."
-    LATEST="main"
+if [ "$OS" = "macos" ] && [ "$ARCH" = "x86_64" ]; then
+    echo "There is no prebuilt th for Intel Macs. Build from source: https://github.com/${REPO}#development" >&2
+    exit 1
 fi
 
-echo "Installing Smooth ${LATEST} for ${TARGET}..."
+ASSET="${BIN_NAME}-${OS}-${ARCH}.tar.gz"
+# GitHub redirects this to the newest release, so there is no API call to be rate-limited.
+URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
 
-# Download
-URL="https://github.com/${REPO}/releases/download/v${LATEST}/th-${TARGET}.tar.gz"
+echo "Installing the latest Smooth (${ASSET})..."
 TMPDIR=$(mktemp -d)
-curl -fsSL "$URL" -o "${TMPDIR}/th.tar.gz"
+trap 'rm -rf "$TMPDIR"' EXIT
+if ! curl -fsSL "$URL" -o "${TMPDIR}/th.tar.gz"; then
+    echo "Download failed: ${URL}" >&2
+    exit 1
+fi
 
 # Extract
 tar xzf "${TMPDIR}/th.tar.gz" -C "$TMPDIR"
@@ -51,7 +54,6 @@ chmod +x "${INSTALL_DIR}/${BIN_NAME}"
 # `smoo` is the same binary under its platform-CLI name (argv[0] dispatch,
 # pearl th-fc32d9): `smoo <resource> <verb>` == `th smoo <resource> <verb>`.
 ln -sfn "${INSTALL_DIR}/${BIN_NAME}" "${INSTALL_DIR}/smoo"
-rm -rf "$TMPDIR"
 
 echo ""
 echo "Smooth installed to ${INSTALL_DIR}/${BIN_NAME}"
@@ -65,6 +67,5 @@ if ! echo "$PATH" | grep -q "$INSTALL_DIR"; then
 fi
 
 echo "Get started:"
-echo "  smoo auth login    # Smoo AI platform (same binary as th)"
-echo "  th up"
-echo "  th tui"
+echo "  th harness enable all   # wire th into Claude Code, Codex, OpenCode and Cursor"
+echo "  th up                   # start Big Smooth, the local agent"

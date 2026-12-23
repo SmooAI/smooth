@@ -3,16 +3,16 @@
 #start-here
 
 > [!arch] One sentence
-> Smooth is your always-on AI assistant (Big Smooth) and the CLI that runs your coding agents (`th`), shipped as one Rust binary that runs on your machine.
+> Smooth lets you run many coding agents on one machine without them tripping over each other. It is one Rust binary, `th`, and it also includes Big Smooth, an optional local assistant.
 
 New here? [[Start-Here/Quickstart]] gets you running, or paste the [[Start-Here/Install-Prompt|install prompt]] into your coding agent.
 
-## Two halves, one binary
+## What is in the binary
 
-| Half                       | What it is                                                                                                                                                                                     |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Big Smooth**             | A personal assistant that stays running on your Mac or Linux box. It remembers things, works with your calendar, reminders and messages, searches the web, and notifies your devices.          |
-| **The `th` agent toolbox** | What `th harness enable` adds to Claude Code, Codex, OpenCode and Cursor: pearls work tracking, agent mail between sessions, handoffs, the context budget, and SmoothFlow for running a fleet. |
+| Part                       | What it is                                                                                                                                                                                                                               |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The `th` agent toolbox** | What `th harness enable` adds to Claude Code, Codex, OpenCode and Cursor: pearls work tracking, agent mail between sessions, handoffs, the context budget, a build queue and cache, attested checks, and SmoothFlow for running a fleet. |
+| **Big Smooth**             | Optional. A personal assistant that stays running on your Mac or Linux box. It remembers things, works with your calendar, reminders and messages, searches the web, and notifies your devices.                                          |
 
 The same binary is also `smoo`, the CLI for the [Smoo AI](https://smoo.ai) platform (CRM, config, agents, analytics).
 
@@ -42,6 +42,8 @@ Big Smooth acts as you, on your machine. Three layers sit between the model and 
 1. A permission gate with deny rules, installed first. Tools that can't be undone (such as cancelling a calendar event) ask before they run.
 2. **Narc**: secret, prompt-injection and dangerous-shell detectors on every tool call, plus secret redaction.
 3. An opt-in kernel sandbox for shell commands (macOS only; `th settings set sandbox.enabled true`).
+
+Big Smooth does not ask before most actions by default, and none of this covers the coding agents you run alongside it. If Tailscale is running, `th up` also shares Big Smooth with your tailnet. See [SECURITY.md](https://github.com/SmooAI/smooth/blob/main/SECURITY.md).
 
 Run it where you'd run any trusted coding agent. It is single-tenant: one owner per instance.
 

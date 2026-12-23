@@ -3,7 +3,7 @@
 #start-here
 
 > [!info] Ten minutes from nothing to a working setup
-> Install `th`, choose a model, say hello to Big Smooth, then wire `th` into the coding agents you already use. If you'd rather have your coding agent do all of this, paste the [[Start-Here/Install-Prompt|install prompt]] into it instead.
+> Install `th`, choose a model, say hello to Big Smooth, then wire `th` into the coding agents you already use. Only want the multi-agent tools? Do steps 1 and 4; they need no model and no account. If you'd rather have your coding agent do all of this, paste the [[Start-Here/Install-Prompt|install prompt]] into it instead.
 
 ## 1. Install
 
@@ -40,6 +40,8 @@ th model login                    # no argument: pick from the list
 th providers add mylab --url https://llm.example.com/v1 --api-key sk-… --format openai --model my-model
 th providers add myproxy --url https://proxy.example.com --api-key … --format anthropic --model my-model
 ```
+
+Anthropic-format providers work in `th code`, but not yet in Big Smooth's chat.
 
 `th model status` shows what is configured. The first provider you add with `th providers add` gets every routing slot; `th routing` moves slots later.
 

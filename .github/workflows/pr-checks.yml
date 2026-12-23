@@ -401,6 +401,11 @@ jobs:
                       exit 1
                   fi
 
+            # Ungated: offline, under a second, and it breaks when either install.sh
+            # or release.yml changes an asset name without the other.
+            - name: Installer matches release assets
+              run: bash scripts/install.test.sh
+
             # Same step-gating rationale as the rust job above: the job must keep
             # reporting for branch protection, so only the work is skipped.
             - name: Detect changes
