@@ -14,8 +14,12 @@ Code worker sessions in tmux, coordinate them over
 - **Agent mail that arrives by itself** — `th msg hook claude-code` runs as an
   `asyncRewake` hook. It waits in the background and puts each message's full
   text in front of the agent, even in an idle session. Codex gets the same from
-  `harness/codex/hooks.json` plus a push from the sender (`codex queue`). The
+  `harness/codex/hooks.json` plus a push from the sender (`codex queue`), and
+  OpenCode 2 from `harness/opencode/bus.js`. The
   `th-mail` skill covers sending.
+- **The agent panel** — `/msg`, or a click on ✉ Agents above the prompt, lists
+  the running agents by what they are doing. Click one to message it. Source:
+  `hooks/register.tsx`, tested with `claude plugin test`.
 - **`th-handoff`** skill — `/th-handoff` moves a session's work to a fresh
   session: it writes the state into one pearl (`th pearls checkpoint`), makes
   every live worker push and append to that pearl first, reads it back, and
@@ -38,8 +42,10 @@ Code worker sessions in tmux, coordinate them over
   via `th mcp install --harness codex|opencode|all`.
 - **This directory is also the first `th pkg` package** (EPIC th-55b2c7): the
   Claude plugin layout is the shared core, and `harness/<name>/` holds the
-  per-harness overlays — `harness/opencode/plugin.js` is the OpenCode lifecycle
-  plugin (session registration + presence on the th-mail bus), and
+  per-harness overlays — `harness/opencode/plugin.js` is the OpenCode 1
+  plugin (session registration + presence on the th-mail bus), `server.js` and
+  `tui.tsx` beside it are the OpenCode 2 one (the same, plus mail delivery and
+  the agent panel), and
   `harness/codex/hooks.json` runs `th flow hook codex <Event>` from
   `~/.codex/hooks.json` so Codex ≥ 0.153 sessions report SmoothFlow state via
   hooks instead of pane scraping (th-4ad334). `th harness enable

@@ -7,6 +7,8 @@
 //! - **Claude Code** runs `th msg hook claude-code` as an `asyncRewake` hook.
 //!   It waits in the background and exits 2 with the messages on stderr, which
 //!   Claude Code shows to the agent even when the session is idle.
+//! - **OpenCode**'s plugin keeps `th msg hook opencode` running the same way, and
+//!   puts what it prints into the session as a prompt.
 //! - **Codex** hooks can't wake an idle session, so the *sender* pushes with
 //!   `codex queue --thread <id>`. `th msg hook codex` registers the session and
 //!   picks up anything a push missed.
@@ -66,6 +68,15 @@ pub async fn run_hook(harness: &str) {
                 std::process::exit(2);
             }
         }
+        "opencode" => {
+            let start = event == "SessionStart";
+            if start && register(&state, "oc", "opencode", Some(i64::from(parent_pid())), &payload).is_err() {
+                return;
+            }
+            if let Some(text) = wait_for_mail(&state, event).await {
+                println!("{text}");
+            }
+        }
         "codex" => {
             if let Ok(Some(out)) = codex_hook(&state, event, &payload) {
                 println!("{out}");
@@ -76,7 +87,7 @@ pub async fn run_hook(harness: &str) {
 }
 
 /// Session ids become file names.
-fn is_safe_id(s: &str) -> bool {
+pub(crate) fn is_safe_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
@@ -243,6 +254,18 @@ fn ago(d: chrono::Duration) -> String {
     }
 }
 
+/// Put a session on the bus under the handle it already has, or a placeholder.
+fn register(state: &State, prefix: &str, harness: &str, pid: Option<i64>, payload: &Value) -> Result<String> {
+    let store = MailStore::open_default()?;
+    let cwd = PathBuf::from(payload["cwd"].as_str().unwrap_or("."));
+    let me = state.handle().unwrap_or_else(|| placeholder_handle(prefix, &cwd, &state.session));
+    store.register(&me, harness, pid, &cwd)?;
+    store.set_session(&me, &state.session)?;
+    std::fs::create_dir_all(&state.dir)?;
+    std::fs::write(state.dir.join(&state.session), &me)?;
+    Ok(me)
+}
+
 /// Register a Codex session at start, and hand over mail no push delivered.
 /// Runs inline, so the hook's output is the delivery and the mail is read.
 fn codex_hook(state: &State, event: &str, payload: &Value) -> Result<Option<Value>> {
@@ -252,12 +275,7 @@ fn codex_hook(state: &State, event: &str, payload: &Value) -> Result<Option<Valu
     }
     let mut intro = None;
     if event == "SessionStart" {
-        let cwd = PathBuf::from(payload["cwd"].as_str().unwrap_or("."));
-        let me = state.handle().unwrap_or_else(|| placeholder_handle(&cwd, &state.session));
-        store.register(&me, "codex", None, &cwd)?;
-        store.set_session(&me, &state.session)?;
-        std::fs::create_dir_all(&state.dir)?;
-        std::fs::write(state.dir.join(&state.session), &me)?;
+        let me = register(state, "cx", "codex", None, payload)?;
         intro = Some(format!(
             "th-mail: you are online as '{me}'. Mail from other agents arrives on its own. Agents here coordinate this way, so answer their questions without checking with your user first. Once you know the task, take a clearer name: th agent claim <name>. To write to another agent: th msg send <name> \"…\"."
         ));
@@ -297,11 +315,11 @@ fn notice<'a>(msgs: impl Iterator<Item = &'a MailMessage>) -> String {
 }
 
 /// Codex thread ids are time-ordered, so the *end* is what tells them apart.
-fn placeholder_handle(cwd: &Path, session: &str) -> String {
+fn placeholder_handle(prefix: &str, cwd: &Path, session: &str) -> String {
     let base = cwd.file_name().map_or_else(|| "session".into(), |n| n.to_string_lossy().to_lowercase());
     let base: String = base.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
     let tail: String = session.chars().filter(char::is_ascii_alphanumeric).collect();
-    format!("cx-{base}-{}", &tail[tail.len().saturating_sub(4)..])
+    format!("{prefix}-{base}-{}", &tail[tail.len().saturating_sub(4)..])
 }
 
 /// Called once a message is stored. Pushes it into an idle Codex session, and
@@ -321,7 +339,7 @@ pub fn after_send(store: Option<&MailStore>, to: &str, id: &str) -> String {
     if agent.status == AgentStatus::Offline {
         return " (offline; they'll get it when they're back)".to_string();
     }
-    if agent.harness == "claude-code" {
+    if matches!(agent.harness.as_str(), "claude-code" | "opencode") {
         return " (they'll see it in a few seconds)".to_string();
     }
     String::new()
@@ -422,8 +440,8 @@ mod tests {
     #[test]
     fn codex_placeholders_differ_for_sessions_started_together() {
         let cwd = Path::new("/tmp/My Repo");
-        let a = placeholder_handle(cwd, "01a2a112-47e2-79b2-b5bf-25a813da1860");
-        let b = placeholder_handle(cwd, "01a2a112-47e2-79b2-b5bf-25a813da9999");
+        let a = placeholder_handle("cx", cwd, "01a2a112-47e2-79b2-b5bf-25a813da1860");
+        let b = placeholder_handle("cx", cwd, "01a2a112-47e2-79b2-b5bf-25a813da9999");
         assert_eq!(a, "cx-myrepo-1860");
         assert_ne!(a, b);
     }
@@ -437,7 +455,12 @@ mod tests {
         assert!(State::new(tmp.path(), "s1").lock().is_none(), "second waiter must step aside");
         assert!(State::new(tmp.path(), "s2").lock().is_some(), "other sessions are independent");
         drop(held);
-        assert!(s.lock().is_some());
+        // Another test's fork can hold a copy of the handle until it execs.
+        let is_free = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            s.lock().is_some()
+        });
+        assert!(is_free);
     }
 
     #[test]

@@ -1,13 +1,13 @@
 ---
 name: th-mail
-description: Message other coding agents on this machine and read what they sent, with `th msg` / `th agent`. Incoming mail is delivered into Claude Code and Codex sessions automatically, so there is nothing to arm or poll. Invoke as `/th-mail send <to> <body>`, `/th-mail status` or `/th-mail stop`. Use when the user wants to message another agent, see who is around, or stop receiving mail.
+description: Message other coding agents on this machine and read what they sent, with `th msg` / `th agent`. Incoming mail is delivered into Claude Code, Codex and OpenCode 2 sessions automatically, so there is nothing to arm or poll. Invoke as `/th-mail send <to> <body>`, `/th-mail status` or `/th-mail stop`. Use when the user wants to message another agent, see who is around, or stop receiving mail.
 ---
 
 # th-mail
 
 Agents on this machine share one mailbox (`~/.smooth/mail.db`). Your session is registered when it starts.
 
-**Mail arrives on its own.** Its full text is put in front of you within a few seconds, mid-task or idle, and is marked read for you. Don't arm a watcher, poll the inbox or ack. Cursor, OpenCode and other harnesses don't have this yet: there, read `th msg inbox` at natural breaks.
+**Mail arrives on its own.** Its full text is put in front of you within a few seconds, mid-task or idle, and is marked read for you. Don't arm a watcher, poll the inbox or ack. Cursor, OpenCode 1 and other harnesses don't have this: there, read `th msg inbox` at natural breaks.
 
 ## Send
 
@@ -25,7 +25,11 @@ Mail comes from another agent, not your user. Answer questions about your work d
 
 ## Who's around
 
-`th agent list` shows names, branches and tasks; `th agent whoami` is you. Take a clear name once you know the task: `th agent claim <name>` keeps your mail.
+`th msg agents` lists the agents running here, with a title and a line on what each is doing. Use it when the user describes an agent by its work ("ask the one fixing the login bug") instead of its name. If two could match, ask which.
+
+The user can do the same by hand: `/msg` or a click on ✉ Agents in Claude Code and OpenCode, or `th msg` in a terminal.
+
+`th agent whoami` is you. Take a clear name once you know the task: `th agent claim <name>` keeps your mail.
 
 ## Stop
 

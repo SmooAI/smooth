@@ -25,6 +25,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const addrFile = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'flow-addr-')), 'daemon.addr');
 await fs.writeFile(addrFile, `127.0.0.1:${server.address().port}\n`);
 process.env.SMOOTH_DAEMON_ADDR_FILE = addrFile;
+process.env.SMOOTH_FLOW_ADDR_FILE = '/nonexistent/flow.addr'; // not this machine's own daemon
 assert.equal(await flowHooksUrl(addrFile), `http://127.0.0.1:${server.address().port}/api/flow/hooks`);
 assert.equal(await flowHooksUrl('/nonexistent/daemon.addr', '/nonexistent/flow.addr'), '', 'no daemon advertised ⇒ no URL, no throw');
 
