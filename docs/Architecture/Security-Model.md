@@ -2,21 +2,22 @@
 
 #architecture #security
 
-> [!warn] Trusted-environment posture today
-> The microVM boundary is gone. Big Smooth runs the operative as a **host subprocess with host-level access** to your working directory — no VM, no kernel-enforced egress, no filesystem sandbox. The surviving in-process guard is **Narc** tool surveillance plus role-scoped tool gating. Run Smooth where you'd run any coding agent you trust on your machine, on loopback or a trusted tailnet. The auto-mode permission engine (`th-515a13`) and the daemon's kernel-sandbox direction (`th-c89c2a`) are rebuilding real enforcement — both **in progress**, documented below as planned.
+> [!warn] No isolation by default
+> Big Smooth runs as a host process with your user account's access. There is no VM, and the kernel sandbox is opt-in and macOS only. The user-facing summary, including what is **not** covered, is [SECURITY.md](https://github.com/SmooAI/smooth/blob/main/SECURITY.md).
 
 ## What enforces things today
 
-Every tool call the operative makes passes two in-process hooks on its `ToolRegistry`, in order:
+Every Big Smooth tool call passes the same hook chain, sidekicks' calls included (`hooks/sidekick.rs`):
 
-1. **`PermissionHook`** (from the `smooth-operator` engine) — role-scoped tool gating. The operative's agent role (`SMOOTH_AGENT`, default `fixer`) declares which tools and permissions it's allowed; the hook blocks anything outside that surface. This is capability scoping, not a network/FS boundary.
-2. **`NarcHook`** (`smooth-narc`) — surveillance. Fast regex detectors run on every call:
-    - **Secret detection** — 10 patterns (API keys, tokens, private-key headers, …). A tool call or result carrying a secret is flagged/blocked.
-    - **Prompt-injection guard** — 6 patterns over incoming content.
-    - **Write guard** — optional (`SMOOTH_NARC_WRITE_GUARD=1`); off by default because the workspace is expected to be written.
-    - Ambiguous cases can escalate to an **LLM judge** (`smooth-judge` slot) for a yes/no verdict.
+1. **`PermissionHook`** (from the `smooth-operator` engine), installed first. It runs in `AutoMode::Bypass` by default: everything is allowed except the engine's circuit-breakers and the daemon's embedded `DenyPolicy` (`DENY_POLICY_TOML` in `operator.rs`), which no mode or grant can waive. `th settings set auto_mode ask|accept-edits|deny` is stricter; an `ask` parks the turn until the user answers.
+2. **`NarcHook`** (`hooks/narc.rs`). Before a call: blocks dangerous shell commands and secret exfiltration, and escalates ambiguous prompt-injection hits to an LLM judge that fails closed. After a call: redacts detected secrets from the result before the model sees it.
+3. **Kernel sandbox** for shell subprocesses (`smooth-tools/src/sandbox.rs`). Off by default, enforced on macOS only.
 
-`smooth-policy` TOML is still parsed by the operative, but only to log the intended network allowlist and phase and to feed Narc's surveillance context. **It no longer enforces anything** — the Wonk rule engine and the Goalie iptables/FUSE proxy that turned that policy into a kernel boundary were removed.
+These checks cover Big Smooth. Claude Code, Codex, OpenCode and Cursor sessions, including those SmoothFlow starts, use their own permission systems.
+
+## Network exposure
+
+The daemon binds `127.0.0.1`. When Tailscale is up it also runs `tailscale serve` (`tailscale.serve`, on by default), which publishes the web UI to the tailnet over HTTPS. The served page carries the operator token (`web_router_with_token`), so **reaching the page is enough to drive the agent**; the tailnet's own access rules are the only gate.
 
 ## Credential vault (ADR-015)
 
@@ -40,11 +41,11 @@ Shipped so far: the store and the offline `th vault` commands. Filling a tab (da
 
 Git history at the teardown PR's parent commit (`5ccdd51`) is the archive for all of it.
 
-## Planned — auto-mode permission engine (`th-515a13`, in progress)
+## Original plan: auto-mode permission engine (`th-515a13`)
 
-The near-term replacement for Wonk's interactive posture: a Claude-Code-style **three-way verdict** (`allow` / `deny` / `ask`) on `smooth-policy`, with `ask` surfaced as an interactive prompt in chat and the decision persisted at a chosen scope (`Once`, `Session`, `PearlProject`, `User`). Policy sources stack, narrowest scope wins. This is being built in parallel now; check the pearl for landed status.
+Kept for background; what shipped is described above. The replacement for Wonk's interactive posture: a Claude-Code-style **three-way verdict** (`allow` / `deny` / `ask`) on `smooth-policy`, with `ask` surfaced as an interactive prompt in chat and the decision persisted at a chosen scope (`Once`, `Session`, `PearlProject`, `User`). Policy sources stack, narrowest scope wins.
 
-## Planned — kernel sandbox direction (`th-c89c2a`)
+## Kernel sandbox direction (`th-c89c2a`)
 
 The [[Daemon-Direction|daemon epic]]'s security verdict: the load-bearing boundary becomes the **kernel**, not the permission layer (a reasoning agent can talk its way past an intent layer, but not past kernel FS/network scoping). The target:
 

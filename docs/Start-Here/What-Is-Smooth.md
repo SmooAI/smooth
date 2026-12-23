@@ -3,16 +3,16 @@
 #start-here
 
 > [!arch] One sentence
-> Smooth is your always-on AI assistant (Big Smooth) and the CLI that runs your coding agents (`th`), shipped as one Rust binary that runs on your machine.
+> Smooth lets you run many coding agents on one machine without them tripping over each other. It is one Rust binary, `th`.
 
 New here? [[Start-Here/Quickstart]] gets you running, or paste the [[Start-Here/Install-Prompt|install prompt]] into your coding agent.
 
-## Two halves, one binary
+## What is in the binary
 
-| Half                       | What it is                                                                                                                                                                                     |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Big Smooth**             | A personal assistant that stays running on your Mac or Linux box. It remembers things, works with your calendar, reminders and messages, searches the web, and notifies your devices.          |
-| **The `th` agent toolbox** | What `th harness enable` adds to Claude Code, Codex, OpenCode and Cursor: pearls work tracking, agent mail between sessions, handoffs, the context budget, and SmoothFlow for running a fleet. |
+| Part                       | What it is                                                                                                                                                                                                                               |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The `th` agent toolbox** | What `th harness enable` adds to Claude Code, Codex, OpenCode and Cursor: pearls work tracking, agent mail between sessions, handoffs, the context budget, a build queue and cache, attested checks, and SmoothFlow for running a fleet. |
+| **The local service**      | What `th up` starts. It runs SmoothFlow, and hosts Big Smooth, an agent of its own that is not a promoted feature while the Smoo AI services it relies on are offline.                                                                   |
 
 The same binary is also `smoo`, the CLI for the [Smoo AI](https://smoo.ai) platform (CRM, config, agents, analytics).
 
@@ -28,7 +28,7 @@ There is no VM, no container and no image pull. See [[Architecture/Daemon-Module
 
 Big Smooth needs a model, and you choose where it comes from:
 
-- **Family plan**: $9/month with a 14-day free trial; hosted models through the Smoo AI gateway with one key. `th model login smooai-gateway`. See [smoo.ai/big-smooth#plan](https://smoo.ai/big-smooth#plan).
+- **Family plan** (hosted models): unavailable while the Smoo AI services are offline.
 - **Bring your own key**: any OpenAI- or Anthropic-compatible endpoint. `th model login <provider>` or `th providers add <id> --url … --format openai|anthropic`.
 
 ## Local-first
@@ -42,6 +42,8 @@ Big Smooth acts as you, on your machine. Three layers sit between the model and 
 1. A permission gate with deny rules, installed first. Tools that can't be undone (such as cancelling a calendar event) ask before they run.
 2. **Narc**: secret, prompt-injection and dangerous-shell detectors on every tool call, plus secret redaction.
 3. An opt-in kernel sandbox for shell commands (macOS only; `th settings set sandbox.enabled true`).
+
+Big Smooth does not ask before most actions by default, and none of this covers the coding agents you run alongside it. If Tailscale is running, `th up` also shares Big Smooth with your tailnet. See [SECURITY.md](https://github.com/SmooAI/smooth/blob/main/SECURITY.md).
 
 Run it where you'd run any trusted coding agent. It is single-tenant: one owner per instance.
 

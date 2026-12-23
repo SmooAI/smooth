@@ -123,6 +123,11 @@ jobs:
                   sudo rm -f /etc/apt/sources.list.d/google-chrome*
                   sudo apt-get update && sudo apt-get install -y libdbus-1-dev libcap-ng-dev pkg-config protobuf-compiler tmux llvm
 
+            # windows-latest dropped unzip in December 2026, and mise-action needs it.
+            - name: Install unzip
+              if: steps.gate.outputs.run == 'true' && runner.os == 'Windows'
+              run: choco install unzip -y --no-progress
+
             # No apt on Windows — protoc is the only native build-time tool the
             # workspace needs there (tonic-build in smooth-scribe et al.).
             - name: Install protoc
@@ -400,6 +405,11 @@ jobs:
                       echo "::error::changesets must name '@smooai/smooth' — any other package name breaks Release's changeset version"
                       exit 1
                   fi
+
+            # Ungated: offline, under a second, and it breaks when either install.sh
+            # or release.yml changes an asset name without the other.
+            - name: Installer matches release assets
+              run: bash scripts/install.test.sh
 
             # Same step-gating rationale as the rust job above: the job must keep
             # reporting for branch protection, so only the work is skipped.

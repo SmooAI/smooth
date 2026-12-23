@@ -69,7 +69,6 @@ mod tests {
             "autoCompactWindow",
             "model_auto_compact_token_limit = 300000",
             "th doctor --setup-statusline",
-            "th model login",
             "/reload-plugins",
         ] {
             assert!(p.contains(needle), "prompt is missing `{needle}`");

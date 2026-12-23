@@ -131,7 +131,12 @@ if [[ ! -x "$ZIG" ]]; then
   [[ "$got" == "$want" ]] || { echo "error: no mirror served Zig $zig_version with sha256 $want" >&2; exit 1; }
   rm -rf "$ZIG_DIR"
   if [[ $windows == 1 ]]; then
-    unzip -q "$tmp/zig.$ext" -d "$WORK"
+    # GitHub's Windows image stopped shipping unzip; Windows' own tar reads zips.
+    if command -v unzip >/dev/null; then
+      unzip -q "$tmp/zig.$ext" -d "$WORK"
+    else
+      "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$tmp/zig.$ext")" -C "$(cygpath -w "$WORK")"
+    fi
   else
     tar -xJf "$tmp/zig.$ext" -C "$WORK"
   fi
