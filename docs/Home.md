@@ -12,7 +12,7 @@ cssclasses:
 #moc
 
 > [!arch] About Smooth
-> Smooth lets you run many coding agents on one machine without them tripping over each other: one task list, mailbox, handoffs, build queue and test record for all of them. It is one Rust binary, `th`, and it includes Big Smooth, an optional local assistant. `th up` starts Big Smooth on your machine, with Narc surveillance on every tool call. No Docker. No nested virtualization. Local-first, with an optional cloud: sign in for synced memory and phone notifications, or take the Family plan for hosted models.
+> Smooth lets you run many coding agents on one machine without them tripping over each other: one task list, mailbox, handoffs, build queue and test record for all of them. It is one Rust binary, `th`. Local-first, with no account needed.
 
 Smooth is part of the [Smoo AI](https://smoo.ai) platform — AI built into every product. This vault is the canonical source of truth for Smooth's architecture, operations, and decisions. New? Start with [[Start-Here/Quickstart]] (or paste the [[Start-Here/Install-Prompt|install prompt]] into your coding agent), then [[Start-Here/What-Is-Smooth]] and the map below.
 

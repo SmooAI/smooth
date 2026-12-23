@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://smoo.ai"><img src=".github/banner.png" alt="smooth: coordinate teams of AI agents. One binary." width="100%" /></a>
+  <img src=".github/banner.png" alt="smooth: coordinate teams of AI agents. One binary." width="100%" />
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@ brew install SmooAI/tools/th     # macOS (Apple Silicon) and Linux
 th harness enable all            # connect the coding agents you already have
 ```
 
-[How it works](#how-it-works) · [Install](#install) · [SmoothFlow](#see-every-agent-smoothflow) · [Big Smooth](#big-smooth-a-local-assistant) · [When to use something else](#when-to-use-something-else) · [Docs](docs/Home.md)
+[How it works](#how-it-works) · [Install](#install) · [SmoothFlow](#see-every-agent-smoothflow) · [When to use something else](#when-to-use-something-else) · [Docs](docs/Home.md)
 
 ## How it works
 
@@ -96,8 +96,7 @@ Install or update th (Smooth, by Smoo AI) to the latest release on this machine 
    - ~/.claude/settings.json has "autoCompactWindow": 300000, unless I set my own value.
    - ~/.codex/config.toml has model_auto_compact_token_limit = 300000.
    - If ~/.claude/settings.json has no statusLine entry, run `th doctor --setup-statusline`.
-4. Choose a model: run `th model login`. Pick smooai-gateway for the Smoo AI Family plan, or enter my own OpenAI or Anthropic key.
-5. Report what changed and anything that failed, with the exact errors. Then tell me to restart running sessions (or run /reload-plugins in Claude Code).
+4. Report what changed and anything that failed, with the exact errors. Then tell me to restart running sessions (or run /reload-plugins in Claude Code).
 ```
 
 `th install-prompt --copy` puts this on your clipboard.
@@ -119,17 +118,7 @@ th flow fanout --help            # give one prompt to several agents, keep the b
 
 There is also a [Mac app](https://downloads.smoo.ai/smoothflow/latest-arm64.dmg) (Apple Silicon), shown above. [More about SmoothFlow](docs/Architecture/SmoothFlow.md).
 
-## Big Smooth: a local assistant
-
-`th up` also starts Big Smooth, an assistant that stays running on your machine. Chat at <http://localhost:4400>, or in the terminal with `th code`. It remembers what you tell it, searches the web, runs prompts on a schedule, and on a Mac works with Calendar, Reminders, Messages and Contacts once you grant access.
-
-It is optional. The task list, mail, handoffs, build queue and attested checks work without it. Unlike them, it needs a model:
-
-- **Your own key, or a local model:** `th model login openai` (or `openrouter`, `google`, `ollama`, …). Anthropic keys work in `th code`, but not yet in Big Smooth's chat.
-- **Hosted models:** the [Smoo AI Family plan](https://smoo.ai/big-smooth#plan), $9/month after a 14-day trial, with `th model login smooai-gateway`.
-
-> [!IMPORTANT]
-> Big Smooth acts as you, with your files and accounts. By default it can change a file or send a message without asking. It blocks a list of dangerous commands, and asks before a few actions such as deleting a calendar event. `th settings set auto_mode ask` makes it stricter. If Tailscale is running, it is also shared with your tailnet. Read [SECURITY.md](SECURITY.md) before you start it.
+The local service can also run an agent of its own, which acts with your account's access. It does nothing until you give it a model. Read [SECURITY.md](SECURITY.md) before you do.
 
 ## When to use something else
 
@@ -141,12 +130,9 @@ It is optional. The task list, mail, handoffs, build queue and attested checks w
 ## Extend it
 
 - **`th pkg install <owner/repo>`** installs one package of skills, rules, MCP servers and hooks into your agents. [Harness packages](docs/Engineering/Harness-Packages.md).
-- **`th mcp add <name> <command…>`** gives Big Smooth another MCP server. [Extending Smooth](docs/extending.md).
 - **`th harness add <source>`** teaches SmoothFlow about a new coding agent. [Harness manifests](docs/Engineering/Harness-Manifests.md).
 
 `th --help` lists every command, and adding `ai` to one, as in `th pearls ai`, prints a guide written for agents. [Full command reference](docs/Engineering/Using-th-CLI.md).
-
-The same program is also installed as `smoo`, the command line for the [Smoo AI](https://smoo.ai) business platform. Ignore it if you don't use Smoo AI.
 
 ## Development
 
@@ -163,4 +149,4 @@ Issues and pull requests are welcome. Start with the [architecture overview](doc
 
 ## License
 
-MIT © [Smoo AI](https://smoo.ai). See [LICENSE](LICENSE).
+MIT © [Smoo AI](https://github.com/SmooAI). See [LICENSE](LICENSE).
