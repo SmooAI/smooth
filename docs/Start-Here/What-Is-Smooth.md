@@ -43,7 +43,7 @@ Big Smooth acts as you, on your machine. Three layers sit between the model and 
 2. **Narc**: secret, prompt-injection and dangerous-shell detectors on every tool call, plus secret redaction.
 3. An opt-in kernel sandbox for shell commands (macOS only; `th settings set sandbox.enabled true`).
 
-Big Smooth does not ask before most actions by default, and none of this covers the coding agents you run alongside it. If Tailscale is running, `th up` also shares Big Smooth with your tailnet. See [SECURITY.md](https://github.com/SmooAI/smooth/blob/main/SECURITY.md).
+Big Smooth does not ask before most actions by default, and none of this covers the coding agents you run alongside it. It is reachable only from this machine unless you turn on Tailscale sharing. See [SECURITY.md](https://github.com/SmooAI/smooth/blob/main/SECURITY.md).
 
 Run it where you'd run any trusted coding agent. It is single-tenant: one owner per instance.
 

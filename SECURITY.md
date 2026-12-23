@@ -49,13 +49,15 @@ th settings set auto_mode ask
 
 ## Who can reach Big Smooth
 
-Big Smooth listens on `127.0.0.1`, so other machines can't connect directly. There is one important exception: **if [Tailscale](https://tailscale.com) is running, `th up` also shares Big Smooth with your tailnet.** The web page signs its visitor in automatically, so anyone who can open it can use the agent as you.
+Big Smooth listens on `127.0.0.1`, so other machines can't connect directly. You can choose to share it with your [Tailscale](https://tailscale.com) network. **Before you do, know that the web page signs its visitor in automatically, so anyone on your tailnet who can open it can use the agent as you.**
 
-That is convenient when every device on the tailnet is yours. If you share your tailnet with other people, turn it off before running `th up`:
+Only turn it on if every device on the tailnet is yours, then restart with `th down` and `th up`:
 
 ```bash
-th settings set tailscale.serve false
+th settings set tailscale.serve true
 ```
+
+Versions up to 0.97 shared automatically when Tailscale was running. If you used one, run `tailscale serve status` after upgrading. An entry for Big Smooth can be left behind if the old version was killed rather than stopped.
 
 ## Reporting a vulnerability
 

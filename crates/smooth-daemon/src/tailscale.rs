@@ -17,8 +17,9 @@
 //!
 //! Every tailscale interaction is best-effort: any failure (CLI missing, node
 //! down, command error, malformed output) is logged and swallowed. The daemon
-//! continues serving on loopback regardless. Set `SMOOTH_TAILSCALE_SERVE=0`
-//! (or `false`) to opt out entirely.
+//! continues serving on loopback regardless. It is
+//! off by default; `th settings set tailscale.serve true` (or
+//! `SMOOTH_TAILSCALE_SERVE=1`) turns it on.
 //!
 //! Verified against `tailscale 1.96.5`: background serve is
 //! `tailscale serve --bg --https=<port> http://127.0.0.1:<local>`. The tailnet
@@ -32,11 +33,10 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-/// Environment variable that, when set to `0`/`false` (case-insensitive),
-/// disables tailnet exposure entirely.
-const OPT_OUT_ENV: &str = "SMOOTH_TAILSCALE_SERVE";
+/// Environment variable that turns tailnet exposure on (`1`/`true`/`yes`/`on`).
+const OPT_IN_ENV: &str = "SMOOTH_TAILSCALE_SERVE";
 
-/// The `th settings` key that maps to [`OPT_OUT_ENV`] (th-f95ecf).
+/// The `th settings` key that maps to [`OPT_IN_ENV`] (th-f95ecf).
 const SETTING_KEY: &str = "tailscale.serve";
 
 /// Subset of `tailscale status --json` we care about.
@@ -56,10 +56,11 @@ struct SelfNode {
     online: Option<bool>,
 }
 
-/// Whether the daemon's tailnet exposure has been disabled via the opt-out env
-/// var. Pure helper so the env-var contract is unit-testable.
-fn is_opted_out(value: Option<&str>) -> bool {
-    matches!(value.map(str::trim).map(str::to_ascii_lowercase).as_deref(), Some("0" | "false"))
+/// Whether the user asked for tailnet exposure. Off unless explicitly turned
+/// on (th-839b8e): the served page carries the operator token, so whoever can
+/// open it can drive the agent. Anything unrecognised stays off.
+fn is_opted_in(value: Option<&str>) -> bool {
+    matches!(value.map(str::trim).map(str::to_ascii_lowercase).as_deref(), Some("1" | "true" | "yes" | "on"))
 }
 
 /// Argv (sans the `tailscale` program name) that exposes the loopback
@@ -161,15 +162,15 @@ pub struct TailscaleServe {
 impl TailscaleServe {
     /// Best-effort: expose the loopback `local_port` on the tailnet over HTTPS.
     ///
-    /// Returns `None` (logging at info/warn) when exposure is opted out via
-    /// `SMOOTH_TAILSCALE_SERVE=0|false`, when [`available`] is `false`, or when
+    /// Returns `None` (logging at info/warn) unless the user opted in via
+    /// `SMOOTH_TAILSCALE_SERVE=1` or the setting, when [`available`] is `false`, or when
     /// the `tailscale serve` invocation fails. Never panics; never propagates
     /// errors to the caller.
     #[must_use]
     pub fn start(local_port: u16) -> Option<Self> {
-        // th-f95ecf: or `th settings set tailscale.serve false`; the env var wins.
-        if is_opted_out(smooth_policy::settings::raw(SETTING_KEY).as_deref()) {
-            tracing::info!("tailnet serve opted out ({OPT_OUT_ENV} / `th settings` {SETTING_KEY}); daemon stays loopback-only");
+        // th-f95ecf: or `th settings set tailscale.serve true`; the env var wins.
+        if !is_opted_in(smooth_policy::settings::raw(SETTING_KEY).as_deref()) {
+            tracing::info!("tailnet serve is off; `th settings set {SETTING_KEY} true` (or {OPT_IN_ENV}=1) turns it on");
             return None;
         }
         if !available() {
@@ -322,41 +323,27 @@ mod tests {
     }
 
     #[test]
-    fn opt_out_disables_on_zero_and_false() {
-        assert!(is_opted_out(Some("0")));
-        assert!(is_opted_out(Some("false")));
-        assert!(is_opted_out(Some("False")));
-        assert!(is_opted_out(Some("FALSE")));
-        assert!(is_opted_out(Some("  false  ")));
+    fn exposure_needs_an_explicit_yes() {
+        for on in ["1", "true", "TRUE", " yes ", "on"] {
+            assert!(is_opted_in(Some(on)), "{on:?}");
+        }
+        for off in [None, Some(""), Some("0"), Some("false"), Some("off"), Some("maybe")] {
+            assert!(!is_opted_in(off), "{off:?}");
+        }
     }
 
-    #[test]
-    fn opt_out_does_not_disable_otherwise() {
-        assert!(!is_opted_out(None));
-        assert!(!is_opted_out(Some("1")));
-        assert!(!is_opted_out(Some("true")));
-        assert!(!is_opted_out(Some("")));
-        assert!(!is_opted_out(Some("yes")));
-    }
-
-    /// th-f95ecf: `tailscale.serve = false` in the settings file opts out
-    /// through the same core; the env var still wins.
+    /// th-839b8e: unset means off, all the way through the settings registry;
+    /// the file turns it on and the env var still wins.
     #[test]
     #[allow(clippy::unwrap_used, reason = "unwrap is the idiom for test assertions")]
-    fn settings_file_feeds_opt_out_with_env_winning() {
+    fn settings_default_off_file_opts_in_env_wins() {
         use smooth_policy::settings::{Resolver, SettingsFile};
-        assert_eq!(smooth_policy::settings::def(SETTING_KEY).unwrap().env, OPT_OUT_ENV);
-        let off = || SettingsFile::parse("[tailscale]\nserve = false\n").unwrap();
-        assert!(is_opted_out(Resolver::new(|_| None, off()).raw(SETTING_KEY).as_deref()));
-        // `set tailscale.serve off` stores a TOML bool → "false" → opted out.
-        assert!(is_opted_out(
-            Resolver::new(|_| None, SettingsFile::parse("tailscale.serve = \"off\"\n").unwrap())
-                .raw(SETTING_KEY)
-                .as_deref()
-        ));
-        let env_on = Resolver::new(|n| (n == OPT_OUT_ENV).then(|| "1".to_owned()), off());
-        assert!(!is_opted_out(env_on.raw(SETTING_KEY).as_deref()), "env beats the file");
-        assert!(!is_opted_out(Resolver::new(|_| None, SettingsFile::empty()).raw(SETTING_KEY).as_deref()));
+        assert_eq!(smooth_policy::settings::def(SETTING_KEY).unwrap().env, OPT_IN_ENV);
+        assert!(!is_opted_in(Resolver::new(|_| None, SettingsFile::empty()).raw(SETTING_KEY).as_deref()));
+        let on = || SettingsFile::parse("[tailscale]\nserve = true\n").unwrap();
+        assert!(is_opted_in(Resolver::new(|_| None, on()).raw(SETTING_KEY).as_deref()));
+        let env_off = Resolver::new(|n| (n == OPT_IN_ENV).then(|| "0".to_owned()), on());
+        assert!(!is_opted_in(env_off.raw(SETTING_KEY).as_deref()), "env beats the file");
     }
 
     #[test]
