@@ -15,7 +15,7 @@
 | **Jira sync**              | `th jira sync`                                    | Atlassian REST + the pearl store                                     |
 | **Smoo AI platform**       | `smoo …` (= `th smoo …`)                          | `https://api.smoo.ai` (auth via JWT at `~/.smooth/auth/smooai.json`) |
 | **Provider auth**          | `th model …` / `th providers …`                   | LLM provider credentials at `~/.smooth/providers.json`               |
-| **Operator orchestration** | `th up`, `th run`, `th operators`, `th access`    | Big Smooth daemon; operatives as host subprocesses                   |
+| **Operator orchestration** | `th up`, `th run`                                 | Big Smooth daemon; operatives as host subprocesses                   |
 | **Coding TUI**             | `th` (no args) or `th code`                       | smooth-code crate, ratatui                                           |
 | **Worktree helpers**       | `th worktree create/list/merge/remove`            | git plumbing                                                         |
 | **MCP / plugins / skills** | `th mcp`, `th plugin`, `th skills`                | TOML manifests under `~/.smooth/`                                    |
@@ -229,7 +229,7 @@ th settings ai                       # the generated guide, for handing to an ag
 | `relay.enabled`     | bool                                  | `true`                    | `SMOOTH_RELAY`             | daemon  |
 | `relay.url`         | string                                | `wss://relay.smoo.ai/ws`  | `SMOOTH_RELAY_URL`         | daemon  |
 | `sandbox.enabled`   | bool                                  | `false`                   | `SMOOTH_SANDBOX`           | tools   |
-| `tailscale.serve`   | bool                                  | `true`                    | `SMOOTH_TAILSCALE_SERVE`   | daemon  |
+| `tailscale.serve`   | bool                                  | `false`                   | `SMOOTH_TAILSCALE_SERVE`   | daemon  |
 | `vault.path`        | string                                | unset (`~/.smooth/vault`) | `SMOOTH_VAULT_PATH`        | th      |
 
 Every key except `daemon.prefer_own` is read when Big Smooth starts, so `set`
@@ -2028,9 +2028,7 @@ th up                                              # boot Smooth platform (host 
 th down                                            # stop — the daemon and its whole process tree, verified (th-eed3de)
 th status                                          # health
 th run <pearl-id | "task text">                    # one headless turn on Big Smooth (title+description of the pearl, or the text); a daemon that is down or refuses = non-zero exit
-th operators list / kill / show
-th access pending / approve / deny / policy        # access-control review queue
-th inbox                                           # messages requiring attention
+th inbox                                           # unread mail from other agents
 ```
 
 ### Claude session supervision (`th claude`)
@@ -3275,8 +3273,6 @@ th jira status
 # Sandbox + operators
 th up / th down / th status
 th run <pearl-id>
-th operators list / kill / show
-th access pending / approve / deny
 
 # Health
 th doctor

@@ -414,48 +414,8 @@ enum Commands {
         #[arg(long)]
         agent: Option<String>,
     },
-    /// Pause a running operative — its agent loop halts until `resume`.
-    Pause {
-        /// The operative id from `th operatives list`.
-        #[arg(value_name = "OPERATIVE_ID")]
-        bead_id: String,
-    },
-    /// Resume a paused operative.
-    Resume {
-        /// The operative id from `th operatives list`.
-        #[arg(value_name = "OPERATIVE_ID")]
-        bead_id: String,
-    },
-    /// Send mid-run guidance to a running operative.
-    Steer {
-        /// The operative id from `th operatives list`.
-        #[arg(value_name = "OPERATIVE_ID")]
-        bead_id: String,
-        /// The guidance message to inject into the run.
-        message: String,
-    },
-    /// Cancel a running operative (stops the run; see also `operatives kill`).
-    Cancel {
-        /// The operative id from `th operatives list`.
-        #[arg(value_name = "OPERATIVE_ID")]
-        bead_id: String,
-    },
-    /// Approve a pending operative review gate.
-    Approve {
-        /// The operative id from `th operatives list`.
-        #[arg(value_name = "OPERATIVE_ID")]
-        bead_id: String,
-    },
-    /// Show operative reviews + notifications needing your attention.
-    ///
-    /// Distinct from `th msg inbox`, which is agent-to-agent mail.
+    /// Show unread agent mail (the same mailbox as `th msg inbox`).
     Inbox,
-    /// Smooth operative management
-    #[command(visible_alias = "operative")]
-    Operatives {
-        #[command(subcommand)]
-        cmd: Option<OperativesCommands>,
-    },
     /// Pearl projects in the global registry (`~/.smooth/registry.json`) — `list`
     /// shows every tracked project.
     ///
@@ -511,11 +471,6 @@ enum Commands {
     Tailscale {
         #[command(subcommand)]
         cmd: TailscaleCommands,
-    },
-    /// Operative access control
-    Access {
-        #[command(subcommand)]
-        cmd: AccessCommands,
     },
     /// Launch interactive coding assistant (same as running th with no args)
     Code {
@@ -1306,14 +1261,6 @@ enum SkillsCommands {
 }
 
 #[derive(Subcommand)]
-enum OperativesCommands {
-    /// List running operative VMs
-    List,
-    /// Tear down a running operative VM
-    Kill { operator_id: String },
-}
-
-#[derive(Subcommand)]
 enum OrgsCommands {
     /// List organizations the logged-in user belongs to.
     List {
@@ -1785,43 +1732,6 @@ enum WorktreeCommands {
 enum TailscaleCommands {
     /// Show Tailscale status
     Status,
-}
-
-#[derive(Subcommand)]
-enum AccessCommands {
-    /// List pending access requests
-    Pending,
-    /// Approve a pending access request.
-    ///
-    /// `id` is the request id printed by `th access pending` (or surfaced
-    /// in the SSE stream). `--scope` controls how long the approval
-    /// sticks: `once` (this request only, default), `session` (VM
-    /// lifetime), `project` (<repo>/.smooth/wonk-allow.toml), `user`
-    /// (~/.smooth/wonk-allow.toml).
-    Approve {
-        /// Pending request id (UUID)
-        id: String,
-        /// Persistence scope (default: once)
-        #[arg(long, default_value = "once")]
-        scope: String,
-        /// Optional glob to bind the approval to instead of the exact
-        /// resource — e.g. `*.openai.com` for any openai.com subdomain.
-        #[arg(long)]
-        glob: Option<String>,
-    },
-    /// Deny a pending access request.
-    Deny {
-        /// Pending request id (UUID)
-        id: String,
-        /// Persistence scope (default: once)
-        #[arg(long, default_value = "once")]
-        scope: String,
-    },
-    /// Show current policy for an operator
-    Policy {
-        /// Operator ID
-        operator_id: String,
-    },
 }
 
 #[derive(Subcommand)]
@@ -2390,14 +2300,8 @@ async fn run_main() -> Result<()> {
         Some(Commands::Heypage { cmd }) => run_smoo(SmooCommands::Heypage { cmd }).await,
         Some(Commands::Files { cmd }) => run_smoo(SmooCommands::Files { cmd }).await,
         Some(Commands::Smoo { cmd }) => run_smoo(cmd).await,
-        Some(Commands::Operatives { cmd }) => cmd_operatives(cmd).await,
         Some(Commands::Inbox) => mail::cmd_inbox().await,
         Some(Commands::Run { pearl_id, model, agent }) => cmd_run(pearl_id.as_deref(), model.as_deref(), agent.as_deref()).await,
-        Some(Commands::Approve { bead_id }) => cmd_approve(&bead_id).await,
-        Some(Commands::Pause { bead_id }) => cmd_steer(&bead_id, "pause", None).await,
-        Some(Commands::Resume { bead_id }) => cmd_steer(&bead_id, "resume", None).await,
-        Some(Commands::Steer { bead_id, message }) => cmd_steer(&bead_id, "steer", Some(&message)).await,
-        Some(Commands::Cancel { bead_id }) => cmd_steer(&bead_id, "cancel", None).await,
         Some(Commands::Attest(args)) => attest::cmd(&args),
         Some(Commands::CiQueue { cmd }) => ci_queue::cmd(cmd),
         Some(Commands::Cargo { args }) => cargo_cmd::cmd(&args),
@@ -2419,7 +2323,6 @@ async fn run_main() -> Result<()> {
         Some(Commands::Worktree { cmd }) => cmd_worktree(cmd),
         Some(Commands::Flow { cmd }) => flow::cmd_flow(cmd).await,
         Some(Commands::Tailscale { cmd }) => cmd_tailscale(cmd),
-        Some(Commands::Access { cmd }) => cmd_access(cmd).await,
         Some(Commands::Jira { cmd }) => cmd_jira(cmd).await,
         Some(Commands::Routing { cmd }) => cmd_routing(cmd).await,
         // `serve` is async (runs the MCP server); the rest are sync config ops.
@@ -3426,65 +3329,6 @@ async fn cmd_model(cmd: ModelCommands) -> Result<()> {
     Ok(())
 }
 
-async fn cmd_operatives(cmd: Option<OperativesCommands>) -> Result<()> {
-    let client = reqwest::Client::new();
-    match cmd.unwrap_or(OperativesCommands::List) {
-        OperativesCommands::List => {
-            let resp = client.get("http://localhost:4400/api/workers").send().await;
-            let json: serde_json::Value = match resp {
-                Ok(r) => r.json().await.unwrap_or(serde_json::json!({"data": []})),
-                Err(_) => {
-                    println!("Cannot reach Big {}. Run: th up", gradient::smooth());
-                    return Ok(());
-                }
-            };
-            let empty = vec![];
-            let workers = json["data"].as_array().unwrap_or(&empty);
-            if workers.is_empty() {
-                println!("\n  {} No active {} operatives.\n", "ℹ".cyan(), gradient::smooth());
-                return Ok(());
-            }
-            println!("\n  {} {} {}\n", "Active".cyan().bold(), gradient::smooth(), "operatives".cyan().bold());
-            for w in workers {
-                let id = w.get("operator_id").and_then(|v| v.as_str()).unwrap_or("?");
-                let bead = w.get("bead_id").and_then(|v| v.as_str()).unwrap_or("");
-                let host_port = w.get("host_port").and_then(serde_json::Value::as_u64).unwrap_or(0);
-                let ports = w.get("port_mappings").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-                println!("  {} {} {}", "●".green().bold(), id.bold(), format!("(pearl {bead})").dimmed());
-                if host_port > 0 {
-                    println!("    {} {}", "runner ws".dimmed(), format!("ws://localhost:{host_port}").cyan());
-                }
-                for p in ports {
-                    if let (Some(guest), Some(host)) = (p.get(0).and_then(serde_json::Value::as_u64), p.get(1).and_then(serde_json::Value::as_u64)) {
-                        if guest != 4096 {
-                            // Skip the runner's own control port; show user-useful forwards.
-                            println!("    {} guest:{guest} → {}", "port".dimmed(), format!("http://localhost:{host}").cyan());
-                        }
-                    }
-                }
-            }
-            println!();
-            Ok(())
-        }
-        OperativesCommands::Kill { operator_id } => {
-            let url = format!("http://localhost:4400/api/workers/{operator_id}");
-            let resp = client.delete(&url).send().await;
-            match resp {
-                Ok(r) => {
-                    let body: serde_json::Value = r.json().await.unwrap_or(serde_json::json!({"ok": false}));
-                    if body.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false) {
-                        println!("\n  {} Operator {} stopped.\n", "✓".green().bold(), operator_id.bold());
-                    } else {
-                        println!("\n  {} No active operator with id {}\n", "✗".red().bold(), operator_id.bold());
-                    }
-                }
-                Err(_) => println!("Cannot reach Big {}. Run: th up", gradient::smooth()),
-            }
-            Ok(())
-        }
-    }
-}
-
 /// What `th run` dispatches: `(pearl id, message)`. A `th-…` argument is that
 /// pearl's title + description; no argument is the first ready pearl; anything
 /// else is the ad-hoc task text.
@@ -3541,50 +3385,6 @@ async fn cmd_run(pearl_id_arg: Option<&str>, model: Option<&str>, agent: Option<
     // `$SMOOTH_URL` / `~/.smooth/daemon.addr` — so a daemon that is down, on
     // another port, or refusing the turn is a non-zero exit with the reason.
     smooth_code::headless::run_headless(cwd, message, model.map(str::to_string), None, false, Some(agent_name)).await
-}
-
-/// `reqwest` only returns `Err` when the request never completed. A 404 or a
-/// 500 is a perfectly successful *round trip*, so `Ok(_)` says nothing about
-/// whether the server did the thing (pearl th-db25d4 item 7). Both `th approve`
-/// and `th steer` used to print their success line on `Ok(_)` and exit 0 —
-/// telling an operator a review was approved when the daemon had never heard
-/// of the bead.
-///
-/// Every non-2xx becomes an `Err` here, carrying the status and whatever the
-/// body said, so the caller's `?` gives it a non-zero exit.
-fn require_success(status: reqwest::StatusCode, url: &str, body: &str) -> Result<()> {
-    if status.is_success() {
-        return Ok(());
-    }
-    let detail = body.trim();
-    if detail.is_empty() {
-        anyhow::bail!("POST {url} returned HTTP {status}");
-    }
-    anyhow::bail!("POST {url} returned HTTP {status}: {detail}")
-}
-
-async fn cmd_approve(bead_id: &str) -> Result<()> {
-    let client = reqwest::Client::new();
-    let url = format!("http://localhost:4400/api/reviews/{bead_id}/approve");
-    let resp = client.post(&url).send().await.with_context(|| format!("POST {url}"))?;
-    let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
-    require_success(status, &url, &body)?;
-    println!("Approved: {bead_id}");
-    Ok(())
-}
-
-async fn cmd_steer(bead_id: &str, action: &str, message: Option<&str>) -> Result<()> {
-    let client = reqwest::Client::new();
-    let url = format!("http://localhost:4400/api/steering/{bead_id}/{action}");
-    let body = message.map_or(serde_json::json!({}), |m| serde_json::json!({"message": m}));
-    let resp = client.post(&url).json(&body).send().await.with_context(|| format!("POST {url}"))?;
-    let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
-    require_success(status, &url, &text)?;
-    let json: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
-    println!("{}: {}", action, json["data"].as_str().unwrap_or("ok"));
-    Ok(())
 }
 
 /// Every audit stream in `dir` as `(actor, path, size_bytes)`, most recently
@@ -3688,77 +3488,6 @@ fn cmd_worktree(cmd: WorktreeCommands) -> Result<()> {
                 }
             }
             println!("Merged {branch} to main");
-        }
-    }
-    Ok(())
-}
-
-async fn cmd_access(cmd: AccessCommands) -> Result<()> {
-    let client = reqwest::Client::new();
-    let base = "http://localhost:4400/api/access";
-
-    match cmd {
-        AccessCommands::Pending => {
-            let resp = client.get(format!("{base}/pending")).send().await?;
-            let body: serde_json::Value = resp.json().await?;
-            if let Some(requests) = body.as_array() {
-                if requests.is_empty() {
-                    println!("No pending access requests.");
-                } else {
-                    println!("{:<38} {:<10} {:<14} {:<30} Reason", "ID", "Kind", "Bead", "Resource");
-                    println!("{}", "-".repeat(120));
-                    for req in requests {
-                        println!(
-                            "{:<38} {:<10} {:<14} {:<30} {}",
-                            req["id"].as_str().unwrap_or("-"),
-                            req["kind"].as_str().unwrap_or("-"),
-                            req["bead_id"].as_str().unwrap_or("-"),
-                            req["resource"].as_str().unwrap_or("-"),
-                            req["reason"].as_str().unwrap_or("-"),
-                        );
-                    }
-                    println!();
-                    println!("Resolve with: th access approve <id> [--scope=session|project|user] [--glob=*.example.com]");
-                    println!("              th access deny <id> [--scope=user]");
-                }
-            }
-        }
-        AccessCommands::Approve { id, scope, glob } => {
-            let mut body = serde_json::Map::new();
-            body.insert("id".into(), serde_json::Value::String(id.clone()));
-            body.insert("scope".into(), serde_json::Value::String(scope.clone()));
-            if let Some(g) = glob {
-                body.insert("glob_override".into(), serde_json::Value::String(g));
-            }
-            let resp = client.post(format!("{base}/approve")).json(&serde_json::Value::Object(body)).send().await?;
-            if resp.status().is_success() {
-                println!("Approved {id} at scope {scope}");
-            } else {
-                let status = resp.status();
-                println!("Failed ({status}): {}", resp.text().await.unwrap_or_default());
-            }
-        }
-        AccessCommands::Deny { id, scope } => {
-            let resp = client
-                .post(format!("{base}/deny"))
-                .json(&serde_json::json!({"id": id, "scope": scope}))
-                .send()
-                .await?;
-            if resp.status().is_success() {
-                println!("Denied {id} at scope {scope}");
-            } else {
-                let status = resp.status();
-                println!("Failed ({status}): {}", resp.text().await.unwrap_or_default());
-            }
-        }
-        AccessCommands::Policy { operator_id } => {
-            let resp = client.get(format!("http://localhost:4400/api/operators/{operator_id}/policy")).send().await?;
-            if resp.status().is_success() {
-                let body: serde_json::Value = resp.json().await?;
-                println!("{}", serde_json::to_string_pretty(&body)?);
-            } else {
-                println!("Operator {operator_id} not found or no policy set");
-            }
         }
     }
     Ok(())
@@ -5838,39 +5567,6 @@ mod agents_md_tests {
         assert!(!body.contains("OLD CONTENT"), "stale block replaced");
         assert_eq!(body.matches(AGENTS_MSG_BEGIN).count(), 1);
         assert!(body.contains("tail"), "content after the block preserved");
-    }
-}
-
-#[cfg(test)]
-mod http_status_tests {
-    use super::require_success;
-
-    /// Pearl th-db25d4 item 7: `th approve` matched on `Ok(_)` from
-    /// `reqwest::send()` and printed "Approved: <id>" for ANY status. A 404
-    /// from the daemon — bead does not exist — read as approval, and the
-    /// command exited 0 so nothing downstream noticed either.
-    #[test]
-    fn non_2xx_is_an_error_not_a_success() {
-        for code in [400_u16, 401, 403, 404, 409, 500, 502, 503] {
-            let status = reqwest::StatusCode::from_u16(code).expect("valid status");
-            let err = require_success(status, "http://localhost:4400/api/reviews/x/approve", "").expect_err("HTTP {code} must not read as success");
-            assert!(format!("{err}").contains(&code.to_string()), "error should name the status: {err}");
-        }
-    }
-
-    /// The server's own explanation is the useful part — keep it.
-    #[test]
-    fn error_carries_the_response_body() {
-        let err = require_success(reqwest::StatusCode::NOT_FOUND, "http://x/y", "no such bead").expect_err("404");
-        assert!(format!("{err}").contains("no such bead"), "{err}");
-    }
-
-    #[test]
-    fn success_codes_pass() {
-        for code in [200_u16, 201, 202, 204] {
-            let status = reqwest::StatusCode::from_u16(code).expect("valid status");
-            assert!(require_success(status, "http://x/y", "").is_ok(), "HTTP {code} should pass");
-        }
     }
 }
 
@@ -8069,11 +7765,10 @@ mod org_cli_tests {
             Cli::try_parse_from(["th", "orgs", "list"]).expect("th orgs").command,
             Some(Commands::Org { .. })
         ));
-        // top-level: `th operatives` ⇄ `th operative`
-        assert!(matches!(
-            Cli::try_parse_from(["th", "operative"]).expect("th operative").command,
-            Some(Commands::Operatives { .. })
-        ));
+        // Removed: they called daemon routes that no longer exist (th-0001bb).
+        for dead in ["operatives", "operative", "pause", "resume", "steer", "cancel", "approve", "access"] {
+            assert!(Cli::try_parse_from(["th", dead, "x"]).is_err(), "`th {dead}` should be gone");
+        }
         // api: `th api agents` ⇄ `th api agent`, `th api keys` ⇄ `th api key`
         assert!(matches!(
             Cli::try_parse_from(["th", "api", "agent", "list"]).expect("api agent").command,

@@ -50,7 +50,7 @@ The operative registers file tools (`read_file`, `write_file`, `edit_file`, `app
 
 ## Mailbox + steering
 
-While an operative is live, the user can push messages to it over the WebSocket — `th steer <pearl_id> "message"` posts a `steer` comment; `th pause` / `th resume` / `th cancel` similarly. The operative's mailbox poller reads new comments at the start of each iteration and surfaces them to the agent as a tool result; the agent decides what to do.
+While an operative is live, the user can push messages to it over the WebSocket. The operative's mailbox poller reads new comments at the start of each iteration and surfaces them to the agent as a tool result; the agent decides what to do.
 
 ## Lifecycle
 

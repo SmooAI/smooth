@@ -17,7 +17,7 @@ These checks cover Big Smooth. Claude Code, Codex, OpenCode and Cursor sessions,
 
 ## Network exposure
 
-The daemon binds `127.0.0.1`. When Tailscale is up it also runs `tailscale serve` (`tailscale.serve`, on by default), which publishes the web UI to the tailnet over HTTPS. The served page carries the operator token (`web_router_with_token`), so **reaching the page is enough to drive the agent**; the tailnet's own access rules are the only gate.
+The daemon binds `127.0.0.1`. If the user turns on `tailscale.serve` (off by default) and Tailscale is up, it also runs `tailscale serve`, which publishes the web UI to the tailnet over HTTPS. The served page carries the operator token (`web_router_with_token`), so **reaching the page is enough to drive the agent**; the tailnet's own access rules are the only gate.
 
 ## Credential vault (ADR-015)
 

@@ -322,10 +322,10 @@ pub const REGISTRY: &[SettingDef] = &[
     SettingDef {
         key: "tailscale.serve",
         kind: Kind::Bool,
-        default: Some("true"),
+        default: Some("false"),
         default_note: "",
         env: "SMOOTH_TAILSCALE_SERVE",
-        description: "Expose Big Smooth on your tailnet over HTTPS via `tailscale serve` (when tailscale is up)",
+        description: "Expose Big Smooth on your tailnet over HTTPS via `tailscale serve` (when tailscale is up). Anyone on the tailnet who can open the page can use the agent as you",
         component: "daemon",
         apply: Apply::RestartBigSmooth,
     },

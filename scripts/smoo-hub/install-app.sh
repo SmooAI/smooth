@@ -85,6 +85,8 @@ cat > "$AGENT_PLIST" <<PLIST
     <dict>
         <!-- Dodge the SmooHub dashboard (owns :8787 local + :443 serve). -->
         <key>SMOOTH_ADDR</key><string>127.0.0.1:8788</string>
+        <!-- Tailnet sharing is opt-in; smoo-hub is reached over the tailnet. -->
+        <key>SMOOTH_TAILSCALE_SERVE</key><string>1</string>
         <key>SMOOTH_TAILSCALE_HTTPS_PORT</key><string>8443</string>
         <!-- Keep the SAME db + workspace the old daemon used, or history moves. -->
         <key>SMOOTH_OPERATOR_DB</key><string>$REMOTE_HOME/.smooth/operator.db</string>
