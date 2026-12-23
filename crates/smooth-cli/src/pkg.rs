@@ -11,7 +11,7 @@
 //! |---|---|
 //! | claude-code | handed to Claude's own plugin system: composed plugin (core `hooks/hooks.json` KEY-MERGED with `harness/claude-code/hooks/hooks.json`) under the local `th-pkg` marketplace + `enabledPlugins`/`extraKnownMarketplaces` in `~/.claude/settings.json`; `rules/` → `~/.claude/rules/<pkg>/` |
 //! | codex | `skills/` → `~/.codex/skills/`, `.mcp.json` → `[mcp_servers.*]`, `harness/codex/config.toml` key-merged into `~/.codex/config.toml`, `harness/codex/hooks.json` key-merged into `~/.codex/hooks.json` (Codex ≥ 0.153 reads Claude-style hooks), `rules/` → a managed section in `~/.codex/AGENTS.md` |
-//! | opencode | `skills/` → `~/.opencode/skills/`, `.mcp.json` → `mcp.*`, `harness/opencode/plugin.js` → `~/.config/opencode/plugins/<pkg>.js`, `rules/` → a managed section in `~/.config/opencode/AGENTS.md` |
+//! | opencode | `skills/` → `~/.opencode/skills/`, `.mcp.json` → `mcp.*`, `harness/opencode/plugin.js` → `~/.config/opencode/plugins/<pkg>.js` (OpenCode 1), `harness/opencode/` with a `server.js` → `~/.config/opencode/plugins/<pkg>` (OpenCode 2), `rules/` → a managed section in `~/.config/opencode/AGENTS.md` |
 //! | cursor | `rules/*.md` → `~/.cursor/rules/<pkg>/*.mdc` (Cursor frontmatter; `harness/cursor/rules/<stem>.mdc` replaces a rendering), `.mcp.json` → `mcpServers.*` in `~/.cursor/mcp.json`, `harness/cursor/hooks.json` merged into `~/.cursor/hooks.json` |
 //! | gemini, qwen, droid | hook-only (th-b00115): `harness/<h>/hooks.json` key-merged into `~/.gemini/settings.json` / `~/.qwen/settings.json` / `~/.factory/settings.json` |
 //! | copilot | hook-only: `harness/copilot/hooks.json` → `~/.copilot/hooks/<pkg>.json` |
@@ -1111,9 +1111,18 @@ fn render_opencode(paths: &Paths, root: &Path, m: &Manifest, rec: &mut Installed
     let h = "opencode";
     link_skills(root, &paths.opencode_skills(), h, rec)?;
     render_mcp(paths, Harness::OpenCode, m, rec)?;
-    let plugin = root.join("harness").join(h).join("plugin.js");
-    if plugin.is_file() {
-        let dst = paths.opencode_plugins().join(format!("{}.js", m.name));
+    // OpenCode 1 loads single files and skips directories. OpenCode 2 loads a
+    // directory with a package.json, and logs and skips the file.
+    let overlay = root.join("harness").join(h);
+    let mut plugins = vec![];
+    if overlay.join("plugin.js").is_file() {
+        plugins.push((overlay.join("plugin.js"), format!("{}.js", m.name)));
+    }
+    if overlay.join("server.js").is_file() {
+        plugins.push((overlay, m.name.clone()));
+    }
+    for (plugin, name) in plugins {
+        let dst = paths.opencode_plugins().join(name);
         match place_link(&plugin, &dst, h)? {
             Some(f) => {
                 println!("   {h}: plugin → {}", dst.display());
@@ -2210,6 +2219,7 @@ mod tests {
             r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/hooks/flow.sh SessionStart codex"},{"type":"command","command":"th prime"}]}],"PreToolUse":[{"hooks":[{"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/hooks/flow.sh PreToolUse codex"}]}]}}"#,
         );
         w("harness/opencode/plugin.js", "export const Fix = 1;");
+        w("harness/opencode/server.js", "export default {};");
         w(
             "harness/cursor/rules/always.mdc",
             "---\ndescription: overridden\nalwaysApply: true\n---\n\nhi from the overlay\n",
@@ -2364,6 +2374,7 @@ mod tests {
         assert!(std::fs::read_link(paths.opencode_plugins().join("fix.js"))
             .unwrap()
             .ends_with("harness/opencode/plugin.js"));
+        assert!(paths.opencode_plugins().join("fix/server.js").is_file(), "OpenCode 2 loads the directory");
         assert_eq!(
             std::fs::read_to_string(paths.claude_rules().join("fix/style.md")).unwrap().trim_end(),
             "---\npaths: [\"**/*.rs\"]\n---\nbe terse"
@@ -2455,6 +2466,7 @@ mod tests {
         assert!(Index::load(&paths).unwrap().packages.is_empty());
         assert!(std::fs::symlink_metadata(paths.smooth_skills().join("alpha")).is_err());
         assert!(std::fs::symlink_metadata(paths.opencode_plugins().join("fix.js")).is_err());
+        assert!(std::fs::symlink_metadata(paths.opencode_plugins().join("fix")).is_err());
         assert!(!paths.claude_rules().join("fix").exists());
         assert!(user_skill.join("SKILL.md").is_file());
         let codex = std::fs::read_to_string(Harness::Codex.config_path(tmp.path())).unwrap();

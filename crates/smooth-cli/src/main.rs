@@ -50,6 +50,8 @@ mod help;
 mod mail;
 mod mail_backend;
 mod mail_delivery;
+mod mail_picker;
+mod mail_roster;
 #[cfg(unix)]
 mod mcp_chrome;
 mod mcp_flow;
@@ -594,13 +596,15 @@ enum Commands {
     },
     /// Agent messaging — send and receive messages between agents.
     ///
+    /// `th msg` alone opens a list of the agents running here, with what each is
+    /// doing: click one, type, send. In scripts and agents:
     /// `th msg send <name|all> <body...>` to send, `th msg inbox` to read,
     /// `th msg watch` to continuously poll. Harness-agnostic: any process that
     /// can run `th` can participate.
     #[command(visible_alias = "msgs")]
     Msg {
         #[command(subcommand)]
-        cmd: mail::MsgCommands,
+        cmd: Option<mail::MsgCommands>,
     },
     /// Configure per-activity model routing (which model for thinking, coding, etc.)
     Routing {

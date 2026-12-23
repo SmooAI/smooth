@@ -26,7 +26,7 @@ th harness enable all            # connect the coding agents you already have
 | When you run several agents…            | Smooth gives them                                                                                             | Command                         |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------- |
 | Two pick up the same job                | **Pearls**: one task list with dependencies, shared by every agent and every git worktree of a repo           | `th pearls ready`               |
-| One needs something from another        | **Agent mail**: messages between sessions, even from different vendors                                        | `th msg send`                   |
+| One needs something from another        | **Agent mail**: messages between sessions, even from different vendors                                        | `th msg`                        |
 | A context window fills up               | **Handoffs**: the state of the work is saved on its pearl, and a fresh session picks it up                    | `/th-handoff`, `/th-clear`      |
 | Six test suites start at once           | **A build queue**: heavy commands wait for a free slot, and for the machine to have memory and CPU to spare   | `th ci-queue run -- cargo test` |
 | Every worktree recompiles the same Rust | **A build cache**: dependencies are compiled once and reused across worktrees                                 | `th cargo build`                |
@@ -49,13 +49,16 @@ $ th msg inbox --agent bob
 
 ### What each agent gets
 
-|                                       | Claude Code | Codex | OpenCode | Cursor |
-| ------------------------------------- | :---------: | :---: | :------: | :----: |
-| Task list and agent mail, as tools    |      ✓      |   ✓   |    ✓     |   ✓    |
-| Handoff and other skills              |      ✓      |   ✓   |    ✓     |        |
-| Compacts early, at a budget you set   |      ✓      |   ✓   |          |        |
-| Joins agent mail when a session opens |      ✓      |       |    ✓     |        |
-| Context meter in the status line      |      ✓      |       |          |        |
+|                                     | Claude Code | Codex | OpenCode | Cursor |
+| ----------------------------------- | :---------: | :---: | :------: | :----: |
+| Task list and agent mail, as tools  |      ✓      |   ✓   |    ✓     |   ✓    |
+| Handoff and other skills            |      ✓      |   ✓   |    ✓     |        |
+| Compacts early, at a budget you set |      ✓      |   ✓   |          |        |
+| Agent mail arrives by itself        |      ✓      |   ✓   |    ✓     |        |
+| Click an agent to message it        |      ✓      |       |    ✓     |        |
+| Context meter in the status line    |      ✓      |       |          |        |
+
+In Claude Code and OpenCode, click **✉ Agents** by the prompt, or type `/msg`, to see what every running agent is doing and message one. For Codex and everything else, run `th msg` in another terminal.
 
 Any other tool that can run a shell command can use `th` directly.
 

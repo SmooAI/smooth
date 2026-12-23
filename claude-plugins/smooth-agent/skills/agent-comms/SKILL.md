@@ -49,7 +49,7 @@ than as an error (pearl th-fa9f40).
    Statuses: `idle` · `working` · `waiting` (blocked on a human/agent/CI) ·
    `offline`. A stale status is worse than none — set `idle` when you put work
    down.
-3. **Mail comes to you** in Claude Code and Codex, full text included, even when
+3. **Mail comes to you** in Claude Code, Codex and OpenCode 2, full text included, even when
    idle. In other harnesses, check `th msg inbox` at natural breakpoints.
 4. **Do only the work your user authorized** (see below).
 5. **Report** with a `result` or `handoff`.

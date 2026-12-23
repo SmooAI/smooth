@@ -126,6 +126,27 @@ pub enum BackendCommands {
 
 #[derive(Subcommand)]
 pub enum MsgCommands {
+    /// List the agents running here, with what each is working on. `th msg` on
+    /// its own shows the same list to click.
+    Agents {
+        /// Agents plus your messages with them, as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Have the model routed to `summarize` fill in missing summaries first.
+        #[arg(long)]
+        summarize: bool,
+        /// Whose messages to include (defaults to the resolved handle).
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// Print the prompt for one agent's summary, or save the answer. For a
+    /// harness that asks its own model.
+    #[command(hide = true)]
+    Summary {
+        name: String,
+        #[arg(long, allow_hyphen_values = true)]
+        set: Option<String>,
+    },
     /// Send a message: `th msg send <to> <body...>` (`all` broadcasts).
     Send {
         /// Recipient agent name, or `all`. May also be given as --to.
@@ -234,7 +255,7 @@ pub enum MsgCommands {
     /// payload on stdin. Wired up by `th harness enable`, not run by hand.
     #[command(hide = true)]
     Hook {
-        /// claude-code | codex
+        /// claude-code | codex | opencode
         harness: String,
     },
     /// Poll for new messages and print them as they arrive.
@@ -326,8 +347,9 @@ pub(crate) fn session_state_dir() -> PathBuf {
 /// session's mail read from an inbox nobody was writing to). Both are kept; a
 /// second `getenv` is cheaper than guessing which one a harness exports.
 ///
-/// Codex exports `CODEX_THREAD_ID` to the commands it runs.
-const SESSION_ID_VARS: [&str; 3] = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID"];
+/// Codex exports `CODEX_THREAD_ID` to the commands it runs, and `OpenCode` 2
+/// `OPENCODE_SESSION_ID`.
+const SESSION_ID_VARS: [&str; 4] = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"];
 
 /// The id of the harness session this command runs in, if any.
 fn current_session_id() -> Option<String> {
@@ -391,6 +413,8 @@ fn default_harness() -> String {
             "codex"
         } else if env_handle("CLAUDE_CODE_SESSION_ID").is_some() {
             "claude-code"
+        } else if env_handle("OPENCODE_SESSION_ID").is_some() {
+            "opencode"
         } else {
             "unknown"
         }
@@ -803,7 +827,10 @@ async fn cmd_backend(cmd: BackendCommands) -> Result<()> {
 /// # Errors
 /// Returns an error if the store can't be opened, arguments are missing, or
 /// the operation fails.
-pub async fn cmd_msg(cmd: MsgCommands) -> Result<()> {
+pub async fn cmd_msg(cmd: Option<MsgCommands>) -> Result<()> {
+    let Some(cmd) = cmd else {
+        return crate::mail_picker::run(resolve_handle(), session_handle().is_some());
+    };
     // Before the store opens: a hook must stay silent when it can't.
     if let MsgCommands::Hook { harness } = &cmd {
         crate::mail_delivery::run_hook(harness).await;
@@ -811,6 +838,44 @@ pub async fn cmd_msg(cmd: MsgCommands) -> Result<()> {
     }
     let s = store().await?;
     match cmd {
+        MsgCommands::Summary { name, set } => {
+            let dirs = crate::mail_roster::Dirs::real();
+            let r = crate::mail_roster::roster(&s, &resolve_handle(), &dirs).await?;
+            let Some(mut a) = r.agents.into_iter().find(|a| a.name == name) else {
+                anyhow::bail!("no agent named {name} is running here");
+            };
+            if let Some(text) = set {
+                crate::mail_roster::save_summary(&mut a, &dirs, &text);
+            } else if let Some(prompt) = crate::mail_roster::summary_prompt(&a, &dirs) {
+                println!("{prompt}");
+            }
+        }
+        MsgCommands::Agents { json, summarize, agent } => {
+            let dirs = crate::mail_roster::Dirs::real();
+            let me = agent.unwrap_or_else(resolve_handle);
+            let mut r = crate::mail_roster::roster(&s, &me, &dirs).await?;
+            if summarize {
+                crate::mail_roster::summarize(&mut r, &dirs).await;
+            }
+            if json {
+                println!("{}", serde_json::to_string(&r)?);
+                return Ok(());
+            }
+            if r.agents.is_empty() {
+                println!("{}", "No other agents are running here.".dimmed());
+            }
+            for a in &r.agents {
+                let state = if a.is_working {
+                    "working".green().to_string()
+                } else {
+                    a.ago.dimmed().to_string()
+                };
+                println!("{}  {}  {state}", a.name.bold(), format!("{} · {}", a.harness, a.place).dimmed());
+                for line in [&a.title, &a.summary].into_iter().filter(|l| !l.is_empty()) {
+                    println!("    {line}");
+                }
+            }
+        }
         MsgCommands::Send {
             to_pos,
             body_pos,
@@ -1055,7 +1120,7 @@ pub async fn cmd_msg(cmd: MsgCommands) -> Result<()> {
 /// # Errors
 /// Returns an error if the store can't be opened or the query fails.
 pub async fn cmd_inbox() -> Result<()> {
-    cmd_msg(MsgCommands::Inbox {
+    cmd_msg(Some(MsgCommands::Inbox {
         agent: None,
         all: false,
         unread: false,
@@ -1064,7 +1129,7 @@ pub async fn cmd_inbox() -> Result<()> {
         json: false,
         brief: false,
         pull: false,
-    })
+    }))
     .await
 }
 
@@ -1257,7 +1322,7 @@ mod tests {
         std::fs::create_dir(tmp.path().join("mail.db")).unwrap();
 
         assert!(
-            cmd_msg(MsgCommands::Inbox {
+            cmd_msg(Some(MsgCommands::Inbox {
                 agent: Some("someone".into()),
                 all: false,
                 unread: false,
@@ -1266,7 +1331,7 @@ mod tests {
                 json: false,
                 brief: false,
                 pull: false,
-            })
+            }))
             .await
             .is_err(),
             "an unopenable mail store must fail, not print an empty inbox"

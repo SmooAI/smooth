@@ -135,7 +135,8 @@ th harness enable codex         # MCP server + plugin state detection + SmoothFl
 th harness enable opencode      # MCP server + shared-skill symlinks (~/.opencode/skills)
                                 # + the lifecycle plugin (~/.config/opencode/plugins/smooth-agent.js):
                                 # every OpenCode session registers on the th-mail bus with
-                                # working/idle/offline presence (pearl th-cc50cd)
+                                # working/idle/offline presence (pearl th-cc50cd); in OpenCode 2
+                                # also mail delivery and the /msg agent list (SMOODEV-4292)
 th harness enable cursor        # MCP server (~/.cursor/mcp.json) + rules → ~/.cursor/rules/smooth-agent/*.mdc
 th harness enable all
 th harness status               # per-harness: MCP ok/stale/missing, plugin, skills, statusline,
@@ -153,9 +154,7 @@ th-55b2c7 the Codex/OpenCode/Cursor half is sugar for `th pkg install
 the OpenCode lifecycle plugin and their provenance come from `th pkg`;
 `th harness` keeps the MCP entry and the per-harness extras. The checkout is
 the path of a previous `th pkg install <path>` of smooth-agent when it still
-exists (a repo checkout), else the Claude plugin cache. Inbox delivery INTO a running OpenCode session
-(prompt-boundary context injection via the SDK client) is the remaining piece
-of pearl th-cc50cd; the write kill switch for `th mcp serve` is
+exists (a repo checkout), else the Claude plugin cache. The write kill switch for `th mcp serve` is
 `SMOOTH_MCP_ALLOW_WRITE=0` (th-1d5ca8).
 
 ### 1c. `th pkg` — one package, N harness renderings (EPIC th-55b2c7)
@@ -189,7 +188,7 @@ plus `rules/` → `~/.claude/rules/<pkg>/`; **codex** → skills symlinked into
 key-merged, `harness/codex/hooks.json` key-merged into `~/.codex/hooks.json`,
 `rules/` → a `<!-- th-pkg:<pkg> -->` managed section in `~/.codex/AGENTS.md`;
 **opencode** → skills into `~/.opencode/skills`, MCP into `mcp.*`,
-`harness/opencode/plugin.js` linked into `~/.config/opencode/plugins/`, `rules/`
+`harness/opencode/` linked into `~/.config/opencode/plugins/`, `rules/`
 → a managed section in `~/.config/opencode/AGENTS.md`; **cursor** → `rules/`
 → `~/.cursor/rules/<pkg>/*.mdc` (Cursor frontmatter) + MCP into
 `~/.cursor/mcp.json`; **every** install also links skills into
@@ -1836,6 +1835,8 @@ th agent whoami [--json]                   # what handle am I, which store, how 
 th agent claim <handle>                    # take a durable name; carries your mail over
 th agent list                              # who can I reach (presence, branch, current task)
 th agent status --status working --task "…"   # publish presence: idle|working|waiting|offline
+th msg                                     # pick a running agent by what it is doing, and message it
+th msg agents [--json] [--summarize]       # the same list as text
 th msg send <name|all> "…" [--type request] [--priority 2] [--re <id>]
 th msg inbox [--all] [--mark-read] [--limit N] [--json] [--brief]  # unread only unless --all; --brief bounds body previews
 th msg ack <id>… | th msg ack --all        # per-recipient read state (alias: `th msg read`)
@@ -1860,7 +1861,7 @@ exact pair; the alias existed anyway until th-c66db7 removed it.
 
 **Identity** resolves `$SMOOTH_AGENT_HANDLE` → `$SMOOTH_AGENT` → the handle the
 SessionStart hook recorded for this session id (`$CLAUDE_CODE_SESSION_ID`, else
-`$CLAUDE_SESSION_ID`, looked up in `~/.smooth/agent-sessions/`) →
+`$CLAUDE_SESSION_ID`, `$CODEX_THREAD_ID` or `$OPENCODE_SESSION_ID`, looked up in `~/.smooth/agent-sessions/`) →
 `user@short-hostname`. **Every** `--agent` / `--from` / `--name` defaults to it,
 so bare `th msg inbox` reads your own mailbox — and the MCP mail tools resolve
 identically, minus the `user@host` fallback (they refuse instead). Set
@@ -1898,7 +1899,7 @@ the backlog. Direct mail never expires.
 `request|handoff|cancel`. Broadcast `note`s and `result`s are FYIs: they stay
 readable in `th msg inbox` and are never pushed.
 
-**Delivery is automatic** (SMOODEV-4291) in Claude Code and Codex. The message
+**Delivery is automatic** (SMOODEV-4291) in Claude Code, Codex and OpenCode 2. The message
 text itself reaches the agent, in a running or an idle session, and is marked
 read. `th msg hook <harness>` does it, wired up by `th harness enable`:
 
@@ -1910,9 +1911,38 @@ read. `th msg hook <harness>` does it, wired up by `th harness enable`:
 --thread <id>`. The hook registers the session and picks up anything the push
   missed. Codex shows a queued message as if you had typed it, so each one opens
   by saying another agent wrote it.
+- **OpenCode 2:** the plugin's terminal part (`harness/opencode/bus.js`) keeps
+  one `th msg hook opencode` waiting per open session and sends what it prints
+  as a prompt, which wakes an idle session. OpenCode 1 registers sessions but
+  delivers nothing.
 - **Limits:** 50 deliveries without a word from the user, then delivery pauses
   until the next prompt. `SMOOTH_MAIL_WATCH=0` turns it off for a session.
   `claude -p` is skipped.
+
+**Picking an agent by what it is doing** (SMOODEV-4292). The same list is in
+three places:
+
+| Where       | How to open it                                       |
+| ----------- | ---------------------------------------------------- |
+| Claude Code | `/msg`, or click ✉ Agents above the prompt           |
+| OpenCode 2  | `/msg`, or click ✉ Agents below the prompt           |
+| A terminal  | `th msg` (Codex has no custom panels: run it beside) |
+
+In tmux, `tmux display-popup -E th msg` opens it over whatever you are doing.
+
+Each agent shows its session's title and a line on where it stands. The title
+is the harness's own. The line is the newest of Claude Code's own recap and a
+summary from a model, or the agent's last words when there is neither. A list
+that is open asks for missing or outdated summaries, for agents active in the
+last day: first the model routed to `summarize` in `~/.smooth/providers.json`,
+then, in Claude Code, Haiku. That sends the last few turns of the session to
+that model. Results are kept in `~/.smooth/agent-sessions/summaries/` and shown
+in every list. Nothing is asked while no list is open.
+
+Agents can run `th msg agents` too, so any of them can see the titles and
+summaries of the others on this machine, whatever repo they are in. Messages
+sent from a panel inside a session come from that session. Messages sent from
+`th msg` come from you, as `user@host`.
 
 **Names.** `th msg send` refuses a name nobody has ever used and suggests close
 ones. `th:<name>`, `@<name>` and names from before a rename all resolve.
