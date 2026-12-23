@@ -136,23 +136,28 @@ export const register: Register = (on) => {
         const shown = await read($, seen);
         const fresh = shown < 0 ? [] : (await read($, messages)).filter((m) => !m.is_mine && m.seq > shown);
         const latest = fresh.at(-1);
-        if (running === 0 && !latest) return next(e);
+        if (e.props.hasSurvey || (running === 0 && !latest)) return next(e);
+        // A chip at the right edge: the conversation above is plain text at the left.
+        const room = e.props.bodyColumns - (latest?.peer.length ?? 0) - 24;
         return (
             <Box flexDirection="column">
                 {await next(e)}
-                {latest ? (
-                    <Button key="open-reply" plain label={`Reply from ${latest.peer}`} onPress={() => show($, latest.peer)}>
-                        <Text color="success">● </Text>
-                        <Text bold>{latest.peer}</Text>
-                        <Text> {flat(latest.body, 90)}</Text>
-                        <Text color="suggestion"> Reply{fresh.length > 1 ? ` (+${fresh.length - 1} more)` : ''}</Text>
-                    </Button>
-                ) : (
-                    <Button key="open" plain label="Agents" onPress={() => show($, '')}>
-                        <Text color="suggestion">✉ Agents</Text>
-                        <Text dimColor>{running > 0 ? `  ${running} active` : ''}</Text>
-                    </Button>
-                )}
+                <Box justifyContent="flex-end" width={e.props.bodyColumns}>
+                    {latest ? (
+                        <Button key="open-reply" plain label={`Reply from ${latest.peer}`} onPress={() => show($, latest.peer)}>
+                            {room > 10 && <Text dimColor>{`${flat(latest.body, Math.min(room, 70))}  `}</Text>}
+                            <Text bold backgroundColor="success" color="inverseText">
+                                {` ✉ ${latest.peer} replied${fresh.length > 1 ? ` +${fresh.length - 1}` : ''} `}
+                            </Text>
+                        </Button>
+                    ) : (
+                        <Button key="open" plain label="Agents" onPress={() => show($, '')}>
+                            <Text backgroundColor="suggestion" color="inverseText">
+                                {` ✉ Agents ${running} `}
+                            </Text>
+                        </Button>
+                    )}
+                </Box>
             </Box>
         );
     });
