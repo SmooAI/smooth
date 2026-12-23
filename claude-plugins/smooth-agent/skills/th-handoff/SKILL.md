@@ -76,7 +76,7 @@ Then give the user:
 0. **No id?** Find the handoff instead of guessing. `th pearls prime --in-progress --json` returns every in-progress pearl with its `checkpoints` (each has an `at` time) and `handoff` (worktree, branch, HEAD, dirty files, session id, next step). Keep the pearls that have checkpoints, newest `at` first; `--cwd .` narrows to the repo or worktree you're in. Show the user the top few as one line each (id, title, last checkpoint time, worktree and branch, the `next` step) and let them pick. If exactly one was checkpointed in the last day or so, propose it and confirm before resuming. If none have checkpoints, say so and offer `th pearls list --status=in_progress`. Never resume a pearl the user didn't pick.
 1. `th pearls show <pearl> --handoff` and read all of it, including the notes that workers appended.
 2. **Re-verify before acting.** The note is a snapshot. Re-check every PR, branch and worktree it names (`gh pr view`, `git status`); things merged, conflicted or moved while no one was watching.
-3. Claim the mail identity the note names (`th agent claim <handle>`) if it was used for coordination, read `th msg inbox`, and arm `/th-mail`.
+3. Claim the mail identity the note names (`th agent claim <handle>`) if it was used for coordination and read `th msg inbox`.
 4. Re-establish nothing on trust. Approvals carry over only as they were quoted in the note. If a step needs a permission this session lacks, ask the user; don't route it through another agent.
 5. Respawn workers for the open items, or do them yourself, then `th pearls checkpoint <pearl> --note "resumed by <session>; <what changed>"`.
 6. Close the pearl (`th pearls close <pearl>`) when the last open item lands.

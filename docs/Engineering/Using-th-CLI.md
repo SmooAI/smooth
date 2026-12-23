@@ -1839,7 +1839,7 @@ th agent status --status working --task "…"   # publish presence: idle|working
 th msg send <name|all> "…" [--type request] [--priority 2] [--re <id>]
 th msg inbox [--all] [--mark-read] [--limit N] [--json] [--brief]  # unread only unless --all; --brief bounds body previews
 th msg ack <id>… | th msg ack --all        # per-recipient read state (alias: `th msg read`)
-th msg reply <id> --body "…"               # threads automatically
+th msg reply <id> "…"                      # threads automatically (--body works too)
 th msg thread <id>                         # whole conversation
 th msg unread-count [--agent <h>] [--direct|--wake]  # just the number; --direct leaves broadcasts out, --wake leaves broadcast notes/results out
 th msg watch [--interval 5] [--once] [--json] [--brief] [--wake]  # blocking poll; --once exits on first mail; --wake ignores broadcast notes/results
@@ -1896,14 +1896,28 @@ the backlog. Direct mail never expires.
 
 **What wakes an agent.** Direct mail of any type, plus broadcast
 `request|handoff|cancel`. Broadcast `note`s and `result`s are FYIs: they stay
-readable in `th msg inbox` but never end the th-mail watcher (`watch --wake`)
-and never count toward the per-prompt unread hint (`unread-count --wake`). The
-smooth-agent Stop hook blocks only on direct mail (`unread-count --direct`), at
-most once per distinct count per session, and never just because no watcher is
-armed — that used to force an extra turn on almost every stop. The unarmed
-reminder is one line of prompt context, at most once per session (the
-SessionStart line counts as it). The per-prompt hint is deduplicated while the
-count is unchanged. `th msg
+readable in `th msg inbox` and are never pushed.
+
+**Delivery is automatic** (SMOODEV-4291) in Claude Code and Codex. The message
+text itself reaches the agent, in a running or an idle session, and is marked
+read. `th msg hook <harness>` does it, wired up by `th harness enable`:
+
+- **Claude Code:** an `asyncRewake` hook waits in the background, one per
+  session, and exits 2 when mail lands, which wakes the session. A message is
+  marked read once the session is seen working again, so one lost to a crash is
+  delivered again on resume.
+- **Codex:** hooks can't wake an idle session, so the sender runs `codex queue
+--thread <id>`. The hook registers the session and picks up anything the push
+  missed. Codex shows a queued message as if you had typed it, so each one opens
+  by saying another agent wrote it.
+- **Limits:** 50 deliveries without a word from the user, then delivery pauses
+  until the next prompt. `SMOOTH_MAIL_WATCH=0` turns it off for a session.
+  `claude -p` is skipped.
+
+**Names.** `th msg send` refuses a name nobody has ever used and suggests close
+ones. `th:<name>`, `@<name>` and names from before a rename all resolve.
+
+`th msg
 inbox` and the `mail_inbox` MCP tool show only unread mail by default
 (`--all` / `unread_only=false` for history), so checking the inbox never
 re-reads mail you already handled. The MCP inbox returns at most 10 messages

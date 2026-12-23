@@ -3177,6 +3177,10 @@ mod tests {
                         .unwrap_or_else(|| vec![entry.clone()]);
                     for h in hooks {
                         let cmd = h[field].as_str().unwrap_or_else(|| panic!("{overlay} {event}: no {field}"));
+                        // Agent mail rides next to the flow hook (SMOODEV-4291).
+                        if name == "codex" && cmd == "th msg hook codex 2>/dev/null || exit 0" {
+                            continue;
+                        }
                         // th-f97a27: the native hook, no script path. A
                         // harness that parses stdout still gets its
                         // no-opinion answer when `th` is missing or too old.
@@ -3223,6 +3227,22 @@ mod tests {
             }
         }
         assert_eq!(native, 10, "every Claude Code lifecycle event");
+        // Mail: exit 2 wakes the session, and an older `th` rejects the
+        // subcommand with exit 2, so the probe has to come first.
+        for event in ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"] {
+            let hook = claude["hooks"][event]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|g| g["hooks"].as_array().unwrap())
+                .find(|h| h["command"].as_str().unwrap().contains("th msg hook claude-code"))
+                .unwrap_or_else(|| panic!("no mail delivery on {event}"));
+            assert_eq!(hook["asyncRewake"], true, "{event}");
+            assert!(
+                hook["command"].as_str().unwrap().starts_with("th msg hook --help >/dev/null 2>&1 || exit 0;"),
+                "{event}"
+            );
+        }
         assert!(claude["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"].as_u64().unwrap() > 120);
         // Qwen holds PermissionRequest open for flow.approve: its hook timeout outlasts the long-poll.
         let qwen = load_json(&pkg.join("harness/qwen/hooks.json")).unwrap();

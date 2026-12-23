@@ -44,6 +44,18 @@
                         "command": "th flow hook claude-code SessionStart || exit 0"
                     }
                 ]
+            },
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "th msg hook --help >/dev/null 2>&1 || exit 0; exec th msg hook claude-code",
+                        "asyncRewake": true,
+                        "timeout": 86400,
+                        "rewakeSummary": "Agent mail",
+                        "rewakeMessage": "Agent mail arrived:"
+                    }
+                ]
             }
         ],
         "UserPromptSubmit": [
@@ -67,7 +79,7 @@
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "${CLAUDE_PLUGIN_ROOT}/hooks/mail-guard.sh prompt"
+                        "command": "th harness budget --harness claude-code 2>/dev/null || exit 0"
                     }
                 ]
             },
@@ -75,7 +87,11 @@
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "th harness budget --harness claude-code 2>/dev/null || exit 0"
+                        "command": "th msg hook --help >/dev/null 2>&1 || exit 0; exec th msg hook claude-code",
+                        "asyncRewake": true,
+                        "timeout": 86400,
+                        "rewakeSummary": "Agent mail",
+                        "rewakeMessage": "Agent mail arrived:"
                     }
                 ]
             }
@@ -145,6 +161,18 @@
                         "command": "th harness budget --harness claude-code 2>/dev/null || exit 0"
                     }
                 ]
+            },
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "th msg hook --help >/dev/null 2>&1 || exit 0; exec th msg hook claude-code",
+                        "asyncRewake": true,
+                        "timeout": 86400,
+                        "rewakeSummary": "Agent mail",
+                        "rewakeMessage": "Agent mail arrived:"
+                    }
+                ]
             }
         ],
         "PermissionRequest": [
@@ -181,7 +209,11 @@
                 "hooks": [
                     {
                         "type": "command",
-                        "command": "${CLAUDE_PLUGIN_ROOT}/hooks/mail-guard.sh stop"
+                        "command": "th msg hook --help >/dev/null 2>&1 || exit 0; exec th msg hook claude-code",
+                        "asyncRewake": true,
+                        "timeout": 86400,
+                        "rewakeSummary": "Agent mail",
+                        "rewakeMessage": "Agent mail arrived:"
                     }
                 ]
             }

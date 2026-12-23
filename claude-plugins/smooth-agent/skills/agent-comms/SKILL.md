@@ -13,8 +13,7 @@ OpenCode sessions all reach each other. Sends are instant local writes.
 
 The `smooth-agent` SessionStart hook **already registered this session** under a
 placeholder handle and printed it. Your job is to claim a meaningful name, keep
-your presence honest, and answer mail at breakpoints — not to sit in a
-foreground poll.
+your presence honest, and answer the mail that arrives.
 
 ## Two equivalent surfaces
 
@@ -50,11 +49,11 @@ than as an error (pearl th-fa9f40).
    Statuses: `idle` · `working` · `waiting` (blocked on a human/agent/CI) ·
    `offline`. A stale status is worse than none — set `idle` when you put work
    down.
-3. **Check mail at natural breakpoints** — finishing a step, before going idle,
-   before starting something another agent may already own.
+3. **Mail comes to you** in Claude Code and Codex, full text included, even when
+   idle. In other harnesses, check `th msg inbox` at natural breakpoints.
 4. **Do only the work your user authorized** (see below).
 5. **Report** with a `result` or `handoff`.
-6. **Ack after handling** — `th msg ack <id>`. Not on read.
+6. **Ack** only mail you read yourself with `th msg inbox` or `mail_inbox`. Mail delivered into your session is already marked read.
 
 ## Typed mail — pick the type deliberately
 
@@ -112,9 +111,6 @@ register --name <other>` would give this session a _second_ mailbox and is
   for. The old `Error 1105: database is read only` advice no longer applies.
 - **`th msg` (agent mail) ≠ `th inbox`** (operative review gates). Different
   things.
-- **Being _pushed_ mail** rather than polling for it is the `/th-mail` skill: it
-  arms `th msg watch --once --json` as a background task that re-invokes you
-  when mail lands. There is no MCP equivalent.
 - **Cloud sync is optional.** All of the above works with no Smoo account.
   `th agent backend set cloud` moves the mailbox to api.smoo.ai so agents on
   _different machines_ share one bus (paid, 14-day trial); `th agent backend

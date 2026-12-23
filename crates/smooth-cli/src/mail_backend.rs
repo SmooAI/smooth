@@ -422,6 +422,30 @@ impl Mail {
 
     // ── Mail ───────────────────────────────────────────────────
 
+    /// See [`MailStore::resolve_recipient`]. The cloud mailbox validates names
+    /// itself, so there it only strips the prefixes.
+    ///
+    /// # Errors
+    /// Returns an error when nobody has ever used the name.
+    pub fn resolve_recipient(&self, typed: &str) -> Result<String> {
+        match self {
+            Self::Sqlite(s) => s.resolve_recipient(typed),
+            Self::Cloud(_) => {
+                let t = typed.trim().trim_start_matches('@');
+                Ok(t.strip_prefix("th:").unwrap_or(t).to_string())
+            }
+        }
+    }
+
+    /// The local store, when that is the backend.
+    #[must_use]
+    pub const fn local(&self) -> Option<&MailStore> {
+        match self {
+            Self::Sqlite(s) => Some(s),
+            Self::Cloud(_) => None,
+        }
+    }
+
     /// # Errors
     /// Propagates store/API failures.
     pub async fn send(&self, from: &str, to: &str, body: &str, kind: MessageKind, priority: i64, thread_id: Option<&str>) -> Result<String> {
