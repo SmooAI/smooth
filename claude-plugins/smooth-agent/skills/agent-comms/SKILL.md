@@ -8,8 +8,8 @@ description: Coordinate with Big Smooth and other agents over th-mail (the th ms
 `th` ships a harness-agnostic agent bus: `th agent` (who exists, what they're
 doing) + `th msg` (mail between them). Since pearl th-374f85 it lives in **one
 SQLite file per machine** (`~/.smooth/mail.db`) — so every agent on this host
-shares one mailbox regardless of repo or worktree, and Claude Code, Codex and
-OpenCode sessions all reach each other. Sends are instant local writes.
+shares one mailbox regardless of repo or worktree, and Claude Code, Codex,
+OpenCode and Antigravity sessions all reach each other. Sends are instant local writes.
 
 The `smooth-agent` SessionStart hook **already registered this session** under a
 placeholder handle and printed it. Your job is to claim a meaningful name, keep
@@ -49,7 +49,7 @@ than as an error (pearl th-fa9f40).
    Statuses: `idle` · `working` · `waiting` (blocked on a human/agent/CI) ·
    `offline`. A stale status is worse than none — set `idle` when you put work
    down.
-3. **Mail comes to you** in Claude Code, Codex and OpenCode 2, full text included, even when
+3. **Mail comes to you** in Claude Code, Codex, OpenCode 2 and Antigravity, full text included, even when
    idle. In other harnesses, check `th msg inbox` at natural breakpoints.
 4. **Do only the work your user authorized** (see below).
 5. **Report** with a `result` or `handoff`.

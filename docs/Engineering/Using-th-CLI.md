@@ -88,7 +88,7 @@ th harness unhide codex
 th harness order th-code claude    # these first, in this order; the rest follow
 th harness add ./aider.toml        # validate + copy into ~/.smooth/harnesses/aider.toml
 th harness add owner/repo[/subdir][#ref]   # same, from a GitHub repo's harness.toml / harness/<name>/harness.toml
-th harness add --agentic gemini [--binary gemini] [--docs <url>] [--iterations 3] [--force] [--install-unverified] [--model m]
+th harness add --agentic mycli [--binary mycli] [--docs <url>] [--iterations 3] [--force] [--install-unverified] [--model m]
                                    # Big Smooth probes --help, drafts the manifest, VALIDATES it on a private engine
                                    # (launch → idle, steer, kill+resume), iterates, installs, reports what it could not prove.
                                    # Needs a provider: you're offered the Smoo AI Gateway or your own key (th-473294)
@@ -138,6 +138,8 @@ th harness enable opencode      # MCP server + shared-skill symlinks (~/.opencod
                                 # working/idle/offline presence (pearl th-cc50cd); in OpenCode 2
                                 # also mail delivery and the /msg agent list (SMOODEV-4292)
 th harness enable cursor        # MCP server (~/.cursor/mcp.json) + rules → ~/.cursor/rules/smooth-agent/*.mdc
+th harness enable antigravity   # MCP server + plugin (hooks, mail delivery) in ~/.gemini/config/plugins
+                                # + lets `agy` run `th msg` and `th agent` outside its sandbox unasked
 th harness enable all
 th harness status               # per-harness: MCP ok/stale/missing, plugin, skills, statusline,
                                 # codex hooks + sandbox root, cursor rules
@@ -1899,7 +1901,8 @@ the backlog. Direct mail never expires.
 `request|handoff|cancel`. Broadcast `note`s and `result`s are FYIs: they stay
 readable in `th msg inbox` and are never pushed.
 
-**Delivery is automatic** (SMOODEV-4291) in Claude Code, Codex and OpenCode 2. The message
+**Delivery is automatic** (SMOODEV-4291) in Claude Code, Codex,
+OpenCode 2 and Antigravity. The message
 text itself reaches the agent, in a running or an idle session, and is marked
 read. `th msg hook <harness>` does it, wired up by `th harness enable`:
 
@@ -1915,6 +1918,11 @@ read. `th msg hook <harness>` does it, wired up by `th harness enable`:
   one `th msg hook opencode` waiting per open session and sends what it prints
   as a prompt, which wakes an idle session. OpenCode 1 registers sessions but
   delivers nothing.
+- **Antigravity:** hooks can't wake an idle session, but a finished background
+  command can. The hook asks the agent to keep `th msg wait` running in the
+  background; it exits when mail lands, and the hook then puts the text in front
+  of the agent. `agy`'s sandbox hides `~/.smooth`, so the agent runs `th msg`
+  and `th agent` outside it. Its settings allow those two without asking.
 - **Limits:** 50 deliveries without a word from the user, then delivery pauses
   until the next prompt. `SMOOTH_MAIL_WATCH=0` turns it off for a session.
   `claude -p` is skipped.
@@ -1922,11 +1930,11 @@ read. `th msg hook <harness>` does it, wired up by `th harness enable`:
 **Picking an agent by what it is doing** (SMOODEV-4292). The same list is in
 three places:
 
-| Where       | How to open it                                       |
-| ----------- | ---------------------------------------------------- |
-| Claude Code | `/msg`, or click ✉ Agents above the prompt           |
-| OpenCode 2  | `/msg`, or click ✉ Agents below the prompt           |
-| A terminal  | `th msg` (Codex has no custom panels: run it beside) |
+| Where       | How to open it                                                        |
+| ----------- | --------------------------------------------------------------------- |
+| Claude Code | `/msg`, or click ✉ Agents above the prompt                            |
+| OpenCode 2  | `/msg`, or click ✉ Agents below the prompt                            |
+| A terminal  | `th msg` (Codex and Antigravity have no custom panels: run it beside) |
 
 In tmux, `tmux display-popup -E th msg` opens it over whatever you are doing.
 
@@ -2185,7 +2193,7 @@ States: `starting` · `working` · `idle` (✦ = unread) · `needs you` ·
 
 **`th flow hook` (th-f97a27).** This is the native SmoothFlow state hook that
 `th harness enable` and `th pkg` wire into every hook-capable harness: Claude
-Code, Codex, Gemini, Qwen, Droid, Copilot and Cursor. It runs on macOS, Linux
+Code, Codex, Antigravity, Qwen, Droid, Copilot and Cursor. It runs on macOS, Linux
 and Windows with no bash, curl or jq. It reads the harness's hook payload on
 stdin and posts the envelope, with the pane's hook token, to the flow engine.
 For `PermissionRequest` it long-polls up to 120 s and prints SmoothFlow's

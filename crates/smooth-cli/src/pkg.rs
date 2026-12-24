@@ -13,7 +13,7 @@
 //! | codex | `skills/` → `~/.codex/skills/`, `.mcp.json` → `[mcp_servers.*]`, `harness/codex/config.toml` key-merged into `~/.codex/config.toml`, `harness/codex/hooks.json` key-merged into `~/.codex/hooks.json` (Codex ≥ 0.153 reads Claude-style hooks), `rules/` → a managed section in `~/.codex/AGENTS.md` |
 //! | opencode | `skills/` → `~/.opencode/skills/`, `.mcp.json` → `mcp.*`, `harness/opencode/plugin.js` → `~/.config/opencode/plugins/<pkg>.js` (OpenCode 1), `harness/opencode/` with a `server.js` → `~/.config/opencode/plugins/<pkg>` (OpenCode 2), `rules/` → a managed section in `~/.config/opencode/AGENTS.md` |
 //! | cursor | `rules/*.md` → `~/.cursor/rules/<pkg>/*.mdc` (Cursor frontmatter; `harness/cursor/rules/<stem>.mdc` replaces a rendering), `.mcp.json` → `mcpServers.*` in `~/.cursor/mcp.json`, `harness/cursor/hooks.json` merged into `~/.cursor/hooks.json` |
-//! | antigravity | `.mcp.json` → `~/.gemini/config/mcp_config.json`, `harness/antigravity/` (hooks + skills) linked as `~/.gemini/config/plugins/<pkg>` |
+//! | antigravity | `.mcp.json` → `~/.gemini/config/mcp_config.json`, `skills/` → `~/.gemini/config/skills/`, `harness/antigravity/` (hooks) linked as `~/.gemini/config/plugins/<pkg>` |
 //! | qwen, droid | hook-only (th-b00115): `harness/<h>/hooks.json` key-merged into `~/.qwen/settings.json` / `~/.factory/settings.json` |
 //! | copilot | hook-only: `harness/copilot/hooks.json` → `~/.copilot/hooks/<pkg>.json` |
 //! | amp, pi | hook-only: `harness/amp/plugin.ts` → `~/.config/amp/plugins/<pkg>.ts`, `harness/pi/extension.ts` → `~/.pi/agent/extensions/<pkg>.ts` |
@@ -313,6 +313,9 @@ impl Paths {
     /// Antigravity's user plugins, shared by its CLI and App.
     fn antigravity_plugins(&self) -> PathBuf {
         self.home.join(".gemini").join("config").join("plugins")
+    }
+    fn antigravity_skills(&self) -> PathBuf {
+        self.home.join(".gemini").join("config").join("skills")
     }
     /// The settings file whose `hooks` key a hook-only harness reads, or the
     /// directory its per-package hook file / plugin goes in.
@@ -1175,9 +1178,11 @@ fn render_cursor(paths: &Paths, root: &Path, m: &Manifest, rec: &mut Installed) 
 }
 
 /// Antigravity loads plugin directories from `~/.gemini/config/plugins/`. Ours
-/// carries the hooks, and its `skills` entry points back at the package's.
+/// carries the hooks. Skills are linked one by one: a `skills` path in
+/// plugin.json is resolved from the link, not from the package it points to.
 fn render_antigravity(paths: &Paths, root: &Path, m: &Manifest, rec: &mut Installed) -> Result<()> {
     let h = "antigravity";
+    link_skills(root, &paths.antigravity_skills(), h, rec)?;
     render_mcp(paths, Harness::Antigravity, m, rec)?;
     let overlay = root.join("harness").join(h);
     if overlay.join("plugin.json").is_file() {
@@ -3188,8 +3193,14 @@ mod tests {
         assert_eq!(rec.harnesses, ["antigravity"]);
         let plugin = tmp.path().join(".gemini/config/plugins/fix");
         assert_eq!(std::fs::read_link(&plugin).unwrap(), rec.root.join("harness/antigravity"));
+        let skills = tmp.path().join(".gemini/config/skills");
+        assert!(
+            std::fs::read_dir(&skills).unwrap().next().is_some(),
+            "agy finds skills here, not through the plugin link"
+        );
         rm(&paths, "fix").unwrap();
         assert!(std::fs::symlink_metadata(&plugin).is_err());
+        assert!(std::fs::read_dir(&skills).unwrap().next().is_none());
     }
 
     #[test]

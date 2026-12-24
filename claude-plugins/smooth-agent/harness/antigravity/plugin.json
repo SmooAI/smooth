@@ -1,6 +1,5 @@
 {
     "name": "smooth-agent",
     "version": "0.1.0",
-    "description": "Agent mail, pearls and SmoothFlow for Antigravity",
-    "skills": ["../../skills"]
+    "description": "Agent mail, pearls and SmoothFlow for Antigravity"
 }

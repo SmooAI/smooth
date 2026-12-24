@@ -196,9 +196,9 @@ fn agents(all: Vec<MailAgent>, me: &str, dirs: &Dirs, session_of: impl Fn(&str) 
                 .collect();
             let (session, said) = read_session(dirs, &a.harness, &ids);
             // One Claude Code process is one session, whatever names it went by.
-            // One OpenCode process can hold several.
+            // One OpenCode or Antigravity process can hold several.
             let is_new = match (&session, a.pid) {
-                (Some(s), _) if a.harness == "opencode" => seen_sessions.insert(s.clone()),
+                (Some(s), _) if matches!(a.harness.as_str(), "opencode" | "antigravity") => seen_sessions.insert(s.clone()),
                 (_, Some(p)) => seen_pids.insert(p),
                 (Some(s), None) => seen_sessions.insert(s.clone()),
                 // No process and no transcript: nothing shows it is running.
@@ -277,7 +277,7 @@ fn ago(secs: i64) -> String {
 }
 
 fn is_harness(command: &str) -> bool {
-    ["claude", "codex", "opencode", "agy"].iter().any(|h| command.contains(h))
+    ["claude", "codex", "opencode", "antigravity", "agy"].iter().any(|h| command.contains(h))
 }
 
 fn commands() -> HashMap<i64, String> {
@@ -325,6 +325,7 @@ fn read_session(dirs: &Dirs, harness: &str, ids: &[String]) -> (Option<String>, 
             let s = match harness {
                 "codex" => codex(&dirs.home, id),
                 "opencode" => opencode(&dirs.home, id),
+                "antigravity" => antigravity(&dirs.home, id),
                 _ => claude(&dirs.home, id),
             }?;
             Some((Some(id.clone()), s))
@@ -498,6 +499,50 @@ fn opencode(home: &Path, id: &str) -> Option<Session> {
         }
         s.turns.push((who == "assistant", text));
     }
+    Some(s)
+}
+
+fn antigravity(home: &Path, id: &str) -> Option<Session> {
+    let root = home.join(".gemini/antigravity-cli");
+    let (lines, age) = tail(&root.join("brain").join(id).join(".system_generated/logs/transcript_full.jsonl"))?;
+    let title = open_db(&root.join("conversation_summaries.db"))
+        .and_then(|db| {
+            db.query_row("SELECT title FROM conversation_summaries WHERE conversation_id = ?1", [id], |r| r.get(0))
+                .ok()
+        })
+        .unwrap_or_default();
+    let mut s = Session { title, ..Session::default() };
+    let mut is_open = false;
+    for l in &lines {
+        let content = l["content"].as_str().unwrap_or_default();
+        match l["type"].as_str() {
+            Some("USER_INPUT") => {
+                is_open = true;
+                // The prompt is followed by the time, settings and the like.
+                let text = content
+                    .split_once("<USER_REQUEST>")
+                    .and_then(|(_, rest)| rest.split_once("</USER_REQUEST>"))
+                    .map_or(content, |(said, _)| said)
+                    .trim();
+                if !text.is_empty() {
+                    s.turns.push((false, text.to_string()));
+                }
+            }
+            Some("PLANNER_RESPONSE") => {
+                is_open = l["tool_calls"].as_array().is_some_and(|c| !c.is_empty());
+                if !content.trim().is_empty() {
+                    s.replied_at = when(&l["created_at"]).or(s.replied_at);
+                    s.turns.push((true, content.trim().to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+    // A conversation gets its title some time after it starts.
+    if s.title.is_empty() {
+        s.title = s.turns.iter().find(|(is_agent, _)| !is_agent).map(|(_, t)| t.clone()).unwrap_or_default();
+    }
+    s.is_working = is_mid_turn(age, is_open);
     Some(s)
 }
 
@@ -722,6 +767,37 @@ mod tests {
         let s = opencode(&d.home, "o1").unwrap();
         assert_eq!((s.title.as_str(), s.last_words()), ("Tidy docs", "Tidied"));
         assert_eq!(opencode(&d.home, "o2").unwrap().title, "");
+    }
+
+    #[test]
+    fn an_antigravity_session_is_read_from_its_transcript() {
+        let (_tmp, d) = dirs();
+        let root = d.home.join(".gemini/antigravity-cli");
+        let logs = root.join("brain/a1/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(
+            logs.join("transcript_full.jsonl"),
+            concat!(
+                r#"{"type":"USER_INPUT","created_at":"2026-12-24T01:02:33Z","content":"<USER_REQUEST>\nfix the login\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>"}"#,
+                "\n",
+                r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-24T01:02:40Z","tool_calls":[{"name":"run_command"}]}"#,
+                "\n",
+                r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-24T01:03:00Z","content":"Login works again."}"#,
+                "\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(antigravity(&d.home, "a1").unwrap().title, "fix the login", "no title yet");
+        let db = Connection::open(root.join("conversation_summaries.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE conversation_summaries (conversation_id text, title text); INSERT INTO conversation_summaries VALUES ('a1','Fix login');",
+        )
+        .unwrap();
+        let s = antigravity(&d.home, "a1").unwrap();
+        assert_eq!(s.title, "Fix login");
+        assert_eq!(s.turns, [(false, "fix the login".to_string()), (true, "Login works again.".to_string())]);
+        assert!(s.replied_at.is_some());
+        assert!(antigravity(&d.home, "nope").is_none());
     }
 
     #[test]

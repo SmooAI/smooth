@@ -593,7 +593,18 @@ fn enable(h: Harness, home: &Path) {
             codex_sandbox_step(home);
             compact_step(h, home);
         }
-        Harness::OpenCode | Harness::Cursor | Harness::Antigravity => pkg_step(h, home),
+        Harness::OpenCode | Harness::Cursor => pkg_step(h, home),
+        Harness::Antigravity => {
+            pkg_step(h, home);
+            match set_antigravity_rules(home, true) {
+                Ok(true) => println!(
+                    "   permissions: allowed {} without asking, outside the sandbox (agent mail)",
+                    ANTIGRAVITY_RULES.join(", ")
+                ),
+                Ok(false) => println!("   permissions: agent mail commands already allowed"),
+                Err(e) => println!("   permissions: {} {e:#}", "FAILED".bright_red()),
+            }
+        }
     }
 }
 
@@ -656,6 +667,60 @@ fn codex_sandbox_step(home: &Path) {
         Ok(false) => println!("   sandbox: ~/.smooth already in [sandbox_workspace_write].writable_roots"),
         Err(e) => println!("   sandbox: {} {e:#}", "FAILED".bright_red()),
     }
+}
+
+/// Antigravity's sandbox keeps commands out of `~/.smooth`, so without these an
+/// agent there can't answer mail or wait for it.
+const ANTIGRAVITY_RULES: [&str; 2] = ["command(th msg)", "command(th agent)"];
+
+fn antigravity_settings(home: &Path) -> PathBuf {
+    home.join(".gemini/antigravity-cli/settings.json")
+}
+
+/// Add or remove our allow rules, leaving everything else in the file alone.
+/// Returns whether anything changed.
+fn set_antigravity_rules(home: &Path, is_allowed: bool) -> Result<bool> {
+    let path = antigravity_settings(home);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+    };
+    let mut doc: serde_json::Value = if raw.trim().is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(&raw).with_context(|| format!("{} is not valid JSON, so it was left alone", path.display()))?
+    };
+    let before = doc.clone();
+    let shape = || anyhow::anyhow!("permissions.allow in {} is not a list, so it was left alone", path.display());
+    if is_allowed {
+        let allow = doc
+            .as_object_mut()
+            .ok_or_else(shape)?
+            .entry("permissions")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+            .ok_or_else(shape)?
+            .entry("allow")
+            .or_insert_with(|| serde_json::json!([]))
+            .as_array_mut()
+            .ok_or_else(shape)?;
+        for rule in ANTIGRAVITY_RULES {
+            if !allow.iter().any(|r| r == rule) {
+                allow.push(rule.into());
+            }
+        }
+    } else if let Some(allow) = doc.pointer_mut("/permissions/allow").and_then(serde_json::Value::as_array_mut) {
+        allow.retain(|r| !ANTIGRAVITY_RULES.iter().any(|ours| r == ours));
+    }
+    if doc == before {
+        return Ok(false);
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&doc)?)).with_context(|| format!("write {}", path.display()))?;
+    Ok(true)
 }
 
 fn describe_mcp(o: &Outcome) -> String {
@@ -870,6 +935,9 @@ fn disable(h: Harness, home: &Path) -> Result<()> {
             println!("   {} {w}", "!".bright_yellow());
         }
         println!("   package: smooth-agent's {h} rendering removed (th pkg index)");
+    }
+    if h == Harness::Antigravity && set_antigravity_rules(home, false)? {
+        println!("   permissions: agent mail commands no longer allowed without asking");
     }
     if h == Harness::Codex {
         println!("   sandbox: ~/.smooth left in writable_roots (harmless without th; remove by hand if you mean it)");
@@ -1252,6 +1320,35 @@ mod tests {
         }
         // 0.31.1 > 0.4.0 numerically even though it sorts lower lexically.
         assert!(package_root(tmp.path()).unwrap().to_string_lossy().contains("0.31.1"));
+    }
+
+    #[test]
+    fn antigravity_mail_rules_are_added_once_and_only_ours_are_removed() {
+        let tmp = home();
+        let path = antigravity_settings(tmp.path());
+        let read = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(!set_antigravity_rules(tmp.path(), false).unwrap(), "nothing to remove");
+        std::fs::write(
+            &path,
+            r#"{"trustedWorkspaces":["/w"],"permissions":{"allow":["command(git push)"],"deny":["command(rm)"]}}"#,
+        )
+        .unwrap();
+        assert!(set_antigravity_rules(tmp.path(), true).unwrap());
+        assert!(!set_antigravity_rules(tmp.path(), true).unwrap(), "second call is a no-op");
+        assert_eq!(
+            read()["permissions"]["allow"],
+            serde_json::json!(["command(git push)", "command(th msg)", "command(th agent)"])
+        );
+        assert!(set_antigravity_rules(tmp.path(), false).unwrap());
+        assert_eq!(
+            read(),
+            serde_json::json!({"trustedWorkspaces":["/w"],"permissions":{"allow":["command(git push)"],"deny":["command(rm)"]}})
+        );
+        for bad in ["not json", r#"{"permissions":{"allow":"x"}}"#] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(set_antigravity_rules(tmp.path(), true).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad, "left alone");
+        }
     }
 
     /// th-a23f8b: `enable` records the cache version it rendered from, and used

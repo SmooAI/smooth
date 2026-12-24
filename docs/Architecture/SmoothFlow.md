@@ -815,7 +815,7 @@ not run natively on Windows. The wire behavior is unchanged:
   `.workspace_roots[0]`, then `$PWD`. `flow_id` comes from `$SMOOTH_FLOW_ID`.
   A payload that is not a JSON object is sent as `{"raw": "…"}`, and an empty
   one as `{}`.
-- **Stdout**: gemini and copilot get `{}` printed first, and cursor-agent gets
+- **Stdout**: antigravity and copilot get `{}` printed first, and cursor-agent gets
   `{"continue":true}` (on `beforeSubmitPrompt`) or `{}`. For every other
   harness, `PermissionRequest` long-polls for up to 120 s
   (`FLOW_HOOK_PERMISSION_TIMEOUT`) and prints the reply verbatim, but only if

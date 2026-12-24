@@ -1,0 +1,39 @@
+# harness: antigravity
+# expect: needs_you
+# rule: antigravity-approval
+# source: live agy 1.6.3, tmux 140x50, 2026-12-23
+# note: a shell command in the mode that asks
+---
+────────────────────────────────────────────────────────────
+> Say READY.
+
+○ Running (th msg wait) (ctrl+o to expand)
+
+  READY.
+
+────────────────────────────────────────────────────────────
+> Use your file writing tool (not the shell) to create /tmp/ws/edit-test.txt with the word hi.
+
+● Edited 1 file (edit-test.txt) (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────
+> Run: echo approval-test > /tmp/ws/apt5.txt
+
+● Ran (echo approval-test > /tmp/ws/apt5.txt) (ctrl+o to expand)
+
+Command
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Requesting permission for:
+   echo approval-test > /tmp/ws/apt5.txt
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'echo approval-test > /private/tmp/claude-
+501/s/687371090395/scratchpad/apt5.txt'
+  3. Yes, and always allow for commands that start with 'echo approval-test > /tmp/ws/apt5.txt'
+(Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                                                    Claude Sonnet 5.5 · low · 1 task(s) · /tasks · ⚑ 1 needs you · alt+[ agents

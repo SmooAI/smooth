@@ -327,8 +327,8 @@ pub struct Steer {
     pub method: SteerMethod,
     #[serde(default = "default_submit_key")]
     pub submit_key: String,
-    /// Pause between the paste and `submit_key` (th-b00115). 0 = none. Gemini
-    /// CLI folds an Enter that arrives within ~100 ms of a paste into the paste
+    /// Pause between the paste and `submit_key` (th-b00115). 0 = none. Some
+    /// CLIs fold an Enter that arrives within ~100 ms of a paste into the paste
     /// as a newline, so the steer never submits.
     #[serde(default)]
     pub submit_delay_ms: u64,

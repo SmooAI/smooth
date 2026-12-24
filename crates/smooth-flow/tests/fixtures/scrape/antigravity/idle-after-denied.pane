@@ -1,0 +1,29 @@
+# harness: antigravity
+# expect: idle
+# source: live agy 1.6.3, tmux 140x50, 2026-12-23
+# note: the same command after Esc
+---
+────────────────────────────────────────────────────────────
+> Say READY.
+
+○ Running (th msg wait) (ctrl+o to expand)
+
+  READY.
+
+────────────────────────────────────────────────────────────
+> Use your file writing tool (not the shell) to create /tmp/ws/edit-test.txt with the word hi.
+
+● Edited 1 file (edit-test.txt) (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────
+> Run: echo approval-test > /tmp/ws/apt5.txt
+
+● Ran (echo approval-test > /tmp/ws/apt5.txt) (ctrl+o to expand)
+
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [20:16:32] th msg wait running
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                 Claude Sonnet 5.5 · low · 1 task(s) · /tasks

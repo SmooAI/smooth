@@ -79,7 +79,7 @@ On Windows, use WSL. On an Intel Mac, [build from source](#development).
 Then connect your agents. Run the same command again whenever you update `th`:
 
 ```bash
-th harness enable all            # or: claude-code, codex, opencode, cursor
+th harness enable all            # or: claude-code, codex, opencode, cursor, antigravity
 th harness status
 ```
 
