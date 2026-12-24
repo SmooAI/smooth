@@ -1,5 +1,31 @@
 # @smooai/smooth
 
+## 0.101.0
+
+### Minor Changes
+
+- aa4bd7a: **SmoothFlow in your browser.** Open `localhost:4400/flow` while Big Smooth runs: every question your agents have for you, every project with its conversation, tasks, documents and changed files, and the agents' real terminals to watch and type in. Start a project by saying what you want. It works on a phone too, over your own tailnet if you turn that on (`th settings set tailscale.serve true`).
+
+  Agents now know for certain when a message comes from you rather than from another agent.
+
+- fffa7a3: Start a team from a screen, and watch agents work in cmux panes.
+
+  - **`th team`** opens a screen: type the goal, pick running agents or add new ones on any harness, choose the leader, and start. Starting is your approval. Also ctrl+t in `th msg`, and "✦ Start a team" in Claude Code's Agents panel (in cmux).
+  - **`th spawn --pane`** and **`th resume <name> --pane`** show a background agent in a cmux pane beside you. `th settings set spawn.panes true` always does this. Closing the pane leaves the agent running.
+
+- a0341f2: See how much of each plan is left. **`th limits`** shows the 5-hour, daily and weekly limits of Claude Code, Codex and Antigravity, and when each resets. The same numbers are on a second row of the Smooth status line and in Claude Code's Agents panel. OpenCode doesn't report limits.
+- aa4bd7a: **Choose who works on a project.** Pick the harness, model and effort of the agent that leads and of up to five helpers, in the SmoothFlow web app or with `th project team`. The leader starts helpers itself when it needs them. Start from a template: one agent, build and check, two designs, a whole feature, or easy on your limits. Each says why, from current rankings and studies. Save your own team as a template too.
+
+  Models are exact, such as Opus 5.6, and stay that way for the project. Choose the folder that all its agents start in, and, if you want, let them trust it so that no harness stops to ask.
+
+  Finished projects stay on the board for a week, so you can read their result. `th` now starts the same Claude Code, Codex, OpenCode or Antigravity that you get by typing its name.
+
+- 33d0117: Follow and steer all your agents' work from one screen. **`th board`** shows this repo's projects, teams and pearls live: what needs you, who is working on what, and what is left. Write to any card and it goes to the agent on it, or starts one.
+
+  **`th project`** is a goal that agents work on together: an epic pearl with its tasks, notes, and shared documents that nobody can overwrite unread. An agent leads it and comes back to you only for decisions. `th project list` now lists these; for the repos that have pearls, use `th pearls projects`.
+
+- c5fb753: **`/th-clear` is gone.** Claude Code and Codex now compact long sessions by themselves, so agents no longer suggest clearing. `/th-handoff` still moves work to a fresh session. The settings `harness.context_suggest`, `harness.context_suggests` and `harness.context_reset` and the command `th harness handoff` are removed too; old settings files that still have them keep working. The context meter in the status line now turns yellow when compaction is near and red once it is due.
+
 ## 0.100.0
 
 ### Minor Changes
