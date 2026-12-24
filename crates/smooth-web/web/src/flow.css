@@ -490,6 +490,71 @@
     gap: 5px;
 }
 
+.flow .templates {
+    max-width: 1100px;
+}
+.flow .templates .card[aria-pressed='true'] {
+    border-color: var(--color-coral);
+    background: var(--color-panel-2);
+}
+.flow .line {
+    display: block;
+}
+.flow .new-project > h2 {
+    margin-top: 8px;
+}
+.flow .own-team {
+    margin: 16px 0 24px;
+    max-width: 760px;
+}
+.flow summary {
+    cursor: pointer;
+}
+.flow .seats {
+    display: grid;
+    gap: 10px;
+    margin-top: 12px;
+    justify-items: start;
+}
+.flow .seat {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: end;
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    padding: 6px 14px 12px;
+}
+.flow .seat legend {
+    font-weight: 650;
+    padding: 0 6px;
+}
+.flow .seat label {
+    display: grid;
+    gap: 3px;
+    font-size: 13px;
+    flex: 1 1 130px;
+}
+.flow .seat .wide {
+    flex: 1 1 100%;
+}
+.flow .seat :is(input, select),
+.flow .keep input {
+    height: 36px;
+    padding: 0 9px;
+}
+.flow .team > .row,
+.flow .team > .alt {
+    margin-top: 10px;
+}
+.flow .team > .m {
+    margin-top: 10px;
+}
+.flow .keep input {
+    flex: 1 1 130px;
+}
+
 @media (max-width: 1040px) {
     .flow .proj {
         grid-template-columns: minmax(0, 1fr) 280px;

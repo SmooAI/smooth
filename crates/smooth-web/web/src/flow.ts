@@ -20,6 +20,8 @@ export interface Card {
     title: string;
     who: Who | null;
     project: string | null;
+    /** The agents a project's leader has started, with or without a task right now. */
+    helpers: string[];
     waits_for: string[];
     ago: string;
     done: number;
@@ -48,7 +50,72 @@ export interface Story {
     docs: { name: string; by: string; content: string }[];
     messages: { id: string; peer: string; is_mine: boolean; body: string; at: string; time: string }[];
     changes: { branch: string; files: { path: string; added: number; removed: number }[] }[];
+    team: Team | null;
+    /** The agent on each helper's seat, once it has been started. */
+    seats: Record<string, string>;
 }
+
+/** One agent of a project, before it exists. No model or effort: as its harness is set up. */
+export interface Seat {
+    role: string;
+    on: string;
+    model: string | null;
+    effort: string | null;
+    job: string;
+}
+
+export interface Team {
+    lead: Seat;
+    helpers: Seat[];
+}
+
+export interface Template {
+    name: string;
+    title: string;
+    about: string;
+    why: string;
+    is_mine: boolean;
+    team: Team;
+    /** Why it can't be used on this computer. */
+    missing: string[];
+}
+
+export interface Teams {
+    models: Record<string, { id: string; efforts: string[] }[]>;
+    templates: Template[];
+}
+
+export const MAX_HELPERS = 5;
+
+/** What effort can be set to. Without a model, what every model of the harness takes. */
+export function effortsFor(teams: Teams, seat: Seat): string[] {
+    const list = teams.models[seat.on] ?? [];
+    const model = list.find((m) => m.id === seat.model);
+    if (model) return model.efforts;
+    const all = list.map((m) => m.efforts).filter((e) => e.length);
+    return (all[0] ?? []).filter((e) => all.every((x) => x.includes(e)));
+}
+
+/** Change a seat, and drop a model or effort that no longer goes with the rest. */
+export function changeSeat(teams: Teams, seat: Seat, change: Partial<Seat>): Seat {
+    const next = { ...seat, ...change };
+    if (change.on && change.on !== seat.on) Object.assign(next, { model: null, effort: null });
+    if (next.effort && !effortsFor(teams, next).includes(next.effort)) next.effort = null;
+    return next;
+}
+
+export function newHelper(team: Team, on: string): Seat {
+    const names = ['build', 'design', 'review', 'test', 'docs', 'helper', 'helper-2'];
+    const role = names.find((n) => team.helpers.every((h) => h.role !== n)) ?? 'helper';
+    return { role, on, model: null, effort: null, job: '' };
+}
+
+/** "Codex, gpt-6.3-astra at high effort" */
+export const runsOn = (s: Seat) => `${harness(s.on)}${s.model ? `, ${s.model}` : ''}${s.effort ? ` at ${s.effort} effort` : ''}`;
+
+export const sameTeam = (a: Team, b: Team) =>
+    JSON.stringify([a.lead, a.helpers].flat().map(plainSeat)) === JSON.stringify([b.lead, b.helpers].flat().map(plainSeat));
+const plainSeat = (s: Seat) => [s.role, s.on, s.model, s.effort, s.job];
 
 /** What is on screen; kept in the address so a reload or a link comes back to it. */
 export type Place = { at: 'home' } | { at: 'card'; root: string; id: string } | { at: 'agent'; name: string };
@@ -74,16 +141,21 @@ export interface Project {
 
 const live = (w: Who | null): w is Who => !!w?.is_live;
 
-export function crew(repo: Repo, card: Card): Who[] {
-    const all = [card, ...repo.cards.filter((c) => c.project === card.id)].map((c) => c.who).filter(live);
+export function crew(repo: Repo, card: Card, agents: Who[]): Who[] {
+    const onTasks = [card, ...repo.cards.filter((c) => c.project === card.id)].map((c) => c.who);
+    const all = [...onTasks, ...agents.filter((a) => card.helpers.includes(a.name))].filter(live);
     return all.filter((w, i) => all.findIndex((x) => x.name === w.name) === i);
 }
 
 /** Projects somebody is on first. `th` already sorted each repo's own. */
 export function projects(o: Overview): Project[] {
-    const all = o.repos.flatMap((repo) => repo.cards.filter((c) => c.title && isProject(c)).map((card) => ({ repo, card, crew: crew(repo, card) })));
-    return [...all.filter((p) => p.crew.length), ...all.filter((p) => !p.crew.length)];
+    const all = o.repos.flatMap((repo) => repo.cards.filter((c) => c.title && isProject(c)).map((card) => ({ repo, card, crew: crew(repo, card, o.agents) })));
+    const rank = (p: Project) => (isDone(p.card) ? 2 : p.crew.length ? 0 : 1);
+    return all.sort((a, b) => rank(a) - rank(b));
 }
+
+/** Finished projects stay for a week, so their result can be read. */
+export const isDone = (c: Card) => c.lane === 'done';
 
 /** A project whose leader asks something is under "Needs you", but still a project. */
 const isProject = (c: Card) => c.kind === 'project';

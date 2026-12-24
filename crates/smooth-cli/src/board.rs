@@ -20,8 +20,11 @@ use crate::board_screen::Job;
 use crate::mail_backend::Mail;
 use crate::mail_roster::{Dirs, Entry, Line as Message, Roster};
 use crate::pearls_handoff::{is_checkpoint_comment, merged_handoff, parse_checkpoints};
+use crate::project_team::{self, Lineup, Models, Seat, Template};
 
 const DONE_WINDOW_HOURS: i64 = 24;
+/// A finished project stays longer: that is where its result is read.
+const PROJECT_DONE_WINDOW_DAYS: i64 = 7;
 /// In-progress pearls whose checkpoints are read for a session id, newest first.
 const CHECKPOINTS_READ: usize = 40;
 
@@ -57,8 +60,9 @@ enum Api {
     Start {
         id: String,
         said: String,
-        #[arg(long, default_value = "claude")]
-        on: String,
+        /// Defaults to the project's own leader, else Claude Code
+        #[arg(long)]
+        on: Option<String>,
     },
     /// Create a project
     #[command(hide = true)]
@@ -67,7 +71,19 @@ enum Api {
         /// What it should achieve
         #[arg(long, default_value = "")]
         about: String,
+        /// Who works on it, as JSON
+        #[arg(long)]
+        team: Option<String>,
     },
+    /// Choose who works on a project
+    #[command(hide = true)]
+    Team { id: String, team: String },
+    /// Keep a team as a template, or delete one
+    #[command(hide = true)]
+    Template { name: String, team: Option<String> },
+    /// Models of the installed harnesses, and team templates
+    #[command(hide = true)]
+    Teams,
     /// Become the terminal of a background agent
     #[command(hide = true)]
     Terminal { agent: String },
@@ -103,7 +119,7 @@ fn shorten(board: &mut Board) -> HashMap<Lane, usize> {
     board.cards.retain(|c| {
         let n = seen.entry(c.lane).or_default();
         *n += 1;
-        let keep = *n <= LANE_SENT || matches!(c.lane, Lane::NeedsYou | Lane::Projects | Lane::Teams | Lane::Working);
+        let keep = *n <= LANE_SENT || c.kind == Kind::Project || matches!(c.lane, Lane::NeedsYou | Lane::Teams | Lane::Working);
         if !keep {
             *more.entry(c.lane).or_default() += 1;
         }
@@ -120,6 +136,25 @@ struct Story {
     /// Oldest first, from everyone on this card and its tasks.
     messages: Vec<Message>,
     changes: Vec<Change>,
+    /// For a project.
+    team: Option<Lineup>,
+    /// The agents started for its helpers, by role.
+    seats: HashMap<String, String>,
+}
+
+/// What a front end offers when someone chooses a team.
+#[derive(Serialize)]
+struct Teams {
+    models: Models,
+    templates: Vec<Offer>,
+}
+
+#[derive(Serialize)]
+struct Offer {
+    #[serde(flatten)]
+    template: Template,
+    /// Why it can't be used on this computer.
+    missing: Vec<String>,
 }
 
 /// What a worktree on this card changed since it left the main branch.
@@ -262,6 +297,10 @@ pub struct Card {
     pub project: Option<String>,
     pub team: Option<String>,
     pub leader: Option<String>,
+    /// The harness a project's own leader runs on, if one was chosen.
+    pub led_on: Option<String>,
+    /// The agents its leader has started, with or without a task right now.
+    pub helpers: Vec<String>,
     pub waits_for: Vec<String>,
     /// Time since it changed.
     pub ago: String,
@@ -456,6 +495,8 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
                 project: None,
                 team: None,
                 leader: Some(t.leader.clone()),
+                led_on: None,
+                helpers: Vec::new(),
                 waits_for: Vec::new(),
                 ago: ago(t.created_at, now),
                 done: handed.iter().filter(|h| h.result.is_some()).count(),
@@ -488,6 +529,8 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
                     project: t.project.clone(),
                     team: Some(t.id.clone()),
                     leader: Some(t.leader.clone()),
+                    led_on: None,
+                    helpers: Vec::new(),
                     waits_for: Vec::new(),
                     ago: ago(h.result.as_ref().map_or(h.task.created_at, |r| r.created_at), now),
                     done: 0,
@@ -511,26 +554,32 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
             Some((p.id.clone(), lead.clone()))
         })
         .collect();
-    for p in open.into_iter().chain(pearls.closed_since(now - Duration::hours(DONE_WINDOW_HOURS))?) {
+    let today = now - Duration::hours(DONE_WINDOW_HOURS);
+    let mut closed = pearls.closed_since(now - Duration::days(PROJECT_DONE_WINDOW_DAYS))?;
+    closed.retain(|p| p.pearl_type == PearlType::Epic || p.closed_at.is_some_and(|at| at >= today));
+    for p in open.into_iter().chain(closed) {
         let owner = owners
             .get(&p.id)
             .or(p.assigned_to.as_ref().filter(|a| !a.is_empty()))
             .map(|n| who(n, &live, &asking));
         let is_on_it = owner.as_ref().is_some_and(|w| w.is_live);
-        if p.pearl_type == PearlType::Epic && p.status != PearlStatus::Closed {
+        if p.pearl_type == PearlType::Epic {
+            let is_done = p.status == PearlStatus::Closed;
             let tasks = pearls.project_tasks(&p.id)?;
             let team = project_teams.get(&p.id);
             cards.push(Card {
                 kind: Kind::Project,
-                lane: Lane::Projects,
+                lane: if is_done { Lane::Done } else { Lane::Projects },
                 title: one_line(&p.title),
                 priority: None,
-                who: leads.get(&p.id).map(|n| who(n, &live, &asking)),
+                who: leads.get(&p.id).map(|n| who(n, &live, &asking)).or(owner),
                 project: None,
                 team: team.map(|t| t.0.clone()),
                 leader: None,
+                led_on: project_team::of(pearls, &p.id)?.map(|t| t.lead.on),
+                helpers: pearls.seat_agents(&p.id)?.into_iter().map(|(_, _, agent)| agent).collect(),
                 waits_for: Vec::new(),
-                ago: ago(p.updated_at, now),
+                ago: ago(p.closed_at.filter(|_| is_done).unwrap_or(p.updated_at), now),
                 done: team.map_or(0, |t| t.2) + tasks.iter().filter(|t| t.status == PearlStatus::Closed).count(),
                 total: team.map_or(0, |t| t.3) + tasks.len(),
                 id: p.id,
@@ -562,6 +611,8 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
             project: p.parent_id,
             team,
             leader,
+            led_on: None,
+            helpers: Vec::new(),
             ago: ago(p.closed_at.unwrap_or(p.updated_at), now),
             done: 0,
             total: 0,
@@ -675,14 +726,17 @@ pub fn asking(roster: &Roster) -> HashSet<String> {
         .collect()
 }
 
-/// A name for a new agent, from the pearl it is for.
-pub fn agent_name(title: &str, taken: &HashSet<String>) -> String {
-    // "SMOODEV-12: Fix the login" is about the login.
-    let title = title
+/// "SMOODEV-12: Fix the login" is about the login.
+pub fn without_key(title: &str) -> &str {
+    title
         .split_once(':')
         .filter(|(key, _)| !key.contains(' ') && key.contains(|c: char| c.is_ascii_digit()))
-        .map_or(title, |(_, rest)| rest);
-    let words: Vec<String> = title
+        .map_or(title, |(_, rest)| rest)
+}
+
+/// A name for a new agent, from the pearl it is for.
+pub fn agent_name(title: &str, taken: &HashSet<String>) -> String {
+    let words: Vec<String> = without_key(title)
         .to_lowercase()
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty() && !["the", "a", "an", "to", "of", "for", "and", "in", "on"].contains(w))
@@ -708,9 +762,9 @@ pub fn agent_name(title: &str, taken: &HashSet<String>) -> String {
 }
 
 /// What a new agent is told.
-pub fn start_prompt(card: &Card, said: &str) -> String {
+pub fn start_prompt(card: &Card, said: &str, helpers: &[Seat]) -> String {
     if card.kind == Kind::Project {
-        return crate::project::lead_prompt(&card.id, &card.title, said);
+        return crate::project::lead_prompt(&card.id, &card.title, said, helpers);
     }
     let project = card.project.as_ref().map_or_else(String::new, |p| {
         format!(" It is part of project {p}: read th project show {p} too, and log what others should know with th project note {p} \"…\".")
@@ -738,7 +792,11 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
         return crate::agent_session::show_terminal(agent).await;
     }
     // What is sent here is delivered as the person's own words.
-    if matches!(what, Api::Send { .. } | Api::Start { .. }) && crate::mail::current_session_id().is_some() {
+    if matches!(
+        what,
+        Api::Send { .. } | Api::Start { .. } | Api::Team { .. } | Api::Template { .. } | Api::Create { team: Some(_), .. }
+    ) && crate::mail::current_session_id().is_some()
+    {
         anyhow::bail!("this speaks for your user. To write to an agent yourself: th msg send <name> \"…\"");
     }
     let me = crate::mail::resolve_handle();
@@ -800,6 +858,8 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             let messages = roster.messages.iter().filter(|m| people.contains(m.peer.as_str())).cloned().collect();
             serde_json::to_string(&Story {
                 changes: changes(pearls.project_root(), &ids, &places),
+                team: project_team::of(&pearls, &id)?,
+                seats: pearls.seat_agents(&id)?.into_iter().map(|(role, _, agent)| (role, agent)).collect(),
                 detail,
                 messages,
             })?
@@ -822,10 +882,7 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
         }
         Api::Start { id, said, on } => {
             let pearls = pearls()?;
-            let harness = crate::board_screen::usable_harnesses()
-                .into_iter()
-                .find(|h| *h == on)
-                .with_context(|| format!("{on} isn't installed"))?;
+            let seat = on.map(|on| Seat::parse("lead", &on)).transpose()?;
             let roster = look().await?;
             let board = collect(&pearls, mail.local(), &roster, &HashSet::new(), Utc::now())?;
             let card = board
@@ -838,11 +895,46 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
                 anyhow::bail!("{} is on it already", w.name);
             }
             let card = Box::new(card);
-            note(crate::board_screen::act(&mail, &pearls, &me, cwd, Job::Start { card, harness, said }).await?)
+            note(crate::board_screen::act(&mail, &pearls, &me, cwd, Job::Start { card, seat, said }).await?)
         }
-        Api::Create { title, about } => {
-            let p = crate::project::create(&pearls()?, &title, &about)?;
+        Api::Create { title, about, team } => {
+            let pearls = pearls()?;
+            let team: Option<Lineup> = team.map(|t| serde_json::from_str(&t)).transpose().context("read the team")?;
+            if let Some(t) = &team {
+                // Before the project exists, so that a mistake leaves none behind.
+                t.check(&project_team::models().await)?;
+            }
+            let p = crate::project::create(&pearls, &title, &about)?;
+            if let Some(t) = &team {
+                project_team::choose(&pearls, &p, t).await?;
+            }
             serde_json::json!({ "id": p.id }).to_string()
+        }
+        Api::Team { id, team } => {
+            let pearls = pearls()?;
+            let project = pearls.project_of(&id)?;
+            project_team::choose(&pearls, &project, &serde_json::from_str(&team).context("read the team")?).await?;
+            note("saved the team".into())
+        }
+        Api::Template { name, team: Some(team) } => {
+            project_team::save_template(&pearls()?, &name, &serde_json::from_str(&team).context("read the team")?)?;
+            note(format!("saved the template {}", name.trim()))
+        }
+        Api::Template { name, team: None } => {
+            pearls()?.remove_team_template(&name)?;
+            note(format!("deleted the template {name}"))
+        }
+        Api::Teams => {
+            let models = project_team::models().await;
+            let templates = project_team::templates(&pearls()?)?;
+            let templates = templates
+                .into_iter()
+                .map(|template| Offer {
+                    missing: template.team.missing(&models),
+                    template,
+                })
+                .collect();
+            serde_json::to_string(&Teams { models, templates })?
         }
     };
     println!("{json}");
@@ -1095,9 +1187,17 @@ mod tests {
         let got: Vec<_> = d.tasks.iter().map(|t| (t.title.as_str(), t.is_done)).collect();
         assert_eq!(got, [("Cache", false), ("Measure", true)]);
         assert_eq!((d.docs[0].name.as_str(), d.docs[0].content.as_str()), ("plan", "# Plan"));
-        let prompt = start_prompt(&card(&b, &tasks[1]), "go");
+        let prompt = start_prompt(&card(&b, &tasks[1]), "go", &[]);
         assert!(prompt.contains(&format!("th project show {project}")), "{prompt}");
-        assert!(start_prompt(&card(&b, &project), "go").contains("lead the project"));
+        assert!(start_prompt(&card(&b, &project), "go", &[]).contains("lead the project"));
+
+        // Finished, it stays to be read, and a new leader opens it again.
+        pearls.close(&[&project]).unwrap();
+        let done = card(&get(true), &project);
+        assert_eq!((done.kind, done.lane, done.total), (Kind::Project, Lane::Done, 3));
+        assert_eq!(done.who.unwrap().name, "lead");
+        crate::project::claim(&pearls, &project, "lead").unwrap();
+        assert_eq!(lane(&get(true), &project), Lane::Projects);
     }
 
     #[test]
@@ -1146,6 +1246,8 @@ mod tests {
             project: project.map(Into::into),
             team: None,
             leader: None,
+            led_on: None,
+            helpers: Vec::new(),
             waits_for: vec![],
             ago: String::new(),
             done: 0,

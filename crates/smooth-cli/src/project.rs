@@ -15,6 +15,7 @@ use smooth_pearls::team_store::one_line;
 use smooth_pearls::{NewPearl, Pearl, PearlStatus, PearlStore, PearlType, PearlUpdate, Priority};
 
 use crate::board::ago;
+use crate::project_team::{self, Lineup, Seat};
 
 const NOTES_SHOWN: usize = 10;
 
@@ -71,17 +72,61 @@ pub enum ProjectCommands {
     /// Start an agent in the background to lead the project
     Start {
         id: String,
-        /// claude, codex, opencode or antigravity
-        #[arg(long, default_value = "claude")]
-        on: String,
+        /// claude, codex, opencode or antigravity, with a model and effort if
+        /// you like: codex:gpt-6.3-astra@high. Defaults to the project's own
+        #[arg(long)]
+        on: Option<String>,
         /// What to tell it first
         #[arg(num_args = 0..)]
         say: Vec<String>,
     },
+    /// See or choose who works on it: the leader, and helpers it may use
+    ///
+    /// An agent is written harness, harness:model or harness:model@effort, for
+    /// example claude, claude:opus or codex:gpt-6.3-astra@high. A helper costs
+    /// nothing until the leader gives it work. Choosing one is your approval, so
+    /// only a person can.
+    #[command(
+        after_help = "Examples:\n  th project team th-123 --template design\n  th project team th-123 --lead claude:opus@high --helper build=codex:gpt-6.3-astra\n  th project team th-123 --remove review --save-as \"My team\""
+    )]
+    Team {
+        id: String,
+        /// Start from a template (th project templates)
+        #[arg(long)]
+        template: Option<String>,
+        /// Who leads
+        #[arg(long, value_name = "AGENT")]
+        lead: Option<String>,
+        /// Add or replace a helper. Repeat for more
+        #[arg(long = "helper", value_name = "NAME=AGENT")]
+        helpers: Vec<String>,
+        #[arg(long, value_name = "NAME")]
+        remove: Vec<String>,
+        /// Keep this team as a template of your own
+        #[arg(long, value_name = "NAME")]
+        save_as: Option<String>,
+    },
+    /// Teams to start from, why each one, and your own
+    Templates {
+        /// Delete one of your own
+        #[arg(long, value_name = "NAME")]
+        remove: Option<String>,
+    },
+    /// For the agent that leads it: give a helper a task, starting it if needed
+    Ask {
+        id: String,
+        helper: String,
+        #[arg(required = true, num_args = 1..)]
+        task: Vec<String>,
+        /// The project's task this is
+        #[arg(long)]
+        pearl: Option<String>,
+    },
 }
 
 /// What the agent leading a project is asked to do.
-pub fn lead_prompt(id: &str, title: &str, said: &str) -> String {
+pub fn lead_prompt(id: &str, title: &str, said: &str, helpers: &[Seat]) -> String {
+    let help = crate::project_team::told_to_lead(id, helpers);
     let said = if said.trim().is_empty() {
         String::new()
     } else {
@@ -91,7 +136,7 @@ pub fn lead_prompt(id: &str, title: &str, said: &str) -> String {
         "Your user wants you to lead the project {id}: {title}\n{said}
 Start with: th project show {id}. You are in charge of getting it done:
 - Split it into tasks: th project add {id} \"<task>\". Mark one in progress when work on it starts (th pearls update <task> --status in_progress), and close it when it is finished and checked.
-- Do the tasks yourself or with your own subagents. If other agents would help, propose a team with th team start \"<goal>\" --project {id} --member <agent>, which your user approves.
+{help}
 - If you change files, do it in a git worktree of your own, because others may be working in this folder.
 - Keep the project's documents true: a plan and the decisions taken (th project doc --help), and log what matters with th project note {id} \"…\". A new agent should be able to carry on from them alone.
 - Keep going without checking in. When a decision is your user's, put it on their board with th agent status waiting \"<question>\" and carry on with what doesn't depend on it. Their answer comes as a message."
@@ -225,21 +270,124 @@ pub async fn cmd(cmd: Option<ProjectCommands>) -> Result<()> {
             let mail = mail
                 .local()
                 .context("starting an agent needs the mailbox on this computer: th agent backend set sqlite")?;
-            let name = start(&store, mail, &project, &on, &say.join(" "), std::env::current_dir()?)?;
-            println!("{} {} leads {}", "✓".green().bold(), name.green().bold(), project.title);
+            let team = project_team::of(&store, &project.id)?.unwrap_or_default();
+            let lead = on.map_or_else(|| Ok(team.lead.clone()), |on| Seat::parse("lead", &on))?;
+            let said = lead_prompt(&project.id, &project.title, &say.join(" "), &team.helpers);
+            let name = start(&store, mail, &project, &lead, &said, std::env::current_dir()?)?;
+            println!("{} {} leads {}, on {}", "✓".green().bold(), name.green().bold(), project.title, lead.runs_on());
             println!("  follow it  th board");
             println!("  open it    th resume {name}");
+        }
+        ProjectCommands::Team {
+            id,
+            template,
+            lead,
+            helpers,
+            remove,
+            save_as,
+        } => {
+            let project = store.project_of(&id)?;
+            let now = project_team::of(&store, &project.id)?.unwrap_or_default();
+            let new = changed(&store, now.clone(), template.as_deref(), lead.as_deref(), &helpers, &remove)?;
+            if new != now || save_as.is_some() {
+                project_team::require_person()?;
+                if !crate::agent_session::has_person() {
+                    bail!("only a person at a terminal can choose who works on a project");
+                }
+            }
+            if new != now {
+                project_team::choose(&store, &project, &new).await?;
+                println!("{} saved who works on {}", "✓".green().bold(), project.title);
+            }
+            print!("{}", describe_team(&new));
+            if let Some(name) = save_as {
+                project_team::save_template(&store, &name, &new)?;
+                println!("{} saved as the template {}", "✓".green().bold(), name.trim().bold());
+            }
+        }
+        ProjectCommands::Templates { remove: Some(name) } => {
+            if !store.remove_team_template(name.trim())? {
+                bail!("you have no template '{name}'. The ones that come with th stay");
+            }
+            println!("{} deleted the template {name}", "✓".green().bold());
+        }
+        ProjectCommands::Templates { remove: None } => {
+            let models = project_team::models().await;
+            for t in project_team::templates(&store)? {
+                let title = if t.is_mine { "yours".to_string() } else { t.title };
+                println!("{}  {}", t.name.bold(), title.dimmed());
+                for line in [&t.about, &t.why].into_iter().filter(|l| !l.is_empty()) {
+                    println!("  {line}");
+                }
+                print!("{}", describe_team(&t.team));
+                for m in t.team.missing(&models) {
+                    println!("  {}", format!("not here: {m}").yellow());
+                }
+                println!();
+            }
+            println!("Use one: th project team <project> --template <name>");
+        }
+        ProjectCommands::Ask { id, helper, task, pearl } => {
+            let project = store.project_of(&id)?;
+            let mail = crate::mail_backend::Mail::open().await?;
+            let mail = crate::agent_session::local(&mail)?;
+            let (name, message) = project_team::ask(&store, mail, &project, &helper, &task.join(" "), pearl.as_deref()).await?;
+            println!(
+                "{} {} has the task{}",
+                "✓".green().bold(),
+                name.green().bold(),
+                crate::mail_delivery::after_send(Some(mail), &name, &message).dimmed()
+            );
         }
     }
     Ok(())
 }
 
+/// The team after the changes asked for on the command line.
+fn changed(store: &PearlStore, now: Lineup, template: Option<&str>, lead: Option<&str>, helpers: &[String], remove: &[String]) -> Result<Lineup> {
+    let mut team = template.map_or(Ok(now), |t| project_team::template(store, t))?;
+    if let Some(l) = lead {
+        team.lead = Seat::parse("lead", l)?;
+    }
+    for r in remove {
+        let before = team.helpers.len();
+        team.helpers.retain(|h| h.role != *r);
+        if team.helpers.len() == before {
+            bail!("there is no helper '{r}'");
+        }
+    }
+    for h in helpers {
+        let (role, on) = h
+            .split_once('=')
+            .with_context(|| format!("write a helper as name=agent, for example: build=codex. Got '{h}'"))?;
+        let mut seat = Seat::parse(role, on)?;
+        match team.helpers.iter_mut().find(|h| h.role == seat.role) {
+            Some(old) => {
+                // It has another engine now, not another job.
+                seat.job = std::mem::take(&mut old.job);
+                *old = seat;
+            }
+            None => team.helpers.push(seat),
+        }
+    }
+    Ok(team)
+}
+
+fn describe_team(team: &Lineup) -> String {
+    let mut out = format!("  {}  {}\n", "leads".dimmed(), team.lead.runs_on());
+    for h in &team.helpers {
+        let job = if h.job.is_empty() { String::new() } else { format!(" · {}", h.job) };
+        out.push_str(&format!("  {}  {}{}\n", h.role.dimmed(), h.runs_on(), job.dimmed()));
+    }
+    out
+}
+
 /// Start an agent to lead `project`, and put it on record as the one who does.
-fn start(store: &PearlStore, mail: &smooth_pearls::MailStore, project: &Pearl, on: &str, said: &str, dir: std::path::PathBuf) -> Result<String> {
-    let harness = crate::agent_session::harness_of(on)?;
+fn start(store: &PearlStore, mail: &smooth_pearls::MailStore, project: &Pearl, lead: &Seat, said: &str, dir: std::path::PathBuf) -> Result<String> {
+    let harness = crate::agent_session::harness_of(&lead.on)?;
     let taken = mail.list_agents()?.into_iter().map(|a| a.name).collect();
     let name = crate::board::agent_name(&project.title, &taken);
-    crate::agent_session::start_in_background(mail, &name, &harness, dir, &lead_prompt(&project.id, &project.title, said))?;
+    crate::agent_session::start_in_background(mail, &name, &harness, &lead.engine(), dir, said)?;
     claim(store, &project.id, &name)?;
     Ok(name)
 }
@@ -297,6 +445,7 @@ fn to_json(store: &PearlStore, p: &Pearl) -> Result<serde_json::Value> {
         "goal": p.description,
         "status": p.status,
         "lead": p.assigned_to,
+        "team": project_team::of(store, &p.id)?,
         "tasks": store.project_tasks(&p.id)?.iter().map(|t| serde_json::json!({
             "id": t.id, "title": t.title, "status": t.status, "assigned_to": t.assigned_to,
         })).collect::<Vec<_>>(),
@@ -313,6 +462,12 @@ fn describe(store: &PearlStore, p: &Pearl) -> Result<String> {
     }
     if !p.description.is_empty() {
         writeln!(out, "\n{}", p.description)?;
+    }
+    if let Some(team) = project_team::of(store, &p.id)?.filter(|t| !t.helpers.is_empty()) {
+        writeln!(out, "\n{} (the leader gives them work: th project ask --help)", "Helpers".bold())?;
+        for h in &team.helpers {
+            writeln!(out, "  {} · {}", h.role, h.runs_on())?;
+        }
     }
     let tasks = store.project_tasks(&p.id)?;
     writeln!(out, "\n{} {}/{} done", "Tasks".bold(), done(&tasks), tasks.len())?;
@@ -402,8 +557,34 @@ mod tests {
 
     #[test]
     fn the_lead_is_told_what_was_said() {
-        let p = lead_prompt("th-1", "Login", " go ");
+        let p = lead_prompt("th-1", "Login", " go ", &[]);
         assert!(p.contains("They say: go\n") && p.contains("th project show th-1"));
-        assert!(!lead_prompt("th-1", "Login", "").contains("They say"));
+        assert!(!lead_prompt("th-1", "Login", "", &[]).contains("They say"));
+    }
+
+    #[test]
+    fn a_team_changes_only_where_asked() {
+        let (_t, s) = store();
+        let edit = |now: Lineup, t: Option<&str>, lead: Option<&str>, add: &[&str], remove: &[&str]| {
+            let own = |l: &[&str]| l.iter().map(ToString::to_string).collect::<Vec<_>>();
+            changed(&s, now, t, lead, &own(add), &own(remove))
+        };
+        let same = edit(Lineup::default(), None, None, &[], &[]).unwrap();
+        assert_eq!(same, Lineup::default(), "looking changes nothing");
+        let t = edit(
+            Lineup::default(),
+            Some("design"),
+            Some("codex"),
+            &["design=claude:opus", "docs=claude"],
+            &["design-2"],
+        )
+        .unwrap();
+        assert_eq!(t.lead.on, "codex");
+        let roles: Vec<_> = t.helpers.iter().map(|h| (h.role.as_str(), h.on.as_str())).collect();
+        assert_eq!(roles, [("design", "claude"), ("docs", "claude")]);
+        assert!(t.helpers[0].job.contains("your own version"), "a new engine keeps its job");
+        assert!(edit(t.clone(), None, None, &[], &["nobody"]).is_err());
+        assert!(edit(t.clone(), None, None, &["claude"], &[]).is_err());
+        assert!(edit(t, Some("nope"), None, &[], &[]).is_err());
     }
 }

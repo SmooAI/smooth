@@ -11,9 +11,11 @@ import {
     GLYPH,
     harness,
     hashOf,
+    isDone,
     placeFrom,
     plural,
     projects,
+    runsOn,
     short,
     stateOf,
     tasksDone,
@@ -24,9 +26,12 @@ import {
     type Project,
     type State,
     type Story,
+    type Team,
+    type Teams,
     type Who,
 } from './flow';
-import { board, usePolled } from './useBoard';
+import { TeamFields, Templates, TeamTab } from './FlowTeam';
+import { board, usePolled, useTeams } from './useBoard';
 
 const FlowTerminal = lazy(() => import('./FlowTerminal'));
 
@@ -104,7 +109,7 @@ export default function FlowPage() {
         page = project ? (
             <ProjectPage key={place.id} project={project} overview={data} waiting={waiting} act={act} />
         ) : (
-            <Gone what="This project is finished or gone." go={go} />
+            <Gone what="This project finished more than a week ago, or is gone." go={go} />
         );
     } else if (place.at === 'agent') {
         const who = data.agents.find((a) => a.name === place.name);
@@ -149,7 +154,7 @@ function Side(props: { overview: Overview | null; waiting: Ask[]; all: Project[]
     const { overview, waiting, all, place, go } = props;
     const [isAll, setAll] = useState(false);
     const isAt = (id: string) => (place?.at === 'card' && place.id === id) || (place?.at === 'agent' && place.name === id);
-    const busy = all.filter((p) => p.crew.length);
+    const busy = all.filter((p) => p.crew.length || isDone(p.card));
     const shown = isAll ? all : busy.length ? busy : all.slice(0, 6);
     return (
         <nav aria-label="Projects">
@@ -163,7 +168,7 @@ function Side(props: { overview: Overview | null; waiting: Ask[]; all: Project[]
             <h3>Projects</h3>
             {shown.map((p) => (
                 <button key={p.card.id} aria-current={isAt(p.card.id)} onClick={() => go({ at: 'card', root: p.repo.root, id: p.card.id })}>
-                    <Glyph is={p.crew.some((w) => w.needs_you) ? 'ask' : p.crew.length ? 'on' : 'wait'} />
+                    <Glyph is={p.crew.some((w) => w.needs_you) ? 'ask' : isDone(p.card) ? 'done' : p.crew.length ? 'on' : 'wait'} />
                     <span className="t" title={p.card.title}>
                         {short(p.card.title)}
                     </span>
@@ -204,8 +209,10 @@ function Side(props: { overview: Overview | null; waiting: Ask[]; all: Project[]
 
 function Home(props: { waiting: Ask[]; all: Project[]; act: Act; go: (p: Place) => void; startNew: () => void }) {
     const { waiting, all, go } = props;
-    const busy = all.filter((p) => p.crew.length);
-    const shown = busy.length ? busy : all.slice(0, 6);
+    const open = all.filter((p) => !isDone(p.card));
+    const finished = all.filter((p) => isDone(p.card));
+    const busy = open.filter((p) => p.crew.length);
+    const shown = busy.length ? busy : open.slice(0, 6);
     return (
         <div className="page">
             <h1>{waiting.length ? `${plural(waiting.length, 'question')} ${waiting.length === 1 ? 'needs' : 'need'} you` : 'Nothing needs you'}</h1>
@@ -231,6 +238,23 @@ function Home(props: { waiting: Ask[]; all: Project[]; act: Act; go: (p: Place) 
                     <small>Say what you want. An agent plans it and gets going.</small>
                 </button>
             </div>
+            {finished.length > 0 && (
+                <>
+                    <h2>Finished this week</h2>
+                    <div className="grid">
+                        {finished.map((p) => (
+                            <button className="card" key={p.card.id} onClick={() => go({ at: 'card', root: p.repo.root, id: p.card.id })}>
+                                <h2>
+                                    <Glyph is="done" /> {short(p.card.title)}
+                                </h2>
+                                <small>
+                                    {p.card.ago} ago · {p.repo.project}
+                                </small>
+                            </button>
+                        ))}
+                    </div>
+                </>
+            )}
         </div>
     );
 }
@@ -391,12 +415,15 @@ function Composer(props: {
     harnesses: string[];
     start?: string;
     send: (to: string, body: string) => Promise<boolean>;
-    begin?: (said: string, on: string) => Promise<boolean>;
+    /** The leader chosen for this project, offered first. */
+    own?: string;
+    begin?: (said: string, on?: string) => Promise<boolean>;
 }) {
-    const { crew, harnesses } = props;
+    const { crew, harnesses, own } = props;
     const [said, setSaid] = useState('');
     const [to, setTo] = useState('');
-    const [on, setOn] = useState(harnesses[0] ?? '');
+    const [picked, setOn] = useState<string | null>(null);
+    const on = picked ?? (own ? '' : (harnesses[0] ?? ''));
     const [isBusy, setBusy] = useState(false);
     const target = crew.find((w) => w.name === to) ?? crew[0];
     const isStart = !target && !!props.begin;
@@ -404,7 +431,7 @@ function Composer(props: {
         const text = said.trim();
         if (!text || isBusy || (!target && !isStart)) return;
         setBusy(true);
-        if (await (target ? props.send(target.name, text) : props.begin!(text, on))) setSaid('');
+        if (await (target ? props.send(target.name, text) : props.begin!(text, on || undefined))) setSaid('');
         setBusy(false);
     };
     const hint = target ? `Message ${target.name}` : (props.start ?? 'What should it do?');
@@ -437,6 +464,7 @@ function Composer(props: {
                     <label className="m">
                         On{' '}
                         <select value={on} onChange={(e) => setOn(e.target.value)}>
+                            {own && <option value="">{own}</option>}
                             {harnesses.map((h) => (
                                 <option key={h} value={h}>
                                     {harness(h)}
@@ -472,7 +500,7 @@ function ProjectPage({ project, overview, waiting, act }: { project: Project; ov
                     <h1>{card.title}</h1>
                     <small>
                         {repo.project} · {tasksDone(card)}
-                        {lead ? ` · led by ${lead.name}` : ' · nobody is on it'}
+                        {isDone(card) ? ' · finished' : lead ? ` · led by ${lead.name}` : ' · nobody is on it'}
                     </small>
                 </div>
                 <Views view={view} set={setView} count={crew.filter((w) => w.has_terminal).length} />
@@ -495,23 +523,27 @@ function ProjectPage({ project, overview, waiting, act }: { project: Project; ov
                             crew={crew}
                             harnesses={overview.harnesses}
                             start="Tell a new leader how to go on"
+                            own={story?.team ? runsOn(story.team.lead) : undefined}
                             send={(to, body) => tell('/send', { root: repo.root, to, body, about: card.id })}
                             begin={(said, on) => tell('/start', { root: repo.root, id: card.id, said, on })}
                         />
                     </section>
-                    <Aside project={project} story={story} harnesses={overview.harnesses} act={tell} />
+                    <Aside project={project} story={story} harnesses={overview.harnesses} lead={lead?.name} act={tell} />
                 </div>
             )}
         </>
     );
 }
 
-const TABS = ['Tasks', 'Docs', 'Changes'] as const;
+const TABS = ['Tasks', 'Team', 'Docs', 'Changes'] as const;
+const ALONE: Team = { lead: { role: 'lead', on: 'claude', model: null, effort: null, job: '' }, helpers: [] };
 
-function Aside({ project, story, harnesses, act }: { project: Project; story: Story | null; harnesses: string[]; act: Act }) {
-    const { repo } = project;
+function Aside(props: { project: Project; story: Story | null; harnesses: string[]; lead?: string; act: Act }) {
+    const { project, story, harnesses, lead, act } = props;
+    const { repo, card } = project;
     const [tab, setTab] = useState<(typeof TABS)[number]>('Tasks');
     const [starting, setStarting] = useState('');
+    const { teams, error, reload } = useTeams(tab === 'Team' ? repo.root : null);
     const tasks = (story?.tasks ?? []).map((t) => {
         const card = repo.cards.find((c) => c.id === t.id);
         const who = card?.who?.is_live ? card.who : null;
@@ -564,6 +596,23 @@ function Aside({ project, story, harnesses, act }: { project: Project; story: St
                     ))
                 ) : (
                     <p className="m none">No tasks yet. The agent that leads the project makes them.</p>
+                ))}
+            {tab === 'Team' &&
+                (story && teams ? (
+                    <TeamTab
+                        team={story.team ?? ALONE}
+                        teams={teams}
+                        seats={story.seats}
+                        lead={lead}
+                        save={(team) => act('/team', { root: repo.root, id: card.id, team })}
+                        keep={async (name, team) => {
+                            const isDone = await act('/template', { root: repo.root, name, team });
+                            if (isDone) reload();
+                            return isDone;
+                        }}
+                    />
+                ) : (
+                    <p className="m none">{error || 'Asking which models there are…'}</p>
                 ))}
             {tab === 'Docs' &&
                 (story?.docs.length ? (
@@ -638,10 +687,12 @@ function AgentPage({ who, overview, act }: { who: Who; overview: Overview; act: 
 
 function NewProject({ overview, act, go }: { overview: Overview; act: Act; go: (p: Place) => void }) {
     const [title, setTitle] = useState('');
-    const [root, setRoot] = useState(() => localStorage.getItem('flow.repo') ?? overview.repos[0]?.root ?? '');
+    const [root, setRoot] = useState(() => localStorage.getItem('flow.repo') ?? projects(overview)[0]?.repo.root ?? '');
     const [made, setMade] = useState('');
     const repo = overview.repos.find((r) => r.root === root) ?? overview.repos[0];
-    const [on, setOn] = useState(overview.harnesses[0] ?? '');
+    const { teams, error: noTeams } = useTeams(repo?.root ?? null);
+    const [chosen, setTeam] = useState<Team | null>(null);
+    const team = chosen ?? teams?.templates.find((t) => !t.is_mine && !t.missing.length)?.team ?? ALONE;
     const [goal, setGoal] = useState('');
     const [isBusy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -649,11 +700,13 @@ function NewProject({ overview, act, go }: { overview: Overview; act: Act; go: (
         setBusy(true);
         setError('');
         try {
-            // Trying again after a failed start must not make a second project.
-            const id = made || (await board<{ id: string }>('/create', { root: repo.root, title: title.trim(), about: goal.trim() })).id;
+            // Trying again after a failed start must not make a second project,
+            // and the team may be what has to change.
+            if (made && !(await act('/team', { root: repo.root, id: made, team }))) return setBusy(false);
+            const id = made || (await board<{ id: string }>('/create', { root: repo.root, title: title.trim(), about: goal.trim(), team })).id;
             setMade(id);
             localStorage.setItem('flow.repo', repo.root);
-            if (await act('/start', { root: repo.root, id, said: goal.trim(), on })) go({ at: 'card', root: repo.root, id });
+            if (await act('/start', { root: repo.root, id, said: goal.trim() })) go({ at: 'card', root: repo.root, id });
         } catch (e) {
             setError((e as Error).message);
         }
@@ -701,19 +754,24 @@ function NewProject({ overview, act, go }: { overview: Overview; act: Act; go: (
                         ))}
                     </select>
                 </label>
-                <label>
-                    Led by
-                    <select value={on} onChange={(e) => setOn(e.target.value)}>
-                        {overview.harnesses.map((h) => (
-                            <option key={h} value={h}>
-                                {harness(h)}
-                            </option>
-                        ))}
-                    </select>
-                </label>
             </div>
+            <h2>Who works on it</h2>
+            <p className="m">
+                The leader gives helpers work when it needs them. Picking them here is your permission for that; a helper costs nothing until then.
+            </p>
+            {teams ? (
+                <>
+                    <Templates teams={teams} picked={team} pick={(t) => setTeam(t.team)} />
+                    <details className="own-team">
+                        <summary>Choose the harness and model of each agent</summary>
+                        <TeamFields team={team} teams={teams} set={setTeam} />
+                    </details>
+                </>
+            ) : (
+                <p className="m">{noTeams || 'Asking which models there are…'}</p>
+            )}
             {error && <p className="notice bad">{error}</p>}
-            <button className="go" disabled={isBusy || !title.trim() || !goal.trim() || !on}>
+            <button className="go" disabled={isBusy || !title.trim() || !goal.trim() || !teams}>
                 {isBusy ? 'Starting…' : 'Start'}
             </button>
         </form>

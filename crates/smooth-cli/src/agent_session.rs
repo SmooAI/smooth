@@ -46,12 +46,56 @@ const OUTER_SESSION_VARS: [&str; 15] = [
     "CLAUDE_CODE_SESSION_ATTENDED",
 ];
 
+/// Every effort th passes on. Codex and Claude Code have a few of their own on
+/// top, which start whole teams of agents.
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The model and effort an agent runs with. Empty: as its harness is set up.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Engine {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl Engine {
+    /// # Errors
+    /// Returns an error for a value that could pass for an option, or an effort
+    /// this harness can't be given.
+    pub fn check(&self, on: &str) -> Result<()> {
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_./:[]".contains(c);
+        if let Some(m) = self.model.as_ref().filter(|m| m.is_empty() || m.starts_with('-') || !m.chars().all(is_plain)) {
+            bail!("'{m}' can't be a model name");
+        }
+        match &self.effort {
+            Some(_) if on == "opencode" => bail!("OpenCode can't be told an effort. Leave it out"),
+            Some(e) if !EFFORTS.contains(&e.as_str()) => bail!("no effort '{e}'. Choose {}", EFFORTS.join(", ")),
+            _ => Ok(()),
+        }
+    }
+
+    fn effort_args(&self, on: &str) -> Vec<String> {
+        match (&self.effort, on) {
+            (None, _) | (_, "opencode") => vec![],
+            // Codex takes --effort only for runs without a screen.
+            (Some(e), "codex") => vec!["-c".into(), format!("model_reasoning_effort={e}")],
+            (Some(e), _) => vec!["--effort".into(), e.clone()],
+        }
+    }
+
+    /// For a harness that is opened again, whose template has no model.
+    fn resume_args(&self, on: &str) -> Vec<String> {
+        let model = self.model.iter().flat_map(|m| ["--model".to_string(), m.clone()]);
+        model.chain(self.effort_args(on)).collect()
+    }
+}
+
 #[derive(clap::Args)]
 pub struct SpawnArgs {
     /// The new agent's name: lowercase letters, digits and dashes.
     name: String,
-    /// claude | codex | opencode | antigravity. Defaults to the harness this
-    /// runs in, else claude.
+    /// claude | codex | opencode | antigravity, with a model and effort if you
+    /// like: codex:gpt-6.3-astra@high, claude:opus, claude@max. Defaults to the
+    /// harness this runs in, else claude.
     #[arg(long, short = 'o')]
     on: Option<String>,
     /// Where it works. Defaults to this folder.
@@ -97,20 +141,16 @@ pub async fn cmd_spawn(args: SpawnArgs) -> Result<()> {
     let mail = Mail::open().await?;
     let store = local(&mail)?;
     let name = args.name.trim();
-    let harness = harness_of(&args.on.unwrap_or_else(own_harness))?;
+    let seat = crate::project_team::Seat::parse("", &args.on.unwrap_or_else(own_harness))?;
+    let harness = harness_of(&seat.on)?;
     let dir = args.dir.unwrap_or_else(|| PathBuf::from("."));
     let dir = dir.canonicalize().with_context(|| format!("no folder {}", dir.display()))?;
     let prompt = args.prompt.join(" ");
     if !args.background && !args.pane && has_person() {
-        return Err(prepare(store, name, &harness, dir, &prompt, None)?.0.here());
+        return Err(prepare(store, name, &harness, &seat.engine(), dir, &prompt, None)?.0.here());
     }
-    let started = start_in_background(store, name, &harness, dir, &prompt)?;
-    println!(
-        "{} started {} on {} in the background",
-        "✓".green().bold(),
-        name.green().bold(),
-        label(&harness)
-    );
+    let started = start_in_background(store, name, &harness, &seat.engine(), dir, &prompt)?;
+    println!("{} started {} on {} in the background", "✓".green().bold(), name.green().bold(), seat.runs_on());
     show_pane(name, &started.tmux, args.pane);
     println!("  open it      th resume {name}");
     println!("  message it   th msg send {name} \"…\"");
@@ -130,9 +170,9 @@ pub struct Started {
     pub has_name: bool,
 }
 
-pub fn start_in_background(store: &MailStore, name: &str, harness: &Manifest, dir: PathBuf, prompt: &str) -> Result<Started> {
+pub fn start_in_background(store: &MailStore, name: &str, harness: &Manifest, engine: &Engine, dir: PathBuf, prompt: &str) -> Result<Started> {
     let tmux = tmux_name(name);
-    let (launch, session) = prepare(store, name, harness, dir, prompt, Some(&tmux))?;
+    let (launch, session) = prepare(store, name, harness, engine, dir, prompt, Some(&tmux))?;
     if let Err(e) = launch.in_tmux(&tmux) {
         // Nothing runs under this name, so don't leave it taken.
         if let Some(id) = &session {
@@ -149,8 +189,17 @@ pub fn start_in_background(store: &MailStore, name: &str, harness: &Manifest, di
 
 /// Put the name on record, and work out how to start the agent. The session id
 /// is there when the harness lets us choose it.
-fn prepare(store: &MailStore, name: &str, harness: &Manifest, dir: PathBuf, prompt: &str, tmux: Option<&str>) -> Result<(Launch, Option<String>)> {
+fn prepare(
+    store: &MailStore,
+    name: &str,
+    harness: &Manifest,
+    engine: &Engine,
+    dir: PathBuf,
+    prompt: &str,
+    tmux: Option<&str>,
+) -> Result<(Launch, Option<String>)> {
     check_name(name)?;
+    engine.check(&harness.name)?;
     let state = session_state_dir();
     if store.get_agent(name)?.is_some() || starting(&state, name).is_some() {
         bail!("there is already an agent called '{name}'. Open it with: th resume {name}");
@@ -168,9 +217,11 @@ fn prepare(store: &MailStore, name: &str, harness: &Manifest, dir: PathBuf, prom
         &Vars {
             prompt: Some(&prompt),
             session_id: session.as_deref(),
+            model: engine.model.as_deref(),
             ..Vars::default()
         },
     );
+    argv.splice(0..0, engine.effort_args(&harness.name));
     let mut token = None;
     if let Some(id) = &session {
         if harness.name == "opencode" {
@@ -234,31 +285,11 @@ pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
         Running::No => {}
     }
 
-    let dir = folder(&dirs, &agent, &session)?;
-    let mut launch = Launch {
-        dir,
-        program: installed(&harness)?,
-        argv: render_argv(
-            &harness.resume.argv,
-            &Vars {
-                session_id: Some(&session),
-                ..Vars::default()
-            },
-        ),
-        token: None,
-    };
+    let launch = reopening(&harness, &Engine::default(), folder(&dirs, &agent, &session)?, &session)?;
     if person {
         return Err(launch.here());
     }
-    if harness.name == "antigravity" {
-        // It listens for mail from its first turn on, so it needs one.
-        launch.argv.extend(["-i".to_string(), REOPENED.to_string()]);
-    }
-    let tmux = tmux_name(&name);
-    launch.in_tmux(&tmux)?;
-    // Until its hooks run again the list would call it closed.
-    store.register(&name, &agent.harness, pane_pid(&tmux), &launch.dir)?;
-    remember_tmux(&dirs.sessions, &session, Some(&tmux))?;
+    let tmux = reopen(store, &dirs, &agent, &session, &harness, launch)?;
     println!(
         "{} {} is back, in the background on {}",
         "✓".green().bold(),
@@ -269,6 +300,56 @@ pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
     println!("  open it      th resume {name}");
     println!("  message it   th msg send {name} \"…\"");
     Ok(())
+}
+
+fn reopening(harness: &Manifest, engine: &Engine, dir: PathBuf, session: &str) -> Result<Launch> {
+    let vars = Vars {
+        session_id: Some(session),
+        ..Vars::default()
+    };
+    let mut argv = render_argv(&harness.resume.argv, &vars);
+    argv.extend(engine.resume_args(&harness.name));
+    Ok(Launch {
+        dir,
+        program: installed(harness)?,
+        argv,
+        token: None,
+    })
+}
+
+/// Open a closed session in the background. Returns its tmux session.
+fn reopen(store: &MailStore, dirs: &Dirs, agent: &MailAgent, session: &str, harness: &Manifest, mut launch: Launch) -> Result<String> {
+    if harness.name == "antigravity" {
+        // It listens for mail from its first turn on, so it needs one.
+        launch.argv.extend(["-i".to_string(), REOPENED.to_string()]);
+    }
+    let tmux = tmux_name(&agent.name);
+    launch.in_tmux(&tmux)?;
+    // Until its hooks run again the list would call it closed.
+    store.register(&agent.name, &agent.harness, pane_pid(&tmux), &launch.dir)?;
+    remember_tmux(&dirs.sessions, session, Some(&tmux))?;
+    Ok(tmux)
+}
+
+/// Make sure that an agent th started before is running, opening it again if it
+/// was closed. `false` when it is gone for good and a new one has to take over.
+pub fn bring_back(store: &MailStore, name: &str, engine: &Engine) -> Result<bool> {
+    if starting(&session_state_dir(), name).is_some() {
+        return Ok(true);
+    }
+    let Some(agent) = store.get_agent(name)? else { return Ok(false) };
+    let Some(session) = store.session_of(name)?.filter(|s| is_safe_id(s)) else {
+        return Ok(false);
+    };
+    let dirs = Dirs::real();
+    if running(&dirs.sessions, &agent, &session) != Running::No {
+        return Ok(true);
+    }
+    let Ok(dir) = folder(&dirs, &agent, &session) else { return Ok(false) };
+    let harness = harness_of(&agent.harness)?;
+    let tmux = reopen(store, &dirs, &agent, &session, &harness, reopening(&harness, engine, dir, &session)?)?;
+    show_pane(name, &tmux, false);
+    Ok(true)
 }
 
 async fn list(mail: &Mail) -> Result<()> {
@@ -328,7 +409,9 @@ pub fn harness_of(name: &str) -> Result<Manifest> {
         "antigravity" | "agy" | "gemini" => "antigravity",
         other => bail!("can't start or open '{other}' sessions. Choose claude, codex, opencode or antigravity"),
     };
-    Registry::builtin().get(kind).cloned().with_context(|| format!("{kind} is not built in"))
+    // Reading them compiles a lot of patterns, so once is enough.
+    static ALL: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(Registry::builtin);
+    ALL.get(kind).cloned().with_context(|| format!("{kind} is not built in"))
 }
 
 /// What the harness's own hooks register it as.
@@ -350,9 +433,15 @@ pub fn label(harness: &Manifest) -> &str {
 
 pub fn installed(harness: &Manifest) -> Result<PathBuf> {
     let home = dirs_next::home_dir().unwrap_or_default();
-    harness
-        .resolve_binary_in(&home, &std::env::var_os("PATH").unwrap_or_default())
-        .with_context(|| format!("{} is not installed", label(harness)))
+    installed_in(harness, &home, &std::env::var_os("PATH").unwrap_or_default()).with_context(|| format!("{} is not installed", label(harness)))
+}
+
+/// What typing its name starts, and only then the usual places: a second, older
+/// copy may lie there, with older models.
+fn installed_in(harness: &Manifest, home: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let mut typed = harness.clone();
+    typed.binary.prefer_paths.clear();
+    typed.resolve_binary_in(home, path).or_else(|| harness.resolve_binary_in(home, path))
 }
 
 /// An id for harnesses that let the caller choose it.
@@ -748,6 +837,56 @@ mod tests {
             assert!(check_name(bad).is_err(), "{bad:?}");
         }
         assert!(tmux_name("cc.smoo:x@y").starts_with("cc-smoo-x-y-"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_program_on_the_path_wins_over_another_copy() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let old = tmp.path().join(".local/bin");
+        let new = tmp.path().join("new");
+        for d in [&old, &new] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("codex"), "").unwrap();
+            std::fs::set_permissions(d.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let codex = harness_of("codex").unwrap();
+        assert_eq!(installed_in(&codex, tmp.path(), new.as_os_str()), Some(new.join("codex")));
+        assert_eq!(
+            installed_in(&codex, tmp.path(), "/nowhere".as_ref()),
+            Some(old.join("codex")),
+            "still found without a PATH"
+        );
+    }
+
+    #[test]
+    fn model_and_effort_reach_each_harness_its_own_way() {
+        let e = Engine {
+            model: Some("m".into()),
+            effort: Some("high".into()),
+        };
+        assert_eq!(e.effort_args("claude"), ["--effort", "high"]);
+        assert_eq!(e.effort_args("antigravity"), ["--effort", "high"]);
+        assert_eq!(e.effort_args("codex"), ["-c", "model_reasoning_effort=high"]);
+        assert_eq!(e.resume_args("claude"), ["--model", "m", "--effort", "high"]);
+        assert!(Engine::default().resume_args("claude").is_empty());
+        assert!(e.check("claude").is_ok() && e.check("opencode").is_err());
+        let with = |model: &str, effort: Option<&str>| Engine {
+            model: Some(model.into()),
+            effort: effort.map(Into::into),
+        };
+        assert!(with("opencode/kimi-k3.1", None).check("opencode").is_ok());
+        assert!(with("claude-opus-5-6[1m]", None).check("claude").is_ok());
+        for bad in [
+            with("--yolo", None),
+            with("a b", None),
+            with("", None),
+            with("m", Some("--x")),
+            with("m", Some("ultra")),
+        ] {
+            assert!(bad.check("claude").is_err(), "{bad:?}");
+        }
     }
 
     #[test]

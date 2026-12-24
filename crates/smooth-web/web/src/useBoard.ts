@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { Teams } from './flow';
 import { resolveTarget } from './operator';
 
 export async function board<T>(path: string, body?: unknown): Promise<T> {
@@ -21,6 +22,23 @@ export function terminalUrl(agent: string, cols: number, rows: number): string {
     const { http, token } = resolveTarget();
     const q = new URLSearchParams({ agent, cols: String(cols), rows: String(rows), ...(token ? { token } : {}) });
     return `${http.replace(/^http/, 'ws')}/api/board/terminal?${q}`;
+}
+
+/** Models and templates for one repo. They hardly change, so they are read once. */
+export function useTeams(root: string | null) {
+    const [teams, setTeams] = useState<Teams | null>(null);
+    const [error, setError] = useState('');
+    const reload = useCallback(async () => {
+        if (root === null) return;
+        try {
+            setTeams(await board<Teams>(`/teams?${new URLSearchParams({ root })}`));
+            setError('');
+        } catch (e) {
+            setError((e as Error).message);
+        }
+    }, [root]);
+    useEffect(() => void reload(), [reload]);
+    return { teams, error, reload };
 }
 
 const EVERY = 3000;

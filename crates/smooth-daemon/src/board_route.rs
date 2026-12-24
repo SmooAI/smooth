@@ -144,6 +144,9 @@ pub fn board_router(state: BoardState) -> Router {
         .route("/api/board/send", post(send))
         .route("/api/board/start", post(start))
         .route("/api/board/create", post(create))
+        .route("/api/board/teams", get(teams))
+        .route("/api/board/team", post(team))
+        .route("/api/board/template", post(template))
         .route("/api/board/terminal", get(terminal))
         .route_layer(middleware::from_fn_with_state(state.clone(), gate))
         .with_state(state)
@@ -195,11 +198,17 @@ struct StartBody {
     root: String,
     id: String,
     said: String,
-    on: String,
+    /// Left out: the project's own leader.
+    #[serde(default)]
+    on: Option<String>,
 }
 
 async fn start(State(st): State<BoardState>, Json(b): Json<StartBody>) -> Result<Json<Value>, Failure> {
-    st.act(&b.root, &["start", &format!("--on={}", b.on), "--", &b.id, &b.said]).await
+    let on = b.on.as_deref().map(|on| format!("--on={on}"));
+    let mut args = vec!["start"];
+    args.extend(on.as_deref());
+    args.extend(["--", &b.id, &b.said]);
+    st.act(&b.root, &args).await
 }
 
 #[derive(Deserialize)]
@@ -208,10 +217,55 @@ struct CreateBody {
     title: String,
     #[serde(default)]
     about: String,
+    /// Who works on it. `th` checks it.
+    #[serde(default)]
+    team: Option<Value>,
 }
 
 async fn create(State(st): State<BoardState>, Json(b): Json<CreateBody>) -> Result<Json<Value>, Failure> {
-    st.act(&b.root, &["create", &format!("--about={}", b.about), "--", &b.title]).await
+    let about = format!("--about={}", b.about);
+    let team = b.team.map(|t| format!("--team={t}"));
+    let mut args = vec!["create", &about];
+    args.extend(team.as_deref());
+    args.extend(["--", &b.title]);
+    st.act(&b.root, &args).await
+}
+
+#[derive(Deserialize)]
+struct RepoQuery {
+    root: String,
+}
+
+async fn teams(State(st): State<BoardState>, Query(q): Query<RepoQuery>) -> Result<Json<Value>, Failure> {
+    st.repo(&q.root).await?;
+    st.run(Some(&q.root), &["teams"]).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct TeamBody {
+    root: String,
+    id: String,
+    team: Value,
+}
+
+async fn team(State(st): State<BoardState>, Json(b): Json<TeamBody>) -> Result<Json<Value>, Failure> {
+    st.act(&b.root, &["team", "--", &b.id, &b.team.to_string()]).await
+}
+
+#[derive(Deserialize)]
+struct TemplateBody {
+    root: String,
+    name: String,
+    /// Left out: delete the template.
+    #[serde(default)]
+    team: Option<Value>,
+}
+
+async fn template(State(st): State<BoardState>, Json(b): Json<TemplateBody>) -> Result<Json<Value>, Failure> {
+    let team = b.team.map(|t| t.to_string());
+    let mut args = vec!["template", "--", &b.name];
+    args.extend(team.as_deref());
+    st.act(&b.root, &args).await
 }
 
 // ── An agent's terminal ───────────────────────────────────────────────
@@ -310,7 +364,7 @@ mod tests {
                 all) echo '{{"repos":[{{"root":"{root}"}}]}}' ;;
                 start) echo "Error: bob is on it already" >&2; exit 1 ;;
                 terminal) stty size; cat ;;
-                *) printf '{{"dir":"%s","args":"%s"}}' "$(basename "$PWD")" "$*" ;;
+                *) printf '{{"dir":"%s","args":"%s"}}' "$(basename "$PWD")" "$(echo "$*" | tr -d '"')" ;;
             esac"#
         );
         let argv = ["sh", "-c", &script, "th"].map(OsString::from).to_vec();
@@ -342,6 +396,9 @@ mod tests {
             ("POST", "/api/board/send"),
             ("POST", "/api/board/start"),
             ("POST", "/api/board/create"),
+            ("GET", "/api/board/teams?root=x"),
+            ("POST", "/api/board/team"),
+            ("POST", "/api/board/template"),
         ] {
             assert_eq!(ask(app(root), method, uri, "wrong", json!({})).await.0, StatusCode::UNAUTHORIZED, "{uri}");
         }
@@ -357,6 +414,27 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{said}");
         assert_eq!(said["args"], "send --about=th-1 -- bob --help me; $(rm x)");
         assert_eq!(said["dir"], tmp.path().file_name().unwrap().to_str().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_team_reaches_th_as_it_was_chosen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_str().unwrap();
+        let team = json!({ "lead": 1 });
+        for (path, body, want) in [
+            (
+                "create",
+                json!({ "root": root, "title": "T", "team": team }),
+                "create --about= --team={lead:1} -- T",
+            ),
+            ("create", json!({ "root": root, "title": "T" }), "create --about= -- T"),
+            ("team", json!({ "root": root, "id": "th-1", "team": team }), "team -- th-1 {lead:1}"),
+            ("template", json!({ "root": root, "name": "Mine", "team": team }), "template -- Mine {lead:1}"),
+            ("template", json!({ "root": root, "name": "Mine" }), "template -- Mine"),
+        ] {
+            let (status, said) = ask(app(root), "POST", &format!("/api/board/{path}"), "tok", body).await;
+            assert_eq!((status, said["args"].as_str()), (StatusCode::OK, Some(want)), "{said}");
+        }
     }
 
     #[tokio::test]

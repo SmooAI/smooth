@@ -33,6 +33,9 @@ its leader count as the person's own request, within the goal.
   chose the goal, the leader and the members, so there is nothing left to ask.
   The leader is told in a message that `th` marks as the person's own, by the same
   lookup. A leader can't create such a message for itself.
+- **Choosing the helpers of a project is the same approval** (SMOODEV-4301), for
+  that project's goal and those harnesses and models. Its leader starts them itself
+  when it needs them. Changing them takes the person again.
 - **Some things always go back to the person:** merging, deploying, publishing,
   spending, deleting others' work, changing permissions. Each harness keeps its
   own permission prompts.

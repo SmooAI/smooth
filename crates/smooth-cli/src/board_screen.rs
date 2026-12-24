@@ -23,6 +23,7 @@ use crate::board::{agent_name, collect, detail, start_prompt, Board, Card, Detai
 use crate::mail_backend::Mail;
 use crate::mail_picker::{harness, put, wrap, Next, AMBER, BOLD, DIM, TEAL};
 use crate::mail_roster::{with_closed, Dirs, Line as Message};
+use crate::project_team::Seat;
 
 const REFRESH: Duration = Duration::from_secs(3);
 /// From this width the list and the open card are side by side.
@@ -38,9 +39,20 @@ enum Update {
 #[derive(Debug)]
 pub enum Job {
     Look(Option<String>),
-    Send { to: String, body: String },
-    Start { card: Box<Card>, harness: &'static str, said: String },
-    Create { title: String, is_project: bool },
+    Send {
+        to: String,
+        body: String,
+    },
+    Start {
+        card: Box<Card>,
+        /// `None`: the project's own leader, else Claude Code.
+        seat: Option<Seat>,
+        said: String,
+    },
+    Create {
+        title: String,
+        is_project: bool,
+    },
 }
 
 /// What an open project shows. Other cards have only the first.
@@ -211,17 +223,25 @@ pub async fn act(mail: &Mail, pearls: &PearlStore, me: &str, cwd: &std::path::Pa
             })?;
             Ok(format!("added {}", p.id))
         }
-        Job::Start { card, harness, said } => {
+        Job::Start { card, seat, said } => {
             let store = mail
                 .local()
                 .context("starting an agent needs the mailbox on this computer: th agent backend set sqlite")?;
             let taken: HashSet<String> = store.list_agents()?.into_iter().map(|a| a.name).collect();
             let name = agent_name(&card.title, &taken);
-            let harness = crate::agent_session::harness_of(harness)?;
-            crate::agent_session::start_in_background(store, &name, &harness, cwd.to_path_buf(), &start_prompt(&card, &said))?;
+            let team = crate::project_team::of(pearls, &card.id)?.unwrap_or_default();
+            let seat = match seat {
+                // The board offers harnesses. Its own one comes with a model.
+                Some(s) if s.model.is_none() && s.effort.is_none() && s.on == team.lead.on => team.lead,
+                Some(s) => s,
+                None => team.lead,
+            };
+            let harness = crate::agent_session::harness_of(&seat.on)?;
+            let prompt = start_prompt(&card, &said, &team.helpers);
+            crate::agent_session::start_in_background(store, &name, &harness, &seat.engine(), cwd.to_path_buf(), &prompt)?;
             // On record at once, so that nobody else picks it up meanwhile.
             crate::project::claim(pearls, &card.id, &name)?;
-            Ok(format!("started {name} on {}", crate::agent_session::label(&harness)))
+            Ok(format!("started {name} on {}", seat.runs_on()))
         }
     }
 }
@@ -368,7 +388,10 @@ impl App {
             out.push(To::Leader(l.clone()));
         }
         if matches!(card.kind, Kind::Pearl | Kind::Project) && card.lane != Lane::Done {
-            out.extend(self.harnesses.iter().map(|h| To::New(h)));
+            let mut on = self.harnesses.clone();
+            // The one chosen for the project comes first.
+            on.sort_by_key(|h| card.led_on.as_deref() != Some(*h));
+            out.extend(on.into_iter().map(To::New));
         }
         out
     }
@@ -546,7 +569,7 @@ impl App {
                 self.turns.remove(&card.id);
                 Job::Start {
                     card: Box::new(card),
-                    harness,
+                    seat: Seat::parse("lead", harness).ok(),
                     said,
                 }
             }
@@ -592,7 +615,10 @@ impl App {
     }
 
     fn count(&self, lane: Lane) -> usize {
-        self.cards().filter(|c| c.lane == lane).count()
+        // Finished projects stay for a week, so they are not what was done today.
+        self.cards()
+            .filter(|c| c.lane == lane && (lane != Lane::Done || c.kind != Kind::Project))
+            .count()
     }
 
     fn draw_list(&mut self, f: &mut Frame, area: Rect) {
@@ -1056,6 +1082,8 @@ mod tests {
             project: None,
             team: None,
             leader: None,
+            led_on: None,
+            helpers: Vec::new(),
             waits_for: vec![],
             ago: "5m".into(),
             done: 0,
@@ -1078,6 +1106,8 @@ mod tests {
                 priority: None,
                 who: Some(who("lead", false)),
                 leader: Some("lead".into()),
+                led_on: None,
+                helpers: Vec::new(),
                 done: 1,
                 total: 4,
                 ..card("team-1", Lane::Teams, "Ship the login fix")
@@ -1085,6 +1115,8 @@ mod tests {
             Card {
                 who: Some(who("bob", true)),
                 leader: Some("lead".into()),
+                led_on: None,
+                helpers: Vec::new(),
                 ..card("th-login", Lane::Working, "Fix login redirect")
             },
         ];
@@ -1178,10 +1210,10 @@ mod tests {
         assert!(s.contains("start a new Codex agent on this") && s.contains("⏎ start"), "{s}");
         assert!(press(&mut a, KeyCode::Enter).is_none(), "an empty box starts nothing");
         type_text(&mut a, "take over");
-        let Some(Job::Start { card, harness, said }) = press(&mut a, KeyCode::Enter) else {
+        let Some(Job::Start { card, seat, said }) = press(&mut a, KeyCode::Enter) else {
             panic!()
         };
-        assert_eq!((card.id.as_str(), harness, said.as_str()), ("th-login", "codex", "take over"));
+        assert_eq!((card.id.as_str(), seat.unwrap().on.as_str(), said.as_str()), ("th-login", "codex", "take over"));
         assert_eq!(a.to(&card), Some(To::Agent("bob".into())));
     }
 

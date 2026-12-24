@@ -188,7 +188,7 @@ pub async fn cmd_team(cmd: Option<TeamCommands>) -> Result<()> {
 /// person something.
 const START_SECS: u64 = 120;
 
-const MEMBER_PROMPT: &str = "Your user started you as a member of a team. Its leader will send you a task as agent mail, and th will confirm that your user approved it. Do nothing until then: just say you are ready. When a task has you change files, make your own git worktree first, because others may be working in this folder.";
+pub const MEMBER_PROMPT: &str = "Your user started you as a member of a team. Its leader will send you a task as agent mail, and th will confirm that your user approved it. Do nothing until then: just say you are ready. When a task has you change files, make your own git worktree first, because others may be working in this folder.";
 const LEADER_PROMPT: &str = "Your user is starting a team and wants you to lead it. In a moment you get an agent mail message with the goal and the members, which th confirms is from your user. Do nothing until then: just say you are ready.";
 
 fn known_project(id: &str) -> Result<Pearl> {
@@ -243,7 +243,7 @@ async fn launch(store: &MailStore, plan: &Plan, dir: std::path::PathBuf, project
     for p in plan.everyone().filter(|p| p.session.is_none()) {
         let harness = agent_session::harness_of(&p.harness)?;
         let prompt = if p.name == plan.leader.name { LEADER_PROMPT } else { MEMBER_PROMPT };
-        let started = agent_session::start_in_background(store, &p.name, &harness, dir.clone(), prompt)
+        let started = agent_session::start_in_background(store, &p.name, &harness, &agent_session::Engine::default(), dir.clone(), prompt)
             .with_context(|| format!("start {}. The agents started before it are still running (th resume)", p.name))?;
         println!("{} started {} on {}", "✓".green().bold(), p.name.green().bold(), agent_session::label(&harness));
         agent_session::show_pane(&p.name, &started.tmux, false);
@@ -326,7 +326,7 @@ fn kickoff(team: &Team, members: &[TeamMember], late: &[String], project: Option
     } else {
         format!(" Not started yet, so not in the team: {}.", late.join(", "))
     };
-    let project = project.map_or_else(String::new, |p| format!("\n\n{}", crate::project::lead_prompt(&p.id, &p.title, "")));
+    let project = project.map_or_else(String::new, |p| format!("\n\n{}", crate::project::lead_prompt(&p.id, &p.title, "", &[])));
     format!(
         "Lead {} for me. Goal: {}\nMembers, already approved: {names}.{late}\nUse the lead-team skill: see what each is doing (th msg agents), split the work, and hand it out with th team assign <member> \"<task>\". You don't need th team start or approve.{project}",
         team.id, team.goal

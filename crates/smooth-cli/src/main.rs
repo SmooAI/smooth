@@ -67,6 +67,7 @@ mod pearls_handoff;
 /// th-55b2c7: `th pkg` — one package, N harness renderings.
 mod pkg;
 mod project;
+mod project_team;
 /// Reclaimable-disk findings reported by `th doctor` (pearl th-91de11).
 mod reclaim;
 /// macOS Reminders setup driven by `th doctor --setup-reminders` (pearl th-94cc4a).

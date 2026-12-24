@@ -1,7 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { alone, asks, hashOf, placeFrom, projects, short, stateOf, timeline, type Card, type Overview, type Who } from './flow.ts';
+import {
+    alone,
+    asks,
+    changeSeat,
+    effortsFor,
+    hashOf,
+    newHelper,
+    placeFrom,
+    projects,
+    runsOn,
+    sameTeam,
+    short,
+    stateOf,
+    timeline,
+    type Card,
+    type Overview,
+    type Seat,
+    type Teams,
+    type Who,
+} from './flow.ts';
 
 const who = (name: string, more: Partial<Who> = {}): Who => ({
     name,
@@ -22,6 +41,7 @@ const card = (id: string, more: Partial<Card> = {}): Card => ({
     title: id,
     who: null,
     project: null,
+    helpers: [],
     waits_for: [],
     ago: '1m',
     done: 0,
@@ -83,6 +103,8 @@ test('messages and events are told in the order they happened', () => {
         tasks: [],
         docs: [],
         changes: [],
+        team: null,
+        seats: {},
         log: [{ time: '2026-01-01T10:00:00.5Z', at: '', text: 'Moved to in progress' }],
         messages: [
             { ...msg, id: 'm2', time: '2026-01-01T11:00:00Z', is_mine: true, body: 'About project login (Faster (much) login): use Redis' },
@@ -109,4 +131,59 @@ test('an agent that stopped running is not shown as asking', () => {
     assert.equal(stateOf(bob), 'ask');
     assert.equal(stateOf({ ...bob, is_live: false }), 'wait');
     assert.equal(stateOf(null), 'wait');
+});
+
+const teams: Teams = {
+    models: {
+        claude: [
+            { id: 'opus', efforts: ['low', 'high', 'max'] },
+            { id: 'haiku', efforts: ['low', 'high'] },
+        ],
+        opencode: [{ id: 'x/y', efforts: [] }],
+    },
+    templates: [],
+};
+const seat = (more: Partial<Seat> = {}): Seat => ({ role: 'build', on: 'claude', model: 'opus', effort: 'max', job: '', ...more });
+
+test('a seat never keeps a model or effort its harness does not have', () => {
+    assert.deepEqual(effortsFor(teams, seat({ model: null })), ['low', 'high']);
+    assert.deepEqual(effortsFor(teams, seat({ on: 'opencode', model: null })), []);
+    assert.equal(changeSeat(teams, seat(), { model: 'haiku' }).effort, null);
+    assert.equal(changeSeat(teams, seat({ effort: 'high' }), { model: 'haiku' }).effort, 'high');
+    assert.deepEqual(changeSeat(teams, seat(), { on: 'opencode' }), seat({ on: 'opencode', model: null, effort: null }));
+    assert.equal(changeSeat(teams, seat(), { job: 'x' }).effort, 'max');
+});
+
+test('new helpers get a name nobody has, and seats read as a sentence', () => {
+    const team = { lead: seat({ role: 'lead' }), helpers: [] as Seat[] };
+    for (let i = 0; i < 5; i++) team.helpers.push(newHelper(team, 'claude'));
+    assert.equal(new Set(team.helpers.map((h) => h.role)).size, 5);
+    assert.equal(runsOn(seat()), 'Claude Code, opus at max effort');
+    assert.equal(runsOn(seat({ model: null, effort: null })), 'Claude Code');
+    assert.ok(sameTeam(team, structuredClone(team)));
+    assert.ok(!sameTeam(team, { ...team, helpers: [] }));
+});
+
+test('a helper between two tasks is still on its project', () => {
+    const [lead, build] = [who('lead'), who('build-x')];
+    const o: Overview = {
+        me: 'me',
+        harnesses: [],
+        agents: [lead, build],
+        repos: [{ root: '/r', project: 'r', more: {}, cards: [card('p', { kind: 'project', who: lead, helpers: ['build-x', 'gone'] })] }],
+    };
+    assert.deepEqual(
+        projects(o)[0].crew.map((w) => w.name),
+        ['lead', 'build-x'],
+    );
+    assert.deepEqual(alone(o), []);
+});
+
+test('a finished project stays readable, after the open ones', () => {
+    const cards = [card('done', { kind: 'project', lane: 'done', who: who('lead') }), card('idle', { kind: 'project', lane: 'projects' })];
+    const o: Overview = { me: 'me', harnesses: [], agents: [who('lead')], repos: [{ root: '/r', project: 'r', more: {}, cards }] };
+    assert.deepEqual(
+        projects(o).map((p) => p.card.id),
+        ['idle', 'done'],
+    );
 });

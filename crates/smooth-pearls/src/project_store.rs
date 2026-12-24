@@ -24,6 +24,26 @@ pub(crate) const SCHEMA: &str = "
         author     TEXT NOT NULL,
         created_at TEXT NOT NULL,
         PRIMARY KEY (project, pearl_id, name, rev)
+    );
+    CREATE TABLE IF NOT EXISTS pearl_teams (
+        project    TEXT NOT NULL,
+        pearl_id   TEXT NOT NULL,
+        team       TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project, pearl_id)
+    );
+    CREATE TABLE IF NOT EXISTS pearl_seats (
+        project    TEXT NOT NULL,
+        pearl_id   TEXT NOT NULL,
+        role       TEXT NOT NULL,
+        runs_on    TEXT NOT NULL,
+        agent      TEXT NOT NULL,
+        PRIMARY KEY (project, pearl_id, role)
+    );
+    CREATE TABLE IF NOT EXISTS team_templates (
+        name       TEXT PRIMARY KEY,
+        team       TEXT NOT NULL,
+        updated_at TEXT NOT NULL
     );";
 
 /// The newest version of one document.
@@ -154,6 +174,83 @@ impl PearlStore {
         tx.commit()?;
         Ok(rev)
     }
+
+    // ── Who works on it. What a team looks like is smooth-cli's business. ──
+
+    /// The team chosen for a project, as it was written.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn project_team(&self, id: &str) -> Result<Option<String>> {
+        let sql = "SELECT team FROM pearl_teams WHERE project = ?1 AND pearl_id = ?2";
+        Ok(self.conn().query_row(sql, params![self.project(), id], |r| r.get(0)).optional()?)
+    }
+
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn set_project_team(&self, id: &str, team: &str) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT OR REPLACE INTO pearl_teams (project, pearl_id, team, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                params![self.project(), id, team, now_ts()],
+            )
+            .context("save the project's team")?;
+        Ok(())
+    }
+
+    /// The agents started for a project's helpers: role, what it runs on, name.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn seat_agents(&self, id: &str) -> Result<Vec<(String, String, String)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT role, runs_on, agent FROM pearl_seats WHERE project = ?1 AND pearl_id = ?2 ORDER BY role")?;
+        let rows = stmt.query_map(params![self.project(), id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn set_seat_agent(&self, id: &str, role: &str, runs_on: &str, agent: &str) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT OR REPLACE INTO pearl_seats (project, pearl_id, role, runs_on, agent) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![self.project(), id, role, runs_on, agent],
+            )
+            .context("save who has the seat")?;
+        Ok(())
+    }
+
+    /// The person's own team templates, for every repo: name and team.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn team_templates(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT name, team FROM team_templates ORDER BY name")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn save_team_template(&self, name: &str, team: &str) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT OR REPLACE INTO team_templates (name, team, updated_at) VALUES (?1, ?2, ?3)",
+                params![name, team, now_ts()],
+            )
+            .context("save the template")?;
+        Ok(())
+    }
+
+    /// `false` when there is none by that name.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn remove_team_template(&self, name: &str) -> Result<bool> {
+        Ok(self.conn().execute("DELETE FROM team_templates WHERE name = ?1", params![name])? > 0)
+    }
 }
 
 #[cfg(test)]
@@ -196,6 +293,24 @@ mod tests {
         assert_eq!(s.open_projects().unwrap().len(), 1);
         s.close(&[&project]).unwrap();
         assert!(s.open_projects().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_team_belongs_to_one_project_and_a_template_to_all() {
+        let (_t, s) = store();
+        let (a, b) = (add(&s, "A", PearlType::Epic, None), add(&s, "B", PearlType::Epic, None));
+        s.set_project_team(&a, "one").unwrap();
+        s.set_project_team(&a, "two").unwrap();
+        assert_eq!(s.project_team(&a).unwrap().as_deref(), Some("two"));
+        assert_eq!(s.project_team(&b).unwrap(), None);
+        s.set_seat_agent(&a, "build", "Codex", "build-a").unwrap();
+        s.set_seat_agent(&a, "build", "Claude Code", "build-a-2").unwrap();
+        assert_eq!(s.seat_agents(&a).unwrap(), [("build".into(), "Claude Code".into(), "build-a-2".into())]);
+        assert!(s.seat_agents(&b).unwrap().is_empty());
+        s.save_team_template("Mine", "x").unwrap();
+        s.save_team_template("Mine", "y").unwrap();
+        assert_eq!(s.team_templates().unwrap(), [("Mine".to_string(), "y".to_string())]);
+        assert!(s.remove_team_template("Mine").unwrap() && !s.remove_team_template("Mine").unwrap());
     }
 
     #[test]
