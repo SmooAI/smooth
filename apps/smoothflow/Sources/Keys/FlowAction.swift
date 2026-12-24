@@ -47,6 +47,8 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
     case equalizePanes
 
     // View
+    case overview
+    case newProject
     case inbox
     case viewTerminal
     case viewDiff
@@ -115,6 +117,15 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Acts on the focused session, so it must not run while a project is on
+    /// screen: the session it would reach is out of sight.
+    var needsSession: Bool {
+        switch self {
+        case .steerFocused, .steerAll, .allow, .deny, .killResume, .kill, .closeOut, .viewDiff, .viewPR, .viewActivity, .viewTerminal: true
+        default: false
+        }
+    }
+
     /// The Client Spec's name for a diff action (`spec/vectors/diff.json`).
     var diffSpecName: String? {
         switch self {
@@ -145,7 +156,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown,
              .zoomPane, .equalizePanes:
             .splits
-        case .inbox, .viewTerminal, .viewDiff, .viewPR, .viewActivity, .toggleSidebar, .togglePearlRail, .settings, .commandPalette:
+        case .overview, .newProject, .inbox, .viewTerminal, .viewDiff, .viewPR, .viewActivity, .toggleSidebar, .togglePearlRail, .settings, .commandPalette:
             .view
         case .find, .findNext, .findPrevious:
             .terminal
@@ -189,6 +200,8 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         case .focusPaneUp: return "Focus Pane Up"
         case .focusPaneDown: return "Focus Pane Down"
         case .zoomPane: return "Zoom Pane"
+        case .overview: return "Projects Overview"
+        case .newProject: return "New Project…"
         case .equalizePanes: return "Equalize Panes"
         case .inbox: return "Inbox"
         case .viewTerminal: return "Terminal"
@@ -290,6 +303,8 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         case .zoomPane: return KeyChord("enter", command: true, shift: true)
         case .equalizePanes: return KeyChord("=", command: true, option: true)
 
+        case .overview: return KeyChord("0", command: true)
+        case .newProject: return nil
         case .inbox: return KeyChord("i", command: true)
         case .viewTerminal: return KeyChord("1", command: true, option: true)
         case .viewDiff: return KeyChord("2", command: true, option: true)
@@ -343,7 +358,8 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         case .renameTab: return "Names the focused pane's session (cmux's ⌘⇧R). Esc cancels; an empty name goes back to the automatic one — a shell's running program or folder."
         case .closeOut: return "Ends the session for good: closes its pearl, removes the merged worktree and branch, drops the row. A running session is killed first."
         case .steerAll: return "Sends the steer bar's text to every working session."
-        case .zoomPane: return "The focused pane fills the tab; again restores the layout."
+        case .overview: return "Every project, and what waits for you."
+        case .zoomPane: return "The focused pane fills the tab; again restores the layout. In a project, that is one agent or the whole team."
         case .equalizePanes: return "Resets every divider in the focused tab to an even split."
         case .openBrowser: return "A web page beside the focused pane, or in it if that pane is empty."
         case .browserLocation, .browserBack, .browserForward, .browserReload: return "Browser pane only. Elsewhere the chord goes to the terminal."

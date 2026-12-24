@@ -53,6 +53,15 @@ struct SavedTab: Codable, Equatable {
     /// panes existed, and left out of the JSON when there are none, so `version`
     /// stays 1: an older build reading this just shows those panes empty.
     var browsers: [String: String]?
+    /// A project's tab. Its panes are not saved: the board says who is on it.
+    /// An older build shows such a tab empty.
+    var board: SavedBoard?
+
+    struct SavedBoard: Codable, Equatable {
+        var place: BoardPlace
+        var title: String
+        var only: String?
+    }
 
     init(root: SavedNode, focused: Int, zoomed: Int? = nil, sessions: [Int: String] = [:], browsers: [Int: String] = [:]) {
         self.root = root
@@ -63,6 +72,11 @@ struct SavedTab: Codable, Equatable {
     }
 
     init(_ tab: SurfaceTab) {
+        if let b = tab.board {
+            self.init(root: .leaf, focused: 0)
+            board = SavedBoard(place: b.place, title: b.title, only: b.only)
+            return
+        }
         let leaves = tab.root.leaves
         let index = { (id: PaneID) in leaves.firstIndex(of: id) }
         var sessions: [Int: String] = [:]
@@ -77,6 +91,11 @@ struct SavedTab: Codable, Equatable {
     }
 
     func restore(id: Int) -> SurfaceTab {
+        if let board {
+            var tab = SurfaceTab(id: id, place: board.place, title: board.title)
+            tab.board?.only = board.only
+            return tab
+        }
         let leafCount = root.leafCount
         let ids = (0 ..< leafCount).map { _ in PaneID.next() }
         var tab = SurfaceTab(id: id, pane: ids[0])

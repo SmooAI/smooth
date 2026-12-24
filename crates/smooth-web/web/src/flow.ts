@@ -140,18 +140,28 @@ export const sameTeam = (a: Team, b: Team) =>
 export const samePlace = (a: Team, b: Team) => (a.dir ?? '') === (b.dir ?? '') && !!a.trust === !!b.trust;
 const plainSeat = (s: Seat) => [s.role, s.on, s.model, s.effort, s.job];
 
+/** How the page is shown. The Mac app has its own sidebar and terminals, so it
+ * asks for one `page`, or for what belongs in the panel `beside` a terminal. */
+export type Frame = 'whole' | 'page' | 'beside';
+export function frameFrom(search: string): Frame {
+    const f = new URLSearchParams(search).get('in');
+    return f === 'page' || f === 'beside' ? f : 'whole';
+}
+
 /** What is on screen; kept in the address so a reload or a link comes back to it. */
-export type Place = { at: 'home' } | { at: 'card'; root: string; id: string } | { at: 'agent'; name: string };
+export type Place = { at: 'home' } | { at: 'new' } | { at: 'card'; root: string; id: string } | { at: 'agent'; name: string };
 
 export function placeFrom(hash: string): Place {
     const p = new URLSearchParams(hash.replace(/^#/, ''));
     const [root, id, name] = [p.get('repo'), p.get('card'), p.get('agent')];
     if (root && id) return { at: 'card', root, id };
-    return name ? { at: 'agent', name } : { at: 'home' };
+    if (name) return { at: 'agent', name };
+    return p.has('new') ? { at: 'new' } : { at: 'home' };
 }
 
 export function hashOf(place: Place): string {
     if (place.at === 'home') return '#';
+    if (place.at === 'new') return '#new';
     return `#${new URLSearchParams(place.at === 'card' ? { repo: place.root, card: place.id } : { agent: place.name })}`;
 }
 
@@ -189,7 +199,8 @@ export function alone(o: Overview): Who[] {
     return o.agents.filter((a) => !taken.has(a.name));
 }
 
-export interface Ask {
+/** What an agent works on: its own task if it has one, else the project it leads. */
+export interface Job {
     who: Who;
     /** The card it works on, and the project that belongs to. */
     repo?: Repo;
@@ -197,20 +208,20 @@ export interface Ask {
     project?: Card;
 }
 
-export function asks(o: Overview): Ask[] {
-    return o.agents
-        .filter((a) => a.needs_you)
-        .map((who) => {
-            for (const repo of o.repos) {
-                const mine = repo.cards.filter((c) => c.who?.name === who.name);
-                const card = mine.find((c) => c.kind !== 'project') ?? mine[0];
-                if (!card) continue;
-                const project = card.kind === 'project' ? card : repo.cards.find((c) => c.id === card.project);
-                return { who, repo, card, project };
-            }
-            return { who };
-        });
+export function jobOf(o: Overview, who: Who): Job {
+    let helps: Job | null = null;
+    for (const repo of o.repos) {
+        const mine = repo.cards.filter((c) => c.who?.name === who.name);
+        const card = mine.find((c) => c.kind !== 'project') ?? mine[0];
+        if (card) return { who, repo, card, project: card.kind === 'project' ? card : repo.cards.find((c) => c.id === card.project) };
+        // Started by a project's leader, with no task right now.
+        const project = repo.cards.find((c) => c.kind === 'project' && c.helpers.includes(who.name));
+        if (project) helps ??= { who, repo, project };
+    }
+    return helps ?? { who };
 }
+
+export const asks = (o: Overview): Job[] => o.agents.filter((a) => a.needs_you).map((who) => jobOf(o, who));
 
 export type Entry = { key: string; time: string; at: string } & ({ kind: 'event'; text: string } | { kind: 'said'; by: string; isMine: boolean; text: string });
 

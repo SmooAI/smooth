@@ -126,6 +126,9 @@
 .flow nav button[aria-current='true'] {
     background: var(--color-panel-2);
 }
+.flow nav .sub {
+    margin-inline-start: 16px;
+}
 .flow nav h3 {
     font-size: 13px;
     font-weight: 500;
@@ -569,6 +572,66 @@
 }
 .flow .keep input {
     flex: 1 1 130px;
+}
+
+/* In the Mac app, which has the sidebar and the terminals itself. */
+.flow:is(.page, .beside) {
+    grid-template-columns: minmax(0, 1fr);
+}
+.flow.page {
+    padding: 0;
+}
+.flow.beside .head {
+    padding: 12px 16px 10px;
+}
+.flow.beside h1 {
+    font-size: 18px;
+}
+.flow aside.only {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    border: 0;
+    padding: 0;
+    min-height: 0;
+    background: none;
+}
+.flow aside.only > .seg {
+    margin: 10px 12px;
+    align-self: start;
+    max-width: calc(100% - 24px);
+}
+.flow aside.only > .seg button {
+    padding-inline: clamp(6px, 2.6vw, 12px);
+}
+.flow aside.only > .tab {
+    flex: 1;
+    overflow: auto;
+    padding: 0 12px 12px;
+}
+.flow aside.with .chat {
+    height: 100%;
+}
+.flow aside.with .log {
+    padding: 8px 4px 16px;
+}
+.flow aside.with .box {
+    margin: 0;
+}
+.flow .proj.wide {
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 34%, 480px);
+}
+.flow .proj.wide aside {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+.flow .proj.wide .tab {
+    flex: 1;
+    overflow: auto;
+}
+.flow .proj.wide .terms-page {
+    min-height: 0;
 }
 
 @media (max-width: 1040px) {

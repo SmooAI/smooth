@@ -8,7 +8,8 @@ struct FleetSidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            List(selection: Binding(get: { store.focusedId }, set: { if let id = $0 { app.focus(id) } })) {
+            List(selection: Binding(get: { app.shown == .session ? store.focusedId : nil }, set: { if let id = $0 { app.focus(id) } })) {
+                BoardSidebar(store: app.board, app: app)
                 ForEach(store.grouped, id: \.project) { group in
                     Section(group.project) {
                         ForEach(group.sessions) { s in

@@ -160,6 +160,79 @@ const handoff = (s) => ({
     pr: s.state === 'done' ? { number: 2901, url: 'https://github.com/SmooAI/smooai/pull/2901', ci: 'green' } : null,
 });
 
+// ---------- projects (GET /api/board, the page, the terminals) ----------
+const agent = (name, o = {}) => ({
+    name,
+    harness: 'claude',
+    is_live: true,
+    is_working: true,
+    needs_you: false,
+    question: null,
+    ago: '2m',
+    summary: '',
+    has_terminal: true,
+    ...o,
+});
+const crew = [agent('ada', { summary: 'Planning the login' }), agent('bob', { harness: 'codex', needs_you: true, question: 'Redis or memory?' }), agent('eve')];
+const cardOf = (id, o) => ({
+    id,
+    kind: 'pearl',
+    lane: 'working',
+    title: id,
+    who: null,
+    project: null,
+    helpers: [],
+    waits_for: [],
+    ago: '2m',
+    done: 0,
+    total: 0,
+    ...o,
+});
+function board() {
+    const [ada, bob, eve] = crew;
+    const root = `${HOME}/dev/smooai/smooth`;
+    return {
+        me: 'me',
+        harnesses: ['claude', 'codex'],
+        agents: [...crew, agent('ivy', { is_working: false, has_terminal: false })],
+        repos: [
+            {
+                root,
+                project: 'smooth',
+                more: {},
+                cards: [
+                    cardOf('th-login1', { kind: 'project', title: 'SMOODEV-1: Faster login', who: ada, helpers: ['eve'].filter(() => eve.is_live), total: 1 }),
+                    cardOf('th-cache1', { title: 'Cache the keys', who: bob, project: 'th-login1', lane: 'needs-you' }),
+                ],
+            },
+        ],
+    };
+}
+
+/** An agent's terminal: raw bytes both ways, no flow frames. */
+function terminal(socket, name) {
+    const say = (text) => {
+        const b = Buffer.from(text);
+        if (!socket.destroyed) socket.write(Buffer.concat([Buffer.from([0x82, b.length]), b]));
+    };
+    say(`terminal of ${name}\r\n`);
+    let buf = Buffer.alloc(0);
+    socket.on('data', (d) => {
+        buf = Buffer.concat([buf, d]);
+        // Only what a person types and a resize come here: short, masked frames.
+        while (buf.length >= 6 && buf.length >= 6 + (buf[1] & 0x7f)) {
+            const n = buf[1] & 0x7f;
+            const mask = buf.subarray(2, 6);
+            const said = Buffer.from(buf.subarray(6, 6 + n).map((x, i) => x ^ mask[i % 4]));
+            const op = buf[0] & 0x0f;
+            buf = buf.subarray(6 + n);
+            if (op === 8) return socket.end();
+            if (op === 2) say(said.toString());
+        }
+    });
+    socket.on('error', () => {});
+}
+
 // ---------- websocket plumbing ----------
 const clients = new Set(); // { socket, attached: Set<id>, seq: Map }
 
@@ -533,6 +606,13 @@ const server = http.createServer((req, res) => {
         res.end(JSON.stringify(body));
     };
     let m;
+    if (url.pathname === '/api/board') return json(200, board());
+    if (url.pathname === '/flow') {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        return res.end(
+            '<!doctype html><title>flow</title><body style="background:#141110;color:#ddd;font:14px sans-serif"><h1 id=h></h1><script>const f=()=>h.textContent=`page ${location.search} ${decodeURIComponent(location.hash)}`;f();onhashchange=f</script>',
+        );
+    }
     if (req.method === 'GET' && url.pathname === '/api/flow/sessions') return json(200, { sessions: [...sessions.values()] });
     if (req.method === 'GET' && (m = url.pathname.match(/^\/api\/flow\/sessions\/([^/]+)\/handoff$/))) {
         const s = sessions.get(m[1]);
@@ -627,7 +707,9 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('upgrade', (req, socket) => {
-    if (new URL(req.url, 'http://x').pathname !== '/api/flow/ws') {
+    const url = new URL(req.url, 'http://x');
+    const isTerminal = url.pathname === '/api/board/terminal';
+    if (!isTerminal && url.pathname !== '/api/flow/ws') {
         socket.destroy();
         return;
     }
@@ -636,6 +718,7 @@ server.on('upgrade', (req, socket) => {
         .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
         .digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    if (isTerminal) return terminal(socket, url.searchParams.get('agent'));
     const c = { socket, attached: new Set(), seq: new Map(), buf: null };
     clients.add(c);
     socket.on('data', (d) => parseFrames(c, d));

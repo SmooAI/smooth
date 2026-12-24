@@ -11,6 +11,9 @@ daemon serves it at `http://localhost:4400/flow`; the Smooth web app links to it
 | On their own | agents that are on no project                                                    |
 | New project  | a name, a goal, a folder and [who works on it](../Engineering/Team-Templates.md) |
 
+Open an agent to work with it alone: its terminal, with its messages, task,
+documents and changes beside it.
+
 Agents that run in a window of your own (not started in the background by `th`)
 can be messaged, but have no terminal to show here. A finished project stays for a
 week, so you can read its result; writing to it starts a new leader.
@@ -34,6 +37,10 @@ so share it only with a tailnet whose devices you trust.
 Every request needs the daemon's token, which the page is served with. Only repos
 on the board can be named, except that a new project can go in any folder. A terminal is a view on the agent's tmux session:
 closing it leaves the agent running.
+
+The [Mac app](SmoothFlow-macOS.md#projects-and-their-agents-smoodev-4303) shows the
+same page without its sidebar (`?in=page`), or only the panel that goes beside a
+terminal (`?in=beside`).
 
 ## Related
 

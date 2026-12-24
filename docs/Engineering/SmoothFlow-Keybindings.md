@@ -51,6 +51,11 @@ tab 1                      tab 2
   — the scrollback lives in the surface, so losing one loses history.
 - **Zoom does not change the layout.** `SurfaceTab.zoomed` names a pane; the
   tree underneath is untouched, so unzoom is exact.
+- **Panes keep their proportions** when the window or the area around them
+  changes size. Only dragging a divider changes a fraction.
+- **A project's tab is filled by the project**, one pane per agent on it. Zoom
+  is one agent or the whole team, and a split opens a shell in a new tab. See
+  [Projects and their agents](../Architecture/SmoothFlow-macOS.md#projects-and-their-agents-smoodev-4303).
 - **Directional focus is geometry, not tree walking.** `paneInDirection` takes
   the leaf frames and picks the nearest edge in that direction, breaking ties on
   the other axis' centerline — the rule every tiling WM uses, and the only one

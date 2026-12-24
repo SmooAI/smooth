@@ -21,10 +21,13 @@ final class PaneTreeView: NSView, NSSplitViewDelegate {
     /// Each generated split view, with the pair of panes its divider separates.
     private var splits: [ObjectIdentifier: (first: PaneID, second: PaneID)] = [:]
     private var applyingLayout = false
-    /// A tree built before this view had a size (launch, or a tab's first
-    /// show): its fractions wait for `layout`, and until then the split views'
-    /// default division must not be written back over the saved one.
-    private var fractionsWaitingForSize: PaneNode?
+    /// What is on screen, with its fractions, and the size they were last
+    /// pushed at. At any other size (launch, a tab's first show, the window
+    /// being resized) the split views divide the space in their own way: all of
+    /// it to one pane. `layout` puts that right, and until then none of it may
+    /// be written back as if somebody had moved a divider.
+    private var node: PaneNode?
+    private var dividedSize: CGSize?
 
     /// The live pane view for `id`, created on demand. Callers host session
     /// surfaces in it.
@@ -41,14 +44,12 @@ final class PaneTreeView: NSView, NSSplitViewDelegate {
     func apply(root: PaneNode, focused: PaneID, zoomed: PaneID?, redividing: Bool = false) {
         let effective: PaneNode = zoomed.map { .leaf($0) } ?? root
         for id in panes.keys where !root.contains(id) { panes.removeValue(forKey: id) }
+        node = effective
         if effective.skeleton != shape {
             shape = effective.skeleton
             rebuild(effective)
         } else if redividing, let v = subviews.first {
-            fractionsWaitingForSize = nil
-            applyingLayout = true
-            applyFractions(effective, in: v)
-            applyingLayout = false
+            divide(effective, in: v)
         }
         self.zoomed = zoomed
         self.focused = focused
@@ -56,8 +57,7 @@ final class PaneTreeView: NSView, NSSplitViewDelegate {
     }
 
     private func rebuild(_ node: PaneNode) {
-        applyingLayout = true
-        defer { applyingLayout = false }
+        dividedSize = nil
         splits.removeAll()
         subviews.forEach { $0.removeFromSuperview() }
         let v = build(node)
@@ -68,22 +68,20 @@ final class PaneTreeView: NSView, NSSplitViewDelegate {
             v.topAnchor.constraint(equalTo: topAnchor), v.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         layoutSubtreeIfNeeded()
-        if bounds.width > 1, bounds.height > 1 {
-            fractionsWaitingForSize = nil
-            applyFractions(node, in: v)
-        } else {
-            fractionsWaitingForSize = node
-        }
     }
 
     override func layout() {
         super.layout()
-        guard let node = fractionsWaitingForSize, bounds.width > 1, bounds.height > 1, let v = subviews.first else { return }
-        fractionsWaitingForSize = nil
+        guard dividedSize != bounds.size, bounds.width > 1, bounds.height > 1, let node, let v = subviews.first else { return }
+        divide(node, in: v)
+    }
+
+    private func divide(_ node: PaneNode, in v: NSView) {
         applyingLayout = true
         defer { applyingLayout = false }
         v.layoutSubtreeIfNeeded()
         applyFractions(node, in: v)
+        dividedSize = bounds.size
     }
 
     private func build(_ node: PaneNode) -> NSView {
@@ -112,6 +110,8 @@ final class PaneTreeView: NSView, NSSplitViewDelegate {
         guard case let .split(horizontal, a, b, fraction) = node, let sv = view as? NSSplitView, sv.arrangedSubviews.count == 2 else { return }
         let total = horizontal ? sv.bounds.width : sv.bounds.height
         if total > 1 { sv.setPosition(total * fraction, ofDividerAt: 0) }
+        // The split views inside it need their new size before they divide it.
+        sv.layoutSubtreeIfNeeded()
         applyFractions(a, in: sv.arrangedSubviews[0])
         applyFractions(b, in: sv.arrangedSubviews[1])
     }
@@ -119,7 +119,7 @@ final class PaneTreeView: NSView, NSSplitViewDelegate {
     // MARK: NSSplitViewDelegate
 
     func splitViewDidResizeSubviews(_ notification: Notification) {
-        guard !applyingLayout, fractionsWaitingForSize == nil,
+        guard !applyingLayout, dividedSize == bounds.size,
               let sv = notification.object as? NSSplitView,
               let pair = splits[ObjectIdentifier(sv)],
               sv.arrangedSubviews.count == 2 else { return }
@@ -127,6 +127,7 @@ final class PaneTreeView: NSView, NSSplitViewDelegate {
         let total = sv.isVertical ? sv.bounds.width : sv.bounds.height
         guard total > 1 else { return }
         let fraction = Double((sv.isVertical ? first.width : first.height) / total)
+        node = node?.settingFraction(fraction, between: pair.first, and: pair.second)
         onFractionChanged?(fraction, pair.first, pair.second)
     }
 }

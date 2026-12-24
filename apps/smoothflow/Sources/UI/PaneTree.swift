@@ -190,6 +190,9 @@ struct SurfaceTab: Identifiable, Equatable, Sendable {
     /// Which panes are browser panes, and the URL each shows ("" until the
     /// first page). A pane is a browser or shows a session, never both.
     var browsers: [PaneID: String] = [:]
+    /// Set on a tab that shows a project's agents. It holds no sessions and no
+    /// browsers.
+    var board: BoardView?
 
     init(id: Int, pane: PaneID) {
         self.id = id
@@ -201,6 +204,7 @@ struct SurfaceTab: Identifiable, Equatable, Sendable {
 
     /// The tab strip's label: the focused pane's session, or the pane count.
     func title(sessionTitle: (String) -> String?) -> String {
+        if let board { return board.title }
         if let url = browsers[focused] { return BrowserURL.title(for: url) }
         if let sid = sessions[focused], let t = sessionTitle(sid) { return t }
         return panes.count > 1 ? "\(panes.count) panes" : "empty"
