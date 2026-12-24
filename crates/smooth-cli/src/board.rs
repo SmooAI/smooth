@@ -410,7 +410,7 @@ fn who(name: &str, live: &HashMap<&str, &Entry>, asking: &Asking) -> Who {
             question: asking.get(name).cloned().flatten(),
             ago: e.ago.clone(),
             summary: e.summary.clone(),
-            has_terminal: !e.is_closed && e.session.as_deref().is_some_and(|s| crate::agent_session::terminal_name(s).is_some()),
+            has_terminal: !e.is_closed && e.has_terminal,
         },
     )
 }

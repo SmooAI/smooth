@@ -63,18 +63,23 @@ final class BoardActions {
     }
 }
 
+/// What came of the last thing you did, over the page so that nothing moves.
 struct NoticeBar: View {
     let actions: BoardActions
 
     var body: some View {
         if let n = actions.notice {
             HStack(alignment: .firstTextBaseline) {
-                Text(n.text).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                Text(n.text.prefix(1).uppercased() + n.text.dropFirst()).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Spacer(minLength: 8)
                 Button { actions.tell(nil) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).accessibilityLabel("Close this message")
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(n.isBad ? Color.red.opacity(0.15) : Color.primary.opacity(0.06))
+            .background(n.isBad ? Color.red.opacity(0.2) : .clear)
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+            .padding(8)
             .accessibilityIdentifier("panel.notice")
         }
     }

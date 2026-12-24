@@ -18,24 +18,33 @@ struct SeatFields: View {
                     TextField("Name", text: Binding { seat.role } set: { seat.role = Self.role($0) })
                     TextField("What it is for (the leader reads this)", text: $seat.job)
                 }
-                Picker("Runs on", selection: changing(\.on)) {
-                    if teams.models[seat.on] == nil { Text("\(harnessTitle(seat.on)) (not installed)").tag(seat.on) }
-                    ForEach(teams.harnesses, id: \.self) { Text(harnessTitle($0)).tag($0) }
-                }
-                Picker("Model", selection: changing(\.model)) {
-                    Text("Its default").tag(String?.none)
-                    if let m = seat.model, !models.contains(m) { Text(Seat.title(ofModel: m)).tag(String?.some(m)) }
-                    ForEach(models, id: \.self) { Text(Seat.title(ofModel: $0)).tag(String?.some($0)) }
-                }
-                if !efforts.isEmpty || seat.effort != nil {
-                    Picker("Effort", selection: changing(\.effort)) {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                    choice("Runs on", changing(\.on)) {
+                        if teams.models[seat.on] == nil { Text("\(harnessTitle(seat.on)) (not installed)").tag(seat.on) }
+                        ForEach(teams.harnesses, id: \.self) { Text(harnessTitle($0)).tag($0) }
+                    }
+                    choice("Model", changing(\.model)) {
                         Text("Its default").tag(String?.none)
-                        ForEach(efforts, id: \.self) { Text($0).tag(String?.some($0)) }
+                        if let m = seat.model, !models.contains(m) { Text(Seat.title(ofModel: m)).tag(String?.some(m)) }
+                        ForEach(models, id: \.self) { Text(Seat.title(ofModel: $0)).tag(String?.some($0)) }
+                    }
+                    if !efforts.isEmpty || seat.effort != nil {
+                        choice("Effort", changing(\.effort)) {
+                            Text("Its default").tag(String?.none)
+                            ForEach(efforts, id: \.self) { Text($0).tag(String?.some($0)) }
+                        }
                     }
                 }
                 if let remove { Button("Remove", action: remove).controlSize(.small) }
             }
             .padding(6).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func choice<V: Hashable>(_ name: String, _ value: Binding<V>, @ViewBuilder _ options: () -> some View) -> some View {
+        GridRow {
+            Text(name).foregroundStyle(.secondary)
+            Picker(name, selection: value, content: options).labelsHidden().frame(width: 260, alignment: .leading)
         }
     }
 
@@ -66,8 +75,8 @@ struct TeamFields: View {
                 let helper = Binding { team.helpers.indices.contains(i) ? team.helpers[i] : Seat(role: "", on: "") } set: { if team.helpers.indices.contains(i) { team.helpers[i] = $0 } }
                 SeatFields(seat: helper, teams: teams) { team.helpers.remove(at: i) }
             }
-            if team.helpers.count < Team.maxHelpers, let first = teams.harnesses.first {
-                Button("Add a helper", systemImage: "plus") { team.addHelper(on: first) }
+            if team.helpers.count < Team.maxHelpers {
+                Button("Add a helper", systemImage: "plus") { team.addHelper(on: team.lead.on) }
             }
         }
     }
@@ -155,7 +164,7 @@ struct CardLook: ViewModifier {
     @State private var isOver = false
 
     func body(content: Content) -> some View {
-        content.padding(14).frame(maxWidth: .infinity, alignment: .topLeading)
+        content.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color.primary.opacity(isOver ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(isOn ? Color(Theme.coral) : Color.primary.opacity(0.1), lineWidth: isOn ? 2 : 1))
             .contentShape(Rectangle())
@@ -206,7 +215,7 @@ struct TeamPage: View {
             Text(title).fontWeight(.medium)
             Text(s.runsOn)
             if !s.job.isEmpty { Text(s.job).font(.caption).foregroundStyle(.secondary) }
-            if let agent { Button("Agent: \(agent)") { actions.open(.agent(agent)) }.buttonStyle(.link).font(.caption) }
+            if let agent { Button("Agent: \(agent)") { actions.open(.agent(agent)) }.buttonStyle(.plain).foregroundStyle(Color(Theme.teal)).font(.caption) }
         }
     }
 

@@ -48,12 +48,13 @@ final class BoardUITests: FlowUITestCase {
     func testAProjectIsRenamedWhereItIsListed() {
         element("board.project.th-login1").rightClick()
         app.menuItems["Rename…"].click()
-        let field = app.textFields["sidebar.rename.field"]
+        // A system alert drops the identifiers of what is in it.
+        let field = app.sheets.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), dump())
         field.click()
         app.typeKey("a", modifierFlags: .command)
         field.typeText("Quick login")
-        app.buttons["Rename"].firstMatch.click()
+        app.sheets.buttons["Rename"].firstMatch.click()
         XCTAssertTrue(waitUntil { self.app.staticTexts["Quick login"].exists || self.element("board.project.th-login1").label.contains("Quick login") }, dump())
     }
 

@@ -14,10 +14,10 @@ struct BoardPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            NoticeBar(actions: actions)
             if let place = subject.place { page(place).id(place) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .top) { NoticeBar(actions: actions) }
     }
 
     @ViewBuilder
@@ -179,7 +179,7 @@ struct AgentPanel: View {
             HStack(spacing: 4) {
                 Text("\(who.harnessName) · \(who.doing)" + (job.project == nil ? "" : leads == nil ? " · on" : " · leads")).foregroundStyle(.secondary)
                 if let p = job.project, let root = job.root {
-                    Button(WorkName.of(p.title)) { actions.open(.project(root: root, id: p.id)) }.buttonStyle(.link).lineLimit(1)
+                    Button(WorkName.of(p.title)) { actions.open(.project(root: root, id: p.id)) }.buttonStyle(.plain).foregroundStyle(Color(Theme.teal)).lineLimit(1)
                 }
             }
             .font(.caption)
@@ -280,7 +280,7 @@ struct TasksPage: View {
     private func note(_ r: Row) -> some View {
         if let who = r.who, !r.task.isDone {
             HStack(spacing: 4) {
-                Button(who.name) { actions.open(.agent(who.name)) }.buttonStyle(.link)
+                Button(who.name) { actions.open(.agent(who.name)) }.buttonStyle(.plain).foregroundStyle(Color(Theme.teal))
                 Text("on \(who.harnessName)" + (who.needsYou ? " · waiting for you" : who.summary.isEmpty ? "" : " · \(who.summary)")).foregroundStyle(.secondary)
             }
             .font(.caption)

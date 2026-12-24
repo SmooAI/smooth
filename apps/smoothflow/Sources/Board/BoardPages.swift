@@ -13,7 +13,6 @@ struct BoardPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            NoticeBar(actions: actions)
             ScrollView {
                 Group {
                     if let board = store.board {
@@ -25,6 +24,8 @@ struct BoardPage: View {
                 .padding(28).frame(maxWidth: 980, alignment: .leading).frame(maxWidth: .infinity)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if shown.page == .new, store.board != nil { StartBar(form: form, actions: actions) } }
+        .overlay(alignment: .top) { NoticeBar(actions: actions).frame(maxWidth: 560) }
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }
@@ -146,11 +147,33 @@ final class NewProject {
     var isMade: Bool { made != nil }
 }
 
+/// Start, always in sight however long the form is.
+struct StartBar: View {
+    @Bindable var form: NewProject
+    let actions: BoardActions
+
+    var body: some View {
+        HStack(spacing: 12) {
+            PrimaryButton(title: form.isBusy ? "Starting…" : "Start", isEnabled: form.canStart) { Task { await form.start(actions) } }
+                .controlSize(.large).keyboardShortcut(.return, modifiers: .command).accessibilityIdentifier("new.start")
+            if let problem = form.problem {
+                Text(problem).foregroundStyle(.red).textSelection(.enabled).lineLimit(3)
+            } else {
+                Text(form.title.trimmed.isEmpty ? "Give it a name first." : "⌘↩").foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 28).padding(.vertical, 12).frame(maxWidth: 980, alignment: .leading).frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+}
+
 struct NewProjectPage: View {
     @Bindable var form: NewProject
     let board: Board
     let actions: BoardActions
     @FocusState private var isNaming: Bool
+    @State private var isChoosing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -172,15 +195,14 @@ struct NewProjectPage: View {
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let teams = form.teams {
                 TemplateGrid(teams: teams, picked: form.chosen) { form.team = $0 }
-                DisclosureGroup("Choose the harness and model of each agent") {
-                    TeamFields(team: Binding { form.chosen } set: { form.team = $0 }, teams: teams).padding(.top, 8).frame(maxWidth: 460, alignment: .leading)
+                DisclosureGroup(isExpanded: $isChoosing) {
+                    TeamFields(team: Binding { form.chosen } set: { form.team = $0 }, teams: teams).padding(.top, 8).frame(maxWidth: 460, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    Button("Choose the harness and model of each agent") { isChoosing.toggle() }.buttonStyle(.plain).accessibilityIdentifier("new.choose")
                 }
             } else if form.problem == nil {
                 Text("Asking which models there are…").foregroundStyle(.secondary)
             }
-            if let problem = form.problem { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
-            PrimaryButton(title: form.isBusy ? "Starting…" : "Start", isEnabled: form.canStart) { Task { await form.start(actions) } }
-                .controlSize(.large).keyboardShortcut(.return, modifiers: .command).accessibilityIdentifier("new.start")
         }
         .frame(maxWidth: 760, alignment: .leading)
         .onAppear { isNaming = true }

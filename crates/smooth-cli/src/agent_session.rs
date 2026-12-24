@@ -7,6 +7,7 @@
 //! name is on record before they start. Codex and Antigravity choose their own;
 //! they get a single-use token and claim the name in their first hook.
 
+use std::collections::HashSet;
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -558,7 +559,7 @@ fn running(state: &Path, agent: &MailAgent, session: &str) -> Running {
 
 /// `command` starts with the process name. The tmux server that started a
 /// session quotes its id too, so the name has to be Codex's own.
-fn is_codex_in(command: &str, session: &str) -> bool {
+pub fn is_codex_in(command: &str, session: &str) -> bool {
     command.starts_with("codex") && command.contains(session)
 }
 
@@ -616,7 +617,11 @@ fn tmux() -> Command {
 
 /// The tmux session a background agent was started in.
 pub fn terminal_name(session: &str) -> Option<String> {
-    let name = std::fs::read_to_string(session_state_dir().join("tmux").join(session)).ok()?;
+    terminal_in(&session_state_dir(), session)
+}
+
+pub fn terminal_in(state: &Path, session: &str) -> Option<String> {
+    let name = std::fs::read_to_string(state.join("tmux").join(session)).ok()?;
     Some(name.trim().to_string()).filter(|n| !n.is_empty())
 }
 
@@ -678,6 +683,15 @@ pub fn is_asking(session: &str) -> bool {
     tmux().args(["capture-pane", "-p", "-t", &format!("={name}:")]).output().is_ok_and(|o| {
         o.status.success() && smooth_tmux::detect::detect_state(&String::from_utf8_lossy(&o.stdout)) == smooth_tmux::detect::PaneState::AwaitingApproval
     })
+}
+
+/// The tmux sessions of all background agents.
+pub fn terminals() -> HashSet<String> {
+    let out = tmux().args(["list-sessions", "-F", "#{session_name}"]).output();
+    out.map_or_else(
+        |_| HashSet::new(),
+        |o| String::from_utf8_lossy(&o.stdout).lines().map(ToString::to_string).collect(),
+    )
 }
 
 fn has_tmux(name: &str) -> bool {
