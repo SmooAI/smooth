@@ -9,18 +9,22 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use chrono::{DateTime, Duration, Local, Utc};
 use clap::Args;
 use serde::Serialize;
 use smooth_pearls::team_store::one_line;
 use smooth_pearls::{AgentStatus, MailAgent, MailStore, Pearl, PearlQuery, PearlStatus, PearlStore, PearlType};
 
+use crate::board_screen::Job;
 use crate::mail_backend::Mail;
-use crate::mail_roster::{Dirs, Entry, Roster};
+use crate::mail_roster::{Dirs, Entry, Line as Message, Roster};
 use crate::pearls_handoff::{is_checkpoint_comment, merged_handoff, parse_checkpoints};
+use crate::project_team::{self, Lineup, Models, Seat, Template};
 
 const DONE_WINDOW_HOURS: i64 = 24;
+/// A finished project stays longer: that is where its result is read.
+const PROJECT_DONE_WINDOW_DAYS: i64 = 7;
 /// In-progress pearls whose checkpoints are read for a session id, newest first.
 const CHECKPOINTS_READ: usize = 40;
 
@@ -29,6 +33,188 @@ pub struct BoardArgs {
     /// Print the board once, for scripts and other front ends
     #[arg(long)]
     json: bool,
+    /// What the web app asks for. Always prints JSON.
+    #[command(subcommand)]
+    api: Option<Api>,
+}
+
+/// The board for other front ends. `Show`, `Send`, `Start` and `Create` are about
+/// the repo they run in.
+#[derive(clap::Subcommand, Debug)]
+enum Api {
+    /// Every repo that has pearls
+    #[command(hide = true)]
+    All,
+    #[command(hide = true)]
+    Show { id: String },
+    #[command(hide = true)]
+    Send {
+        to: String,
+        body: String,
+        /// The card it is about
+        #[arg(long)]
+        about: Option<String>,
+    },
+    /// Put a new agent on a card
+    #[command(hide = true)]
+    Start {
+        id: String,
+        said: String,
+        /// Defaults to the project's own leader, else Claude Code
+        #[arg(long)]
+        on: Option<String>,
+    },
+    /// Create a project
+    #[command(hide = true)]
+    Create {
+        title: String,
+        /// What it should achieve
+        #[arg(long, default_value = "")]
+        about: String,
+        /// Who works on it, as JSON
+        #[arg(long)]
+        team: Option<String>,
+    },
+    /// Choose who works on a project
+    #[command(hide = true)]
+    Team { id: String, team: String },
+    /// Keep a team as a template, or delete one
+    #[command(hide = true)]
+    Template { name: String, team: Option<String> },
+    /// Models of the installed harnesses, and team templates
+    #[command(hide = true)]
+    Teams,
+    /// Become the terminal of a background agent
+    #[command(hide = true)]
+    Terminal { agent: String },
+}
+
+/// The boards of all repos, for a front end that shows more than one.
+#[derive(Serialize)]
+struct Overview {
+    me: String,
+    /// Harnesses a new agent can run on.
+    harnesses: Vec<&'static str>,
+    /// Every running agent, also those on no card.
+    agents: Vec<Who>,
+    repos: Vec<RepoBoard>,
+}
+
+#[derive(Serialize)]
+struct RepoBoard {
+    root: String,
+    #[serde(flatten)]
+    board: Board,
+    /// Cards left out of the long lanes, by lane.
+    more: HashMap<Lane, usize>,
+}
+
+/// Cards of a lane sent in an overview. A repo can have thousands of pearls.
+const LANE_SENT: usize = 40;
+
+/// Keep the first cards of the lanes that grow without end.
+fn shorten(board: &mut Board) -> HashMap<Lane, usize> {
+    let mut seen: HashMap<Lane, usize> = HashMap::new();
+    let mut more = HashMap::new();
+    board.cards.retain(|c| {
+        let n = seen.entry(c.lane).or_default();
+        *n += 1;
+        let keep = *n <= LANE_SENT || c.kind == Kind::Project || matches!(c.lane, Lane::NeedsYou | Lane::Teams | Lane::Working);
+        if !keep {
+            *more.entry(c.lane).or_default() += 1;
+        }
+        keep
+    });
+    more
+}
+
+/// A card's story, with what was said between the person and the agent on it.
+#[derive(Serialize)]
+struct Story {
+    #[serde(flatten)]
+    detail: Detail,
+    /// Oldest first, from everyone on this card and its tasks.
+    messages: Vec<Message>,
+    changes: Vec<Change>,
+    /// For a project.
+    team: Option<Lineup>,
+    /// The agents started for its helpers, by role.
+    seats: HashMap<String, String>,
+}
+
+/// What a front end offers when someone chooses a team.
+#[derive(Serialize)]
+struct Teams {
+    models: Models,
+    templates: Vec<Offer>,
+}
+
+#[derive(Serialize)]
+struct Offer {
+    #[serde(flatten)]
+    template: Template,
+    /// Why it can't be used on this computer.
+    missing: Vec<String>,
+}
+
+/// What a worktree on this card changed since it left the main branch.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Change {
+    branch: String,
+    files: Vec<File>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct File {
+    path: String,
+    added: usize,
+    removed: usize,
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The worktrees on `ids`: an agent on them works there, or the branch or folder
+/// names one of them.
+fn changes(root: &std::path::Path, ids: &[&str], places: &HashSet<&str>) -> Vec<Change> {
+    let Some(list) = git(root, &["worktree", "list", "--porcelain"]) else {
+        return vec![];
+    };
+    let mut trees = list.split("\n\n").filter_map(|block| {
+        let field = |key: &str| block.lines().find_map(|l| l.strip_prefix(key)).map(str::trim);
+        Some((field("worktree ")?, field("branch refs/heads/")?))
+    });
+    // The first is the main checkout, which belongs to no card.
+    let main = trees.next().map_or("main", |(_, branch)| branch);
+    trees
+        .filter(|(path, branch)| places.contains(path) || ids.iter().any(|id| mentions(path, id) || mentions(branch, id)))
+        .filter_map(|(path, branch)| {
+            let path = std::path::Path::new(path);
+            let base = git(path, &["merge-base", "HEAD", main])?;
+            let files: Vec<File> = numstat(&git(path, &["diff", "--numstat", base.trim()])?);
+            (!files.is_empty()).then(|| Change {
+                branch: branch.to_string(),
+                files,
+            })
+        })
+        .collect()
+}
+
+/// `git diff --numstat`. A binary file counts as no lines.
+fn numstat(out: &str) -> Vec<File> {
+    out.lines()
+        .filter_map(|l| {
+            let mut parts = l.splitn(3, '\t');
+            let (added, removed) = (parts.next()?, parts.next()?);
+            Some(File {
+                added: added.parse().unwrap_or(0),
+                removed: removed.parse().unwrap_or(0),
+                path: parts.next()?.to_string(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -95,6 +281,8 @@ pub struct Who {
     pub question: Option<String>,
     pub ago: String,
     pub summary: String,
+    /// It runs in the background, so its terminal can be shown anywhere.
+    pub has_terminal: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -109,6 +297,10 @@ pub struct Card {
     pub project: Option<String>,
     pub team: Option<String>,
     pub leader: Option<String>,
+    /// The harness a project's own leader runs on, if one was chosen.
+    pub led_on: Option<String>,
+    /// The agents its leader has started, with or without a task right now.
+    pub helpers: Vec<String>,
     pub waits_for: Vec<String>,
     /// Time since it changed.
     pub ago: String,
@@ -128,11 +320,28 @@ pub struct Board {
 pub struct Detail {
     pub id: String,
     pub about: String,
-    /// (when, what), oldest first.
-    pub log: Vec<(String, String)>,
+    /// Oldest first.
+    pub log: Vec<Noted>,
     /// For a project: its pearls, open ones first.
     pub tasks: Vec<Task>,
     pub docs: Vec<Doc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Noted {
+    pub time: DateTime<Utc>,
+    pub at: String,
+    pub text: String,
+}
+
+impl Noted {
+    fn new(time: DateTime<Utc>, now: DateTime<Utc>, text: String) -> Self {
+        Self {
+            time,
+            at: when(time, now),
+            text,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -170,6 +379,18 @@ fn when(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
 /// Agents that wait for the person, and what they asked if they said.
 type Asking = HashMap<String, Option<String>>;
 
+fn asked(agents: &[MailAgent], live: &HashMap<&str, &Entry>, stopped: &HashSet<String>) -> Asking {
+    let mut asking: Asking = stopped.iter().map(|a| (a.clone(), None)).collect();
+    asking.extend(
+        agents
+            .iter()
+            // One that is busy again has moved on without saying so.
+            .filter(|a| a.status == AgentStatus::Waiting && live.get(a.name.as_str()).is_some_and(|e| !e.is_working))
+            .map(|a| (a.name.clone(), a.task.clone())),
+    );
+    asking
+}
+
 fn who(name: &str, live: &HashMap<&str, &Entry>, asking: &Asking) -> Who {
     live.get(name).map_or_else(
         || Who {
@@ -185,6 +406,7 @@ fn who(name: &str, live: &HashMap<&str, &Entry>, asking: &Asking) -> Who {
             question: asking.get(name).cloned().flatten(),
             ago: e.ago.clone(),
             summary: e.summary.clone(),
+            has_terminal: !e.is_closed && e.session.as_deref().is_some_and(|s| crate::agent_session::terminal_name(s).is_some()),
         },
     )
 }
@@ -238,14 +460,7 @@ fn owners(pearls: &PearlStore, open: &[Pearl], roster: &Roster, agents: &[MailAg
 pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, asking: &HashSet<String>, now: DateTime<Utc>) -> Result<Board> {
     let agents = mail.map(MailStore::list_agents).transpose()?.unwrap_or_default();
     let live: HashMap<&str, &Entry> = roster.agents.iter().map(|a| (a.name.as_str(), a)).collect();
-    let mut asking: Asking = asking.iter().map(|a| (a.clone(), None)).collect();
-    asking.extend(
-        agents
-            .iter()
-            // One that is busy again has moved on without saying so.
-            .filter(|a| a.status == AgentStatus::Waiting && live.get(a.name.as_str()).is_some_and(|e| !e.is_working))
-            .map(|a| (a.name.clone(), a.task.clone())),
-    );
+    let asking = asked(&agents, &live, asking);
     let project = pearls.project_root().to_string_lossy().into_owned();
     let mut cards = Vec::new();
     let mut tasks = HashMap::new();
@@ -280,6 +495,8 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
                 project: None,
                 team: None,
                 leader: Some(t.leader.clone()),
+                led_on: None,
+                helpers: Vec::new(),
                 waits_for: Vec::new(),
                 ago: ago(t.created_at, now),
                 done: handed.iter().filter(|h| h.result.is_some()).count(),
@@ -312,6 +529,8 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
                     project: t.project.clone(),
                     team: Some(t.id.clone()),
                     leader: Some(t.leader.clone()),
+                    led_on: None,
+                    helpers: Vec::new(),
                     waits_for: Vec::new(),
                     ago: ago(h.result.as_ref().map_or(h.task.created_at, |r| r.created_at), now),
                     done: 0,
@@ -335,26 +554,32 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
             Some((p.id.clone(), lead.clone()))
         })
         .collect();
-    for p in open.into_iter().chain(pearls.closed_since(now - Duration::hours(DONE_WINDOW_HOURS))?) {
+    let today = now - Duration::hours(DONE_WINDOW_HOURS);
+    let mut closed = pearls.closed_since(now - Duration::days(PROJECT_DONE_WINDOW_DAYS))?;
+    closed.retain(|p| p.pearl_type == PearlType::Epic || p.closed_at.is_some_and(|at| at >= today));
+    for p in open.into_iter().chain(closed) {
         let owner = owners
             .get(&p.id)
             .or(p.assigned_to.as_ref().filter(|a| !a.is_empty()))
             .map(|n| who(n, &live, &asking));
         let is_on_it = owner.as_ref().is_some_and(|w| w.is_live);
-        if p.pearl_type == PearlType::Epic && p.status != PearlStatus::Closed {
+        if p.pearl_type == PearlType::Epic {
+            let is_done = p.status == PearlStatus::Closed;
             let tasks = pearls.project_tasks(&p.id)?;
             let team = project_teams.get(&p.id);
             cards.push(Card {
                 kind: Kind::Project,
-                lane: Lane::Projects,
+                lane: if is_done { Lane::Done } else { Lane::Projects },
                 title: one_line(&p.title),
                 priority: None,
-                who: leads.get(&p.id).map(|n| who(n, &live, &asking)),
+                who: leads.get(&p.id).map(|n| who(n, &live, &asking)).or(owner),
                 project: None,
                 team: team.map(|t| t.0.clone()),
                 leader: None,
+                led_on: project_team::of(pearls, &p.id)?.map(|t| t.lead.on),
+                helpers: pearls.seat_agents(&p.id)?.into_iter().map(|(_, _, agent)| agent).collect(),
                 waits_for: Vec::new(),
-                ago: ago(p.updated_at, now),
+                ago: ago(p.closed_at.filter(|_| is_done).unwrap_or(p.updated_at), now),
                 done: team.map_or(0, |t| t.2) + tasks.iter().filter(|t| t.status == PearlStatus::Closed).count(),
                 total: team.map_or(0, |t| t.3) + tasks.len(),
                 id: p.id,
@@ -386,6 +611,8 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
             project: p.parent_id,
             team,
             leader,
+            led_on: None,
+            helpers: Vec::new(),
             ago: ago(p.closed_at.unwrap_or(p.updated_at), now),
             done: 0,
             total: 0,
@@ -438,7 +665,7 @@ pub fn detail(pearls: &PearlStore, mail: Option<&MailStore>, id: &str, now: Date
             log.push((h.changed_at, format!("Moved to {}", h.new_value.unwrap_or_default().replace('_', " "))));
         }
         log.sort_by_key(|(at, _)| *at);
-        out.log = log.into_iter().map(|(at, text)| (when(at, now), text)).collect();
+        out.log = log.into_iter().map(|(at, text)| Noted::new(at, now, text)).collect();
         if p.pearl_type == PearlType::Epic {
             let mut tasks = pearls.project_tasks(id)?;
             tasks.sort_by_key(|t| match t.status {
@@ -470,8 +697,9 @@ pub fn detail(pearls: &PearlStore, mail: Option<&MailStore>, id: &str, now: Date
     if mail.get_team(id)?.is_some() {
         for t in mail.team_tasks(id)? {
             let state = if t.result.is_some() { "✓" } else { "…" };
-            out.log.push((
-                when(t.task.created_at, now),
+            out.log.push(Noted::new(
+                t.task.created_at,
+                now,
                 format!("{state} {}: {}", t.task.to_agent, t.task.body.lines().next().unwrap_or_default()),
             ));
         }
@@ -480,7 +708,7 @@ pub fn detail(pearls: &PearlStore, mail: Option<&MailStore>, id: &str, now: Date
             if m.id == id {
                 out.about = m.body;
             } else {
-                out.log.push((when(m.created_at, now), format!("{}: {}", m.from_agent, m.body)));
+                out.log.push(Noted::new(m.created_at, now, format!("{}: {}", m.from_agent, m.body)));
             }
         }
     }
@@ -498,14 +726,17 @@ pub fn asking(roster: &Roster) -> HashSet<String> {
         .collect()
 }
 
-/// A name for a new agent, from the pearl it is for.
-pub fn agent_name(title: &str, taken: &HashSet<String>) -> String {
-    // "SMOODEV-12: Fix the login" is about the login.
-    let title = title
+/// "SMOODEV-12: Fix the login" is about the login.
+pub fn without_key(title: &str) -> &str {
+    title
         .split_once(':')
         .filter(|(key, _)| !key.contains(' ') && key.contains(|c: char| c.is_ascii_digit()))
-        .map_or(title, |(_, rest)| rest);
-    let words: Vec<String> = title
+        .map_or(title, |(_, rest)| rest)
+}
+
+/// A name for a new agent, from the pearl it is for.
+pub fn agent_name(title: &str, taken: &HashSet<String>) -> String {
+    let words: Vec<String> = without_key(title)
         .to_lowercase()
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty() && !["the", "a", "an", "to", "of", "for", "and", "in", "on"].contains(w))
@@ -531,9 +762,9 @@ pub fn agent_name(title: &str, taken: &HashSet<String>) -> String {
 }
 
 /// What a new agent is told.
-pub fn start_prompt(card: &Card, said: &str) -> String {
+pub fn start_prompt(card: &Card, said: &str, helpers: &[Seat]) -> String {
     if card.kind == Kind::Project {
-        return crate::project::lead_prompt(&card.id, &card.title, said);
+        return crate::project::lead_prompt(&card.id, &card.title, said, helpers);
     }
     let project = card.project.as_ref().map_or_else(String::new, |p| {
         format!(" It is part of project {p}: read th project show {p} too, and log what others should know with th project note {p} \"…\".")
@@ -545,10 +776,184 @@ pub fn start_prompt(card: &Card, said: &str) -> String {
     )
 }
 
+/// Agents the person would talk to about this card: the one on it, and for a
+/// project everyone on its tasks.
+fn people<'a>(board: &'a Board, id: &str) -> HashSet<&'a str> {
+    board
+        .cards
+        .iter()
+        .filter(|c| c.id == id || c.project.as_deref() == Some(id))
+        .filter_map(|c| c.who.as_ref().map(|w| w.name.as_str()))
+        .collect()
+}
+
+async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
+    if let Api::Terminal { agent } = &what {
+        return crate::agent_session::show_terminal(agent).await;
+    }
+    // What is sent here is delivered as the person's own words.
+    if matches!(
+        what,
+        Api::Send { .. } | Api::Start { .. } | Api::Team { .. } | Api::Template { .. } | Api::Create { team: Some(_), .. }
+    ) && crate::mail::current_session_id().is_some()
+    {
+        anyhow::bail!("this speaks for your user. To write to an agent yourself: th msg send <name> \"…\"");
+    }
+    let me = crate::mail::resolve_handle();
+    let mail = Mail::open().await?;
+    let dirs = Dirs::real();
+    let look = || crate::mail_roster::with_closed(&mail, &me, &dirs);
+    let pearls = || PearlStore::open(cwd);
+    let json = match what {
+        Api::Terminal { .. } => unreachable!("handled above"),
+        Api::All => {
+            let roster = look().await?;
+            let asking = asking(&roster);
+            let mut repos: Vec<RepoBoard> = Vec::new();
+            for r in smooth_pearls::Registry::load()?.list() {
+                // A folder that is gone, or a store that won't open, must not hide the others.
+                if !r.path.is_dir() {
+                    continue;
+                }
+                let board = PearlStore::open(&r.path).and_then(|p| Ok((p.project().to_string(), collect(&p, mail.local(), &roster, &asking, Utc::now())?)));
+                match board {
+                    // Two folders can share one repo's pearls.
+                    Ok((root, _)) if repos.iter().any(|r| r.root == root) => {}
+                    Ok((root, mut board)) => repos.push(RepoBoard {
+                        root,
+                        more: shorten(&mut board),
+                        board,
+                    }),
+                    Err(e) => eprintln!("skipped {}: {e:#}", r.path.display()),
+                }
+            }
+            repos.sort_by(|a, b| a.root.cmp(&b.root));
+            let live: HashMap<&str, &Entry> = roster.agents.iter().filter(|a| !a.is_closed).map(|a| (a.name.as_str(), a)).collect();
+            let known = mail.local().map(MailStore::list_agents).transpose()?.unwrap_or_default();
+            let asking = asked(&known, &live, &asking);
+            let mut agents: Vec<Who> = live.keys().map(|n| who(n, &live, &asking)).collect();
+            agents.sort_by(|a, b| a.name.cmp(&b.name));
+            serde_json::to_string(&Overview {
+                agents,
+                harnesses: crate::board_screen::usable_harnesses(),
+                me,
+                repos,
+            })?
+        }
+        Api::Show { id } => {
+            let pearls = pearls()?;
+            let roster = look().await?;
+            let board = collect(&pearls, mail.local(), &roster, &HashSet::new(), Utc::now())?;
+            let mut people = people(&board, &id);
+            // Also an agent by itself, on no card.
+            people.extend(roster.agents.iter().map(|a| a.name.as_str()).filter(|n| *n == id));
+            let detail = detail(&pearls, mail.local(), &id, Utc::now())?;
+            let ids: Vec<&str> = std::iter::once(id.as_str()).chain(detail.tasks.iter().map(|t| t.id.as_str())).collect();
+            let agents = mail.local().map(MailStore::list_agents).transpose()?.unwrap_or_default();
+            let places = agents
+                .iter()
+                .filter(|a| people.contains(a.name.as_str()))
+                .filter_map(|a| a.worktree.as_deref())
+                .collect();
+            let messages = roster.messages.iter().filter(|m| people.contains(m.peer.as_str())).cloned().collect();
+            serde_json::to_string(&Story {
+                changes: changes(pearls.project_root(), &ids, &places),
+                team: project_team::of(&pearls, &id)?,
+                seats: pearls.seat_agents(&id)?.into_iter().map(|(role, _, agent)| (role, agent)).collect(),
+                detail,
+                messages,
+            })?
+        }
+        Api::Send { to, body, about } => {
+            let body = match about {
+                Some(id) => {
+                    let title = pearls()?.get(&id)?.map(|p| (p.pearl_type, one_line(&p.title)));
+                    title.map_or_else(
+                        || body.clone(),
+                        |(kind, title)| {
+                            let kind = if kind == PearlType::Epic { "project" } else { "pearl" };
+                            format!("About {kind} {id} ({title}): {body}")
+                        },
+                    )
+                }
+                None => body,
+            };
+            note(crate::board_screen::act(&mail, &pearls()?, &me, cwd, Job::Send { to, body }).await?)
+        }
+        Api::Start { id, said, on } => {
+            let pearls = pearls()?;
+            let seat = on.map(|on| Seat::parse("lead", &on)).transpose()?;
+            let roster = look().await?;
+            let board = collect(&pearls, mail.local(), &roster, &HashSet::new(), Utc::now())?;
+            let card = board
+                .cards
+                .into_iter()
+                .find(|c| c.id == id && matches!(c.kind, Kind::Pearl | Kind::Project))
+                .with_context(|| format!("no open pearl {id} here"))?;
+            // Two devices, or two quick clicks, must not put two agents on it.
+            if let Some(w) = card.who.as_ref().filter(|w| w.is_live) {
+                anyhow::bail!("{} is on it already", w.name);
+            }
+            let card = Box::new(card);
+            note(crate::board_screen::act(&mail, &pearls, &me, cwd, Job::Start { card, seat, said }).await?)
+        }
+        Api::Create { title, about, team } => {
+            // The person may name a folder that had no pearls before.
+            let pearls = PearlStore::init(cwd)?;
+            let mut team: Option<Lineup> = team.map(|t| serde_json::from_str(&t)).transpose().context("read the team")?;
+            if let Some(mut t) = team.take() {
+                t.dir.get_or_insert_with(|| cwd.to_path_buf());
+                // Before the project exists, so that a mistake leaves none behind.
+                team = Some(project_team::settled(&pearls, t).await?);
+            }
+            let p = crate::project::create(&pearls, &title, &about)?;
+            if let Some(t) = team {
+                project_team::choose(&pearls, &p, t).await?;
+            }
+            serde_json::json!({ "id": p.id, "root": pearls.project() }).to_string()
+        }
+        Api::Team { id, team } => {
+            let pearls = pearls()?;
+            let project = pearls.project_of(&id)?;
+            project_team::choose(&pearls, &project, serde_json::from_str(&team).context("read the team")?).await?;
+            note("saved the team".into())
+        }
+        Api::Template { name, team: Some(team) } => {
+            project_team::save_template(&pearls()?, &name, &serde_json::from_str(&team).context("read the team")?)?;
+            note(format!("saved the template {}", name.trim()))
+        }
+        Api::Template { name, team: None } => {
+            pearls()?.remove_team_template(&name)?;
+            note(format!("deleted the template {name}"))
+        }
+        Api::Teams => {
+            let models = project_team::models().await;
+            let templates = project_team::templates(&pearls()?, &models)?;
+            let templates = templates
+                .into_iter()
+                .map(|template| Offer {
+                    missing: template.team.missing(&models),
+                    template,
+                })
+                .collect();
+            serde_json::to_string(&Teams { models, templates })?
+        }
+    };
+    println!("{json}");
+    Ok(())
+}
+
+fn note(note: String) -> String {
+    serde_json::json!({ "note": note }).to_string()
+}
+
 /// # Errors
 /// Returns an error if a store can't be read, or there is no terminal to draw on.
 pub async fn cmd(args: BoardArgs) -> Result<()> {
     let cwd = std::env::current_dir()?;
+    if let Some(what) = args.api {
+        return api(what, &cwd).await;
+    }
     if args.json {
         let mail = Mail::open().await?;
         let pearls = PearlStore::open(&cwd)?;
@@ -706,10 +1111,10 @@ mod tests {
 
         let d = detail(&pearls, Some(&mail), &checkpointed, Utc::now()).unwrap();
         assert_eq!(d.about, "About Ann saved this");
-        assert!(d.log.iter().any(|(_, t)| t == "Half way\nNext: the rest"));
-        assert!(d.log.iter().any(|(_, t)| t == "Moved to in progress"));
+        assert!(d.log.iter().any(|n| n.text == "Half way\nNext: the rest"));
+        assert!(d.log.iter().any(|n| n.text == "Moved to in progress"));
         let d = detail(&pearls, Some(&mail), &loose, Utc::now()).unwrap();
-        assert!(d.about.contains("Tidy up") && d.log[0].1 == "bob: tidied");
+        assert!(d.about.contains("Tidy up") && d.log[0].text == "bob: tidied");
         assert_eq!(detail(&pearls, Some(&mail), &team.id, Utc::now()).unwrap().log.len(), 2);
 
         // No local mailbox (the cloud one): pearls still show.
@@ -784,9 +1189,78 @@ mod tests {
         let got: Vec<_> = d.tasks.iter().map(|t| (t.title.as_str(), t.is_done)).collect();
         assert_eq!(got, [("Cache", false), ("Measure", true)]);
         assert_eq!((d.docs[0].name.as_str(), d.docs[0].content.as_str()), ("plan", "# Plan"));
-        let prompt = start_prompt(&card(&b, &tasks[1]), "go");
+        let prompt = start_prompt(&card(&b, &tasks[1]), "go", &[]);
         assert!(prompt.contains(&format!("th project show {project}")), "{prompt}");
-        assert!(start_prompt(&card(&b, &project), "go").contains("lead the project"));
+        assert!(start_prompt(&card(&b, &project), "go", &[]).contains("lead the project"));
+
+        // Finished, it stays to be read, and a new leader opens it again.
+        pearls.close(&[&project]).unwrap();
+        let done = card(&get(true), &project);
+        assert_eq!((done.kind, done.lane, done.total), (Kind::Project, Lane::Done, 3));
+        assert_eq!(done.who.unwrap().name, "lead");
+        crate::project::claim(&pearls, &project, "lead").unwrap();
+        assert_eq!(lane(&get(true), &project), Lane::Projects);
+    }
+
+    #[test]
+    fn changed_files_are_read_from_git() {
+        let f = |path: &str, added, removed| File {
+            path: path.into(),
+            added,
+            removed,
+        };
+        assert_eq!(
+            numstat("48\t12\tauth/keys.rs\n-\t-\tlogo.png\n"),
+            [f("auth/keys.rs", 48, 12), f("logo.png", 0, 0)]
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, tree) = (tmp.path().join("repo"), tmp.path().join("fix-th-abc123"));
+        std::fs::create_dir(&root).unwrap();
+        let run = |dir: &std::path::Path, args: &[&str]| assert!(git(dir, args).is_some(), "git {args:?}");
+        run(&root, &["init", "-b", "main"]);
+        run(&root, &["config", "user.email", "t@example.com"]);
+        run(&root, &["config", "user.name", "t"]);
+        run(&root, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(root.join("a"), "1\n").unwrap();
+        run(&root, &["add", "."]);
+        run(&root, &["commit", "-m", "a"]);
+        run(&root, &["worktree", "add", "-b", "fix-th-abc123", tree.to_str().unwrap()]);
+        assert_eq!(changes(&root, &["th-abc123"], &HashSet::new()), []);
+        std::fs::write(tree.join("a"), "1\n2\n").unwrap();
+        let found = changes(&root, &["th-abc123"], &HashSet::new());
+        assert_eq!((found.len(), &found[0].files), (1, &vec![f("a", 1, 0)]));
+        assert_eq!(changes(&root, &["th-other"], &HashSet::new()), []);
+    }
+
+    #[test]
+    fn a_project_talks_to_everyone_on_its_tasks() {
+        let on = |id: &str, project: Option<&str>, name: &str| Card {
+            id: id.into(),
+            kind: Kind::Pearl,
+            lane: Lane::Working,
+            title: String::new(),
+            priority: None,
+            who: Some(Who {
+                name: name.into(),
+                ..Who::default()
+            }),
+            project: project.map(Into::into),
+            team: None,
+            leader: None,
+            led_on: None,
+            helpers: Vec::new(),
+            waits_for: vec![],
+            ago: String::new(),
+            done: 0,
+            total: 0,
+        };
+        let board = Board {
+            project: "p".into(),
+            cards: vec![on("th-epic", None, "lead"), on("th-a", Some("th-epic"), "bob"), on("th-b", None, "other")],
+        };
+        assert_eq!(people(&board, "th-epic"), HashSet::from(["lead", "bob"]));
+        assert_eq!(people(&board, "th-a"), HashSet::from(["bob"]));
     }
 
     #[test]

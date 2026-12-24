@@ -23,6 +23,7 @@ use crate::board::{agent_name, collect, detail, start_prompt, Board, Card, Detai
 use crate::mail_backend::Mail;
 use crate::mail_picker::{harness, put, wrap, Next, AMBER, BOLD, DIM, TEAL};
 use crate::mail_roster::{with_closed, Dirs, Line as Message};
+use crate::project_team::Seat;
 
 const REFRESH: Duration = Duration::from_secs(3);
 /// From this width the list and the open card are side by side.
@@ -36,11 +37,22 @@ enum Update {
 }
 
 #[derive(Debug)]
-enum Job {
+pub enum Job {
     Look(Option<String>),
-    Send { to: String, body: String },
-    Start { card: Box<Card>, harness: &'static str, said: String },
-    Create { title: String, is_project: bool },
+    Send {
+        to: String,
+        body: String,
+    },
+    Start {
+        card: Box<Card>,
+        /// `None`: the project's own leader, else Claude Code.
+        seat: Option<Seat>,
+        said: String,
+    },
+    Create {
+        title: String,
+        is_project: bool,
+    },
 }
 
 /// What an open project shows. Other cards have only the first.
@@ -59,6 +71,14 @@ enum To {
     New(&'static str),
 }
 
+/// Harnesses on this computer that a new agent can run on.
+pub fn usable_harnesses() -> Vec<&'static str> {
+    HARNESSES
+        .into_iter()
+        .filter(|h| crate::agent_session::harness_of(h).and_then(|m| crate::agent_session::installed(&m)).is_ok())
+        .collect()
+}
+
 /// Show the board until the person leaves it.
 ///
 /// # Errors
@@ -68,11 +88,7 @@ pub fn run(me: String, cwd: PathBuf) -> Result<Option<Next>> {
     let (jobs, jobs_rx) = std::sync::mpsc::channel();
     let name = me.clone();
     std::thread::spawn(move || worker(&name, &cwd, &updates_tx, &jobs_rx));
-    let harnesses = HARNESSES
-        .into_iter()
-        .filter(|h| crate::agent_session::harness_of(h).and_then(|m| crate::agent_session::installed(&m)).is_ok())
-        .collect();
-    let mut app = App::new(me, harnesses);
+    let mut app = App::new(me, usable_harnesses());
     let mut terminal = ratatui::init();
     let _ = crossterm::execute!(std::io::stdout(), event::EnableMouseCapture, event::EnableBracketedPaste);
     let result = main_loop(&mut terminal, &mut app, &updates, &jobs);
@@ -171,11 +187,16 @@ fn worker(me: &str, cwd: &std::path::Path, updates: &Sender<Update>, jobs: &Rece
     });
 }
 
-async fn act(mail: &Mail, pearls: &PearlStore, me: &str, cwd: &std::path::Path, job: Job) -> Result<String> {
+/// # Errors
+/// Returns an error if a store or the harness refuses.
+pub async fn act(mail: &Mail, pearls: &PearlStore, me: &str, cwd: &std::path::Path, job: Job) -> Result<String> {
     match job {
         Job::Look(_) => Ok(String::new()),
         Job::Send { to, body } => {
-            let id = mail.send(me, &to, &body, MessageKind::Request, 0, None).await?;
+            let id = match mail.local() {
+                Some(s) => s.send_from_user(me, &to, &body)?,
+                None => mail.send(me, &to, &body, MessageKind::Request, 0, None).await?,
+            };
             // It has its answer, so it is no longer waiting for one.
             if let Some(s) = mail.local() {
                 if s.get_agent(&to)?.is_some_and(|a| a.status == AgentStatus::Waiting) {
@@ -202,17 +223,37 @@ async fn act(mail: &Mail, pearls: &PearlStore, me: &str, cwd: &std::path::Path, 
             })?;
             Ok(format!("added {}", p.id))
         }
-        Job::Start { card, harness, said } => {
+        Job::Start { card, seat, said } => {
             let store = mail
                 .local()
                 .context("starting an agent needs the mailbox on this computer: th agent backend set sqlite")?;
             let taken: HashSet<String> = store.list_agents()?.into_iter().map(|a| a.name).collect();
             let name = agent_name(&card.title, &taken);
-            let harness = crate::agent_session::harness_of(harness)?;
-            crate::agent_session::start_in_background(store, &name, &harness, cwd.to_path_buf(), &start_prompt(&card, &said))?;
+            let team = crate::project_team::of(pearls, &card.id)?.unwrap_or_default();
+            // A task is worked on where its project is.
+            let whole = match &card.project {
+                Some(p) => crate::project_team::of(pearls, p)?.unwrap_or_default(),
+                None => team.clone(),
+            };
+            let seat = match seat {
+                // The board offers harnesses. Its own one comes with a model.
+                Some(s) if s.model.is_none() && s.effort.is_none() && s.on == team.lead.on => team.lead.clone(),
+                Some(s) => s,
+                None => team.lead.clone(),
+            };
+            let harness = crate::agent_session::harness_of(&seat.on)?;
+            let prompt = start_prompt(&card, &said, &team.helpers);
+            crate::agent_session::start_in_background(
+                store,
+                &name,
+                &harness,
+                &whole.engine(&seat),
+                whole.dir.clone().unwrap_or_else(|| cwd.to_path_buf()),
+                &prompt,
+            )?;
             // On record at once, so that nobody else picks it up meanwhile.
             crate::project::claim(pearls, &card.id, &name)?;
-            Ok(format!("started {name} on {}", crate::agent_session::label(&harness)))
+            Ok(format!("started {name} on {}", seat.runs_on()))
         }
     }
 }
@@ -359,7 +400,10 @@ impl App {
             out.push(To::Leader(l.clone()));
         }
         if matches!(card.kind, Kind::Pearl | Kind::Project) && card.lane != Lane::Done {
-            out.extend(self.harnesses.iter().map(|h| To::New(h)));
+            let mut on = self.harnesses.clone();
+            // The one chosen for the project comes first.
+            on.sort_by_key(|h| card.led_on.as_deref() != Some(*h));
+            out.extend(on.into_iter().map(To::New));
         }
         out
     }
@@ -537,7 +581,7 @@ impl App {
                 self.turns.remove(&card.id);
                 Job::Start {
                     card: Box::new(card),
-                    harness,
+                    seat: Seat::parse("lead", harness).ok(),
                     said,
                 }
             }
@@ -583,7 +627,10 @@ impl App {
     }
 
     fn count(&self, lane: Lane) -> usize {
-        self.cards().filter(|c| c.lane == lane).count()
+        // Finished projects stay for a week, so they are not what was done today.
+        self.cards()
+            .filter(|c| c.lane == lane && (lane != Lane::Done || c.kind != Kind::Project))
+            .count()
     }
 
     fn draw_list(&mut self, f: &mut Frame, area: Rect) {
@@ -883,7 +930,7 @@ impl App {
                 out.extend(wrap(d.about.trim(), width).into_iter().map(Line::raw));
                 out.push(Line::raw(""));
             }
-            for (at, text) in &d.log {
+            for crate::board::Noted { at, text, .. } in &d.log {
                 let mut lines = wrap(text, width.saturating_sub(10)).into_iter();
                 out.push(Line::from(vec![
                     Span::styled(format!("{at:<9} "), DIM),
@@ -1047,6 +1094,8 @@ mod tests {
             project: None,
             team: None,
             leader: None,
+            led_on: None,
+            helpers: Vec::new(),
             waits_for: vec![],
             ago: "5m".into(),
             done: 0,
@@ -1069,6 +1118,8 @@ mod tests {
                 priority: None,
                 who: Some(who("lead", false)),
                 leader: Some("lead".into()),
+                led_on: None,
+                helpers: Vec::new(),
                 done: 1,
                 total: 4,
                 ..card("team-1", Lane::Teams, "Ship the login fix")
@@ -1076,6 +1127,8 @@ mod tests {
             Card {
                 who: Some(who("bob", true)),
                 leader: Some("lead".into()),
+                led_on: None,
+                helpers: Vec::new(),
                 ..card("th-login", Lane::Working, "Fix login redirect")
             },
         ];
@@ -1097,6 +1150,7 @@ mod tests {
                 is_mine: false,
                 body: "On it".into(),
                 at: "2:00 PM".into(),
+                time: Utc::now(),
             }],
         ));
         a
@@ -1168,10 +1222,10 @@ mod tests {
         assert!(s.contains("start a new Codex agent on this") && s.contains("⏎ start"), "{s}");
         assert!(press(&mut a, KeyCode::Enter).is_none(), "an empty box starts nothing");
         type_text(&mut a, "take over");
-        let Some(Job::Start { card, harness, said }) = press(&mut a, KeyCode::Enter) else {
+        let Some(Job::Start { card, seat, said }) = press(&mut a, KeyCode::Enter) else {
             panic!()
         };
-        assert_eq!((card.id.as_str(), harness, said.as_str()), ("th-login", "codex", "take over"));
+        assert_eq!((card.id.as_str(), seat.unwrap().on.as_str(), said.as_str()), ("th-login", "codex", "take over"));
         assert_eq!(a.to(&card), Some(To::Agent("bob".into())));
     }
 
@@ -1211,7 +1265,11 @@ mod tests {
         a.update(Update::Detail(Detail {
             id: "th-login".into(),
             about: "Safari drops the cookie.".into(),
-            log: vec![("Dec 1".into(), "Moved to in progress".into())],
+            log: vec![crate::board::Noted {
+                time: Utc::now(),
+                at: "Dec 1".into(),
+                text: "Moved to in progress".into(),
+            }],
             ..Detail::default()
         }));
         let s = screen(&mut a, 140, 40);
@@ -1255,7 +1313,11 @@ mod tests {
         a.update(Update::Detail(Detail {
             id: "th-proj".into(),
             about: "Under a second.".into(),
-            log: vec![("Dec 1".into(), "lead: measured it".into())],
+            log: vec![crate::board::Noted {
+                time: Utc::now(),
+                at: "Dec 1".into(),
+                text: "lead: measured it".into(),
+            }],
             tasks: vec![task("th-login", "Fix login redirect", false), task("th-gone", "Long finished", true)],
             docs: vec![crate::board::Doc {
                 name: "plan".into(),

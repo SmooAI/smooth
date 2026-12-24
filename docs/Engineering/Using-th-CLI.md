@@ -2107,12 +2107,14 @@ th project start th-xxxxxx          # an agent leads it in the background (--on 
 th board                            # follow it, and answer questions
 ```
 
-The leading agent splits the goal into tasks, does them with its own subagents or
-proposes a team, and only comes back to you for decisions.
+The leading agent splits the goal into tasks, does them itself or gives them to the
+helpers you chose, and only comes back to you for decisions. Which harness and model
+each agent runs on, and templates to start from: [Team-Templates.md](Team-Templates.md).
 
 **`th board`** shows, for this repo: what **needs you**, projects with their
 progress, teams, tasks in progress and what each agent is doing, work that was
-left unfinished, what is ready or blocked, and what was done in the last 24 hours.
+left unfinished, what is ready or blocked, and what was done in the last 24 hours (finished
+projects stay for a week).
 It refreshes every few seconds.
 
 | Key       | On the board                                                      |
@@ -2133,6 +2135,9 @@ It refreshes every few seconds.
 - In cmux, "◈ Projects and tasks" in Claude Code's Agents panel opens the board
   beside your session. `th board --json` prints the same board for other tools.
 
+The same in a browser, for all repos at once: [SmoothFlow web app](../Architecture/SmoothFlow-Web.md),
+at `http://localhost:4400/flow` while Big Smooth runs.
+
 | Command                        | What it does                                                   |
 | ------------------------------ | -------------------------------------------------------------- |
 | `th project list`, `show <id>` | open projects; one project's goal, tasks, documents, notes     |
@@ -2140,6 +2145,9 @@ It refreshes every few seconds.
 | `th project note <id> <text>`  | add to the log                                                 |
 | `th project doc <id> [name]`   | list the documents, or print one                               |
 | `… doc <id> <name> --write`    | replace it from stdin; `--rev <n>` says which version you read |
+| `th project team <id>`         | see or choose its leader, helpers and folder                   |
+| `th project templates`         | teams to start from, and your own                              |
+| `th project ask <id> <helper>` | for the leader: give a helper a task                           |
 | `th team new --project <id>`   | start a team for it                                            |
 
 Writing a document needs the version you read, so two agents can't overwrite each

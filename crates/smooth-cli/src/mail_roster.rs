@@ -77,6 +77,7 @@ pub struct Line {
     pub is_mine: bool,
     pub body: String,
     pub at: String,
+    pub time: DateTime<Utc>,
 }
 
 #[derive(Debug, Serialize)]
@@ -186,6 +187,7 @@ fn line(me: &str, m: MailMessage) -> Line {
         is_mine,
         body: m.body,
         at: local.format(format).to_string(),
+        time: m.created_at,
     }
 }
 

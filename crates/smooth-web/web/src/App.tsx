@@ -518,6 +518,7 @@ function Sidebar({
                     active tab gets the same teal treatment as an active conversation. */}
                 <div className="mx-2 mb-2 space-y-0.5">
                     <NavRow icon={<MessagesSquare size={16} />} label="Chat" active={view === 'chat'} onClick={() => onNavigate('chat')} />
+                    <NavRow icon={<ListChecks size={16} />} label="Projects and agents" active={false} onClick={() => window.location.assign('/flow')} />
                     <NavRow icon={<BarChart3 size={16} />} label="Stats" active={view === 'stats'} onClick={() => onNavigate('stats')} />
                     <NavRow icon={<Gauge size={16} />} label="Queue" active={view === 'queue'} onClick={() => onNavigate('queue')} />
                     <NavRow icon={<Settings size={16} />} label="Settings" active={view === 'settings'} onClick={() => onNavigate('settings')} />

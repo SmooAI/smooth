@@ -17,6 +17,8 @@ dumb view.
 > **Clients:** every SmoothFlow client (Mac, the Linux/Windows desktop app, iOS, Android) is built from
 > [SmoothFlow-Client-Spec.md](SmoothFlow-Client-Spec.md): layout, surfaces, keymap, terminal requirements
 > and the conformance vectors that keep them identical.
+>
+> **Web app:** projects, agents and their terminals in any browser, on top of `th board`: [SmoothFlow-Web.md](SmoothFlow-Web.md).
 
 ## Where the pieces live
 

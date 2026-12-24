@@ -81,6 +81,7 @@ One process on your host, no per-task VM or worker. The microVM sandbox stack wa
 | [[Engineering/Chrome-Extension]]     | `th chrome`: synced bookmarks, history, tab control    |
 | [[Engineering/Dev-Loop-and-Landing]] | Build/test/style, oxfmt, changesets, landing checklist |
 | [[Engineering/Rust-Build-Cache]]     | `th cargo`: the machine-wide Rust build cache          |
+| [[Engineering/Team-Templates]]       | Harness and model of each agent on a project           |
 
 ---
 

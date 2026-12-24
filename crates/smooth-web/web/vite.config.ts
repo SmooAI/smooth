@@ -43,7 +43,7 @@ export default defineConfig({
             workbox: {
                 // The daemon serves these — the SW must never shadow them with the
                 // SPA shell. (th-c89c2a: /admin/* and /search added alongside the API.)
-                navigateFallbackDenylist: [/^\/api/, /^\/admin/, /^\/search/, /^\/push/, /^\/health/, /^\/ws/],
+                navigateFallbackDenylist: [/^\/api/, /^\/admin/, /^\/search/, /^\/push/, /^\/health/, /^\/ws/, /^\/flow/],
                 // Pull in the Web Push handler (public/push-sw.js) so the SW shows
                 // notifications Big Smooth pushes to the phone (src/usePush.ts).
                 importScripts: ['push-sw.js'],
@@ -59,7 +59,7 @@ export default defineConfig({
             // `th ci-queue web --port 4380` serves /api/events for queue.html in dev.
             '/api/events': 'http://localhost:4380',
             '/api/status': 'http://localhost:4380',
-            '/api': 'http://localhost:4400',
+            '/api': { target: 'http://localhost:4400', ws: true },
             '/health': 'http://localhost:4400',
             '/ws': {
                 target: 'ws://localhost:4400',
@@ -73,7 +73,8 @@ export default defineConfig({
         rollupOptions: {
             // `queue.html` is `th ci-queue web`'s page (SMOODEV-3371): the same
             // embedded bundle, served by `th` itself, no daemon.
-            input: { main: 'index.html', queue: 'queue.html' },
+            // `flow.html` is SmoothFlow, served by the daemon at /flow.
+            input: { main: 'index.html', queue: 'queue.html', flow: 'flow.html' },
         },
     },
 });
