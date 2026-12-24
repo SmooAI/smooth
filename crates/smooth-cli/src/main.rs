@@ -73,6 +73,7 @@ mod service;
 mod settings;
 mod smooai;
 mod statusline_setup;
+mod team;
 /// `th vault` — credentials an agent can use but never read (ADR-015).
 mod vault;
 
@@ -605,6 +606,11 @@ enum Commands {
     Msg {
         #[command(subcommand)]
         cmd: Option<mail::MsgCommands>,
+    },
+    /// One agent leads others on shared work, once you approve the team
+    Team {
+        #[command(subcommand)]
+        cmd: team::TeamCommands,
     },
     /// Configure per-activity model routing (which model for thinking, coding, etc.)
     Routing {
@@ -2318,6 +2324,7 @@ async fn run_main() -> Result<()> {
         Some(Commands::Pearls { cmd }) => cmd_pearls(cmd).await,
         Some(Commands::Agent { cmd }) => mail::cmd_agent(cmd).await,
         Some(Commands::Msg { cmd }) => mail::cmd_msg(cmd).await,
+        Some(Commands::Team { cmd }) => team::cmd_team(cmd).await,
         Some(Commands::Audit { cmd }) => cmd_audit(cmd),
         Some(Commands::Web) => {
             println!("Web UI: http://localhost:4400");
