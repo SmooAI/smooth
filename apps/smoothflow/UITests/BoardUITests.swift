@@ -12,8 +12,9 @@ final class BoardUITests: FlowUITestCase {
 
     private func element(_ id: String) -> XCUIElement { app.windows["SmoothFlow"].descendants(matching: .any).matching(identifier: id).firstMatch }
 
-    private func pageText(_ id: String) -> String {
-        element(id).descendants(matching: .staticText).allElementsBoundByIndex.map { ($0.value as? String ?? "") + $0.label }.joined(separator: " ")
+    /// The mock's page says where it is. A web view has no identifier of its own.
+    private func isPage(_ place: String) -> Bool {
+        app.windows["SmoothFlow"].staticTexts.allElementsBoundByIndex.contains { (($0.value as? String) ?? "").contains(place) || $0.label.contains(place) }
     }
 
     private var headers: [String] {
@@ -33,7 +34,7 @@ final class BoardUITests: FlowUITestCase {
 
         element("board.agent.bob").click()
         XCTAssertTrue(waitUntil { self.shows(["bob"]) }, "bob alone: \(headers)")
-        XCTAssertTrue(waitUntil { self.pageText("board.beside").contains("in=beside #agent=bob") }, "bob's page beside it; tree: \(dump())")
+        XCTAssertTrue(waitUntil { self.isPage("in=beside #agent=bob") }, "bob's page beside it; tree: \(dump())")
 
         element("board.project.th-login1").click()
         XCTAssertTrue(waitUntil { self.shows(["ada", "bob", "eve"]) }, "back to everybody: \(headers)")
@@ -56,7 +57,7 @@ final class BoardUITests: FlowUITestCase {
 
     func testTheOverviewAndASessionTakeTurns() {
         app.typeKey("0", modifierFlags: .command)
-        XCTAssertTrue(element("board.page").waitForExistence(timeout: 10), dump())
+        XCTAssertTrue(waitUntil { self.isPage("in=page") }, dump())
         element("board.agent.ivy").click()
         XCTAssertTrue(waitUntil { self.element("pane.note").exists }, "ivy has no terminal here; tree: \(dump())")
         app.staticTexts["sidebar.title.fs-1b8e05bb"].click()
