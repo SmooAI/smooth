@@ -2145,7 +2145,7 @@ at `http://localhost:4400/flow` while Big Smooth runs.
 | `th project note <id> <text>`  | add to the log                                                 |
 | `th project doc <id> [name]`   | list the documents, or print one                               |
 | `… doc <id> <name> --write`    | replace it from stdin; `--rev <n>` says which version you read |
-| `th project team <id>`         | see or choose its leader and helpers                           |
+| `th project team <id>`         | see or choose its leader, helpers and folder                   |
 | `th project templates`         | teams to start from, and your own                              |
 | `th project ask <id> <helper>` | for the leader: give a helper a task                           |
 | `th team new --project <id>`   | start a team for it                                            |

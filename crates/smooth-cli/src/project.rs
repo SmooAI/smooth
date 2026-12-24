@@ -87,7 +87,7 @@ pub enum ProjectCommands {
     /// nothing until the leader gives it work. Choosing one is your approval, so
     /// only a person can.
     #[command(
-        after_help = "Examples:\n  th project team th-123 --template design\n  th project team th-123 --lead claude:opus@high --helper build=codex:gpt-6.3-astra\n  th project team th-123 --remove review --save-as \"My team\""
+        after_help = "Examples:\n  th project team th-123 --template design\n  th project team th-123 --lead claude:claude-opus-5-6@high --helper build=codex:gpt-6.3-astra\n  th project team th-123 --remove review --save-as \"My team\""
     )]
     Team {
         id: String,
@@ -105,6 +105,15 @@ pub enum ProjectCommands {
         /// Keep this team as a template of your own
         #[arg(long, value_name = "NAME")]
         save_as: Option<String>,
+        /// The folder in this repo that they start in. "" for the repo itself
+        #[arg(long)]
+        dir: Option<std::path::PathBuf>,
+        /// Let them trust that folder, so that no harness stops to ask. Files
+        /// there can run code: only for code you trust
+        #[arg(long)]
+        trust: bool,
+        #[arg(long, conflicts_with = "trust")]
+        no_trust: bool,
     },
     /// Teams to start from, why each one, and your own
     Templates {
@@ -273,7 +282,7 @@ pub async fn cmd(cmd: Option<ProjectCommands>) -> Result<()> {
             let team = project_team::of(&store, &project.id)?.unwrap_or_default();
             let lead = on.map_or_else(|| Ok(team.lead.clone()), |on| Seat::parse("lead", &on))?;
             let said = lead_prompt(&project.id, &project.title, &say.join(" "), &team.helpers);
-            let name = start(&store, mail, &project, &lead, &said, std::env::current_dir()?)?;
+            let name = start(&store, mail, &project, &team, &lead, &said)?;
             println!("{} {} leads {}, on {}", "✓".green().bold(), name.green().bold(), project.title, lead.runs_on());
             println!("  follow it  th board");
             println!("  open it    th resume {name}");
@@ -285,10 +294,18 @@ pub async fn cmd(cmd: Option<ProjectCommands>) -> Result<()> {
             helpers,
             remove,
             save_as,
+            dir,
+            trust,
+            no_trust,
         } => {
             let project = store.project_of(&id)?;
             let now = project_team::of(&store, &project.id)?.unwrap_or_default();
-            let new = changed(&store, now.clone(), template.as_deref(), lead.as_deref(), &helpers, &remove)?;
+            let models = project_team::models().await;
+            let mut new = changed(&store, &models, now.clone(), template.as_deref(), lead.as_deref(), &helpers, &remove)?;
+            // Trust was given for the folder that it had.
+            new.trust = trust || (new.trust && dir.is_none() && !no_trust);
+            new.dir = dir.or(new.dir);
+            new.pin(&models);
             if new != now || save_as.is_some() {
                 project_team::require_person()?;
                 if !crate::agent_session::has_person() {
@@ -296,7 +313,7 @@ pub async fn cmd(cmd: Option<ProjectCommands>) -> Result<()> {
                 }
             }
             if new != now {
-                project_team::choose(&store, &project, &new).await?;
+                new = project_team::choose(&store, &project, new).await?;
                 println!("{} saved who works on {}", "✓".green().bold(), project.title);
             }
             print!("{}", describe_team(&new));
@@ -313,7 +330,7 @@ pub async fn cmd(cmd: Option<ProjectCommands>) -> Result<()> {
         }
         ProjectCommands::Templates { remove: None } => {
             let models = project_team::models().await;
-            for t in project_team::templates(&store)? {
+            for t in project_team::templates(&store, &models)? {
                 let title = if t.is_mine { "yours".to_string() } else { t.title };
                 println!("{}  {}", t.name.bold(), title.dimmed());
                 for line in [&t.about, &t.why].into_iter().filter(|l| !l.is_empty()) {
@@ -344,8 +361,20 @@ pub async fn cmd(cmd: Option<ProjectCommands>) -> Result<()> {
 }
 
 /// The team after the changes asked for on the command line.
-fn changed(store: &PearlStore, now: Lineup, template: Option<&str>, lead: Option<&str>, helpers: &[String], remove: &[String]) -> Result<Lineup> {
-    let mut team = template.map_or(Ok(now), |t| project_team::template(store, t))?;
+fn changed(
+    store: &PearlStore,
+    models: &project_team::Models,
+    now: Lineup,
+    template: Option<&str>,
+    lead: Option<&str>,
+    helpers: &[String],
+    remove: &[String],
+) -> Result<Lineup> {
+    let mut team = now;
+    if let Some(t) = template {
+        let t = project_team::template(store, models, t)?;
+        (team.lead, team.helpers) = (t.lead, t.helpers);
+    }
     if let Some(l) = lead {
         team.lead = Seat::parse("lead", l)?;
     }
@@ -379,15 +408,21 @@ fn describe_team(team: &Lineup) -> String {
         let job = if h.job.is_empty() { String::new() } else { format!(" · {}", h.job) };
         out.push_str(&format!("  {}  {}{}\n", h.role.dimmed(), h.runs_on(), job.dimmed()));
     }
+    if let Some(d) = &team.dir {
+        out.push_str(&format!("  {}  {}\n", "folder".dimmed(), d.display()));
+    }
+    if team.trust {
+        out.push_str(&format!("  {}\n", "they may trust that folder".dimmed()));
+    }
     out
 }
 
 /// Start an agent to lead `project`, and put it on record as the one who does.
-fn start(store: &PearlStore, mail: &smooth_pearls::MailStore, project: &Pearl, lead: &Seat, said: &str, dir: std::path::PathBuf) -> Result<String> {
+fn start(store: &PearlStore, mail: &smooth_pearls::MailStore, project: &Pearl, team: &Lineup, lead: &Seat, said: &str) -> Result<String> {
     let harness = crate::agent_session::harness_of(&lead.on)?;
     let taken = mail.list_agents()?.into_iter().map(|a| a.name).collect();
     let name = crate::board::agent_name(&project.title, &taken);
-    crate::agent_session::start_in_background(mail, &name, &harness, &lead.engine(), dir, said)?;
+    crate::agent_session::start_in_background(mail, &name, &harness, &team.engine(lead), team.place(store.project_root()), said)?;
     claim(store, &project.id, &name)?;
     Ok(name)
 }
@@ -567,7 +602,7 @@ mod tests {
         let (_t, s) = store();
         let edit = |now: Lineup, t: Option<&str>, lead: Option<&str>, add: &[&str], remove: &[&str]| {
             let own = |l: &[&str]| l.iter().map(ToString::to_string).collect::<Vec<_>>();
-            changed(&s, now, t, lead, &own(add), &own(remove))
+            changed(&s, &project_team::Models::default(), now, t, lead, &own(add), &own(remove))
         };
         let same = edit(Lineup::default(), None, None, &[], &[]).unwrap();
         assert_eq!(same, Lineup::default(), "looking changes nothing");

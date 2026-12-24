@@ -230,15 +230,27 @@ pub async fn act(mail: &Mail, pearls: &PearlStore, me: &str, cwd: &std::path::Pa
             let taken: HashSet<String> = store.list_agents()?.into_iter().map(|a| a.name).collect();
             let name = agent_name(&card.title, &taken);
             let team = crate::project_team::of(pearls, &card.id)?.unwrap_or_default();
+            // A task is worked on where its project is.
+            let whole = match &card.project {
+                Some(p) => crate::project_team::of(pearls, p)?.unwrap_or_default(),
+                None => team.clone(),
+            };
             let seat = match seat {
                 // The board offers harnesses. Its own one comes with a model.
-                Some(s) if s.model.is_none() && s.effort.is_none() && s.on == team.lead.on => team.lead,
+                Some(s) if s.model.is_none() && s.effort.is_none() && s.on == team.lead.on => team.lead.clone(),
                 Some(s) => s,
-                None => team.lead,
+                None => team.lead.clone(),
             };
             let harness = crate::agent_session::harness_of(&seat.on)?;
             let prompt = start_prompt(&card, &said, &team.helpers);
-            crate::agent_session::start_in_background(store, &name, &harness, &seat.engine(), cwd.to_path_buf(), &prompt)?;
+            crate::agent_session::start_in_background(
+                store,
+                &name,
+                &harness,
+                &whole.engine(&seat),
+                whole.dir.clone().unwrap_or_else(|| cwd.to_path_buf()),
+                &prompt,
+            )?;
             // On record at once, so that nobody else picks it up meanwhile.
             crate::project::claim(pearls, &card.id, &name)?;
             Ok(format!("started {name} on {}", seat.runs_on()))

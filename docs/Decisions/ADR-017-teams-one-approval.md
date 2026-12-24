@@ -35,7 +35,8 @@ its leader count as the person's own request, within the goal.
   lookup. A leader can't create such a message for itself.
 - **Choosing the helpers of a project is the same approval** (SMOODEV-4301), for
   that project's goal and those harnesses and models. Its leader starts them itself
-  when it needs them. Changing them takes the person again.
+  when it needs them. Changing them takes the person again. So does letting them
+  trust the project's folder, which is a choice of its own and off by default.
 - **Some things always go back to the person:** merging, deploying, publishing,
   spending, deleting others' work, changing permissions. Each harness keeps its
   own permission prompts.

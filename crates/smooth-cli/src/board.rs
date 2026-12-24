@@ -898,22 +898,24 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             note(crate::board_screen::act(&mail, &pearls, &me, cwd, Job::Start { card, seat, said }).await?)
         }
         Api::Create { title, about, team } => {
-            let pearls = pearls()?;
-            let team: Option<Lineup> = team.map(|t| serde_json::from_str(&t)).transpose().context("read the team")?;
-            if let Some(t) = &team {
+            // The person may name a folder that had no pearls before.
+            let pearls = PearlStore::init(cwd)?;
+            let mut team: Option<Lineup> = team.map(|t| serde_json::from_str(&t)).transpose().context("read the team")?;
+            if let Some(mut t) = team.take() {
+                t.dir.get_or_insert_with(|| cwd.to_path_buf());
                 // Before the project exists, so that a mistake leaves none behind.
-                t.check(&project_team::models().await)?;
+                team = Some(project_team::settled(&pearls, t).await?);
             }
             let p = crate::project::create(&pearls, &title, &about)?;
-            if let Some(t) = &team {
+            if let Some(t) = team {
                 project_team::choose(&pearls, &p, t).await?;
             }
-            serde_json::json!({ "id": p.id }).to_string()
+            serde_json::json!({ "id": p.id, "root": pearls.project() }).to_string()
         }
         Api::Team { id, team } => {
             let pearls = pearls()?;
             let project = pearls.project_of(&id)?;
-            project_team::choose(&pearls, &project, &serde_json::from_str(&team).context("read the team")?).await?;
+            project_team::choose(&pearls, &project, serde_json::from_str(&team).context("read the team")?).await?;
             note("saved the team".into())
         }
         Api::Template { name, team: Some(team) } => {
@@ -926,7 +928,7 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
         }
         Api::Teams => {
             let models = project_team::models().await;
-            let templates = project_team::templates(&pearls()?)?;
+            let templates = project_team::templates(&pearls()?, &models)?;
             let templates = templates
                 .into_iter()
                 .map(|template| Offer {

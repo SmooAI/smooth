@@ -3,13 +3,13 @@
 Follow and steer every repo's projects and agents from a browser. Big Smooth's
 daemon serves it at `http://localhost:4400/flow`; the Smooth web app links to it.
 
-| Where        | What it is for                                                             |
-| ------------ | -------------------------------------------------------------------------- |
-| Needs you    | every question an agent has for you, with a box to answer it               |
-| A project    | the conversation, its tasks, team, documents and changed files             |
-| Terminals    | the real terminals of the agents on it, side by side, to watch and type in |
-| On their own | agents that are on no project                                              |
-| New project  | a name, a goal and [who works on it](../Engineering/Team-Templates.md)     |
+| Where        | What it is for                                                                   |
+| ------------ | -------------------------------------------------------------------------------- |
+| Needs you    | every question an agent has for you, with a box to answer it                     |
+| A project    | the conversation, its tasks, team, documents and changed files                   |
+| Terminals    | the real terminals of the agents on it, side by side, to watch and type in       |
+| On their own | agents that are on no project                                                    |
+| New project  | a name, a goal, a folder and [who works on it](../Engineering/Team-Templates.md) |
 
 Agents that run in a window of your own (not started in the background by `th`)
 can be messaged, but have no terminal to show here. A finished project stays for a
@@ -32,7 +32,7 @@ so share it only with a tailnet whose devices you trust.
 | The page                                          | `crates/smooth-web/web/src/FlowPage.tsx`, `FlowTeam.tsx`, `flow.ts` |
 
 Every request needs the daemon's token, which the page is served with. Only repos
-on the board can be named. A terminal is a view on the agent's tmux session:
+on the board can be named, except that a new project can go in any folder. A terminal is a view on the agent's tmux session:
 closing it leaves the agent running.
 
 ## Related

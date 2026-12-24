@@ -7,7 +7,7 @@
 //! costs nothing.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -67,21 +67,52 @@ impl Seat {
         Engine {
             model: self.model.clone(),
             effort: self.effort.clone(),
+            trust: false,
         }
     }
 
-    /// "Codex, gpt-6.3-astra at high effort"
+    /// "Codex, GPT-6.3 Astra at high effort"
     pub fn runs_on(&self) -> String {
         let mut out = harness_name(&self.on);
         if let Some(m) = &self.model {
             out.push_str(", ");
-            out.push_str(m);
+            out.push_str(&model_name(m));
         }
         if let Some(e) = &self.effort {
             out.push_str(&format!(" at {e} effort"));
         }
         out
     }
+}
+
+/// `claude-opus-5-6` is Opus 5.6, `gpt-6.3-astra` is GPT-6.3 Astra. The web app
+/// has the same in `flow.ts`.
+fn model_name(id: &str) -> String {
+    if id.contains('/') {
+        return id.to_string();
+    }
+    let is_number = |w: &str| w.starts_with(|c: char| c.is_ascii_digit());
+    let mut out = String::new();
+    let mut was_number = false;
+    // A date at the end says which build it is, not which model.
+    for w in id.trim_start_matches("claude-").split('-').filter(|w| w.len() < 8 || !is_number(w)) {
+        let sep = match (w, out.as_str()) {
+            (_, "") => "",
+            (_, "GPT") => "-",
+            _ if was_number && is_number(w) => ".",
+            _ => " ",
+        };
+        out.push_str(sep);
+        was_number = is_number(w);
+        if w == "gpt" {
+            out.push_str("GPT");
+        } else {
+            let mut c = w.chars();
+            out.extend(c.next().map(|f| f.to_ascii_uppercase()));
+            out.push_str(c.as_str());
+        }
+    }
+    out
 }
 
 fn harness_name(on: &str) -> String {
@@ -104,6 +135,12 @@ pub struct Lineup {
     pub lead: Seat,
     #[serde(default)]
     pub helpers: Vec<Seat>,
+    /// The folder they all start in. `None`: the repo itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
+    /// The person lets them trust that folder, so that no harness stops to ask.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trust: bool,
 }
 
 impl Default for Lineup {
@@ -111,6 +148,8 @@ impl Default for Lineup {
         Self {
             lead: Seat::new("lead", "claude", "", "", ""),
             helpers: Vec::new(),
+            dir: None,
+            trust: false,
         }
     }
 }
@@ -118,6 +157,58 @@ impl Default for Lineup {
 pub const MAX_HELPERS: usize = 5;
 
 impl Lineup {
+    /// Where they start, for a project of the repo at `root`.
+    pub fn place(&self, root: &Path) -> PathBuf {
+        self.dir.clone().unwrap_or_else(|| root.to_path_buf())
+    }
+
+    /// How to start `seat` there.
+    pub fn engine(&self, seat: &Seat) -> Engine {
+        Engine {
+            trust: self.trust,
+            ..seat.engine()
+        }
+    }
+
+    /// Settle what "opus" means, so that a project keeps its model when a newer
+    /// one comes out.
+    pub fn pin(&mut self, models: &Models) {
+        let claude = models.0.get("claude").map(Vec::as_slice).unwrap_or_default();
+        for s in std::iter::once(&mut self.lead).chain(&mut self.helpers).filter(|s| s.on == "claude") {
+            let newest = |family: &String| {
+                claude
+                    .iter()
+                    .find(|m| m.id.strip_prefix("claude-").and_then(|id| id.split('-').next()) == Some(family))
+            };
+            if let Some(m) = s.model.as_ref().and_then(newest) {
+                s.model = Some(m.id.clone());
+            }
+        }
+    }
+
+    /// Make the folder absolute, and see that agents can work on the project there.
+    fn settle_place(&mut self, root: &Path) -> Result<()> {
+        let home = dirs_next::home_dir().unwrap_or_default();
+        if let Some(d) = self.dir.take().filter(|d| !d.as_os_str().is_empty()) {
+            let full = d.strip_prefix("~").map_or_else(|_| root.join(&d), |rest| home.join(rest));
+            let full = full
+                .canonicalize()
+                .ok()
+                .filter(|f| f.is_dir())
+                .with_context(|| format!("no folder {}", d.display()))?;
+            // In another repo they would not find the project.
+            if smooth_pearls::store::resolve_project_root(&full) != root {
+                bail!("{} is not in {}. Make a project there instead", full.display(), root.display());
+            }
+            self.dir = Some(full).filter(|f| f != root);
+        }
+        let place = self.place(root);
+        if self.trust && (place.parent().is_none() || home.canonicalize().is_ok_and(|h| h.starts_with(&place))) {
+            bail!("{} is too much to trust at once. Choose a folder inside it", place.display());
+        }
+        Ok(())
+    }
+
     /// # Errors
     /// Says which part can't work here: a harness that isn't installed, a model
     /// it doesn't offer, or two helpers of the same name.
@@ -200,6 +291,35 @@ fn efforts(all: &[&str]) -> Vec<String> {
     all.iter().map(ToString::to_string).collect()
 }
 
+/// Claude Code can't list its models. It does keep a price list of them, newest
+/// versions included; without that, the ones known when this was written.
+fn claude_models(settings: &str) -> Vec<Model> {
+    const KNOWN: [&str; 4] = ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"];
+    /// Versions of each kind worth offering.
+    const RECENT: usize = 3;
+    let v: serde_json::Value = serde_json::from_str(settings).unwrap_or_default();
+    let listed: Vec<&str> = v["additionalModelCostsCache"]
+        .as_object()
+        .map(|o| o.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let version = |id: &str| -> Vec<u32> { id.split('-').skip(2).filter(|p| p.len() < 8).filter_map(|p| p.parse().ok()).collect() };
+    let mut out = Vec::new();
+    for known in KNOWN {
+        let kind = known.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-');
+        let mut ids: Vec<&str> = listed.iter().copied().filter(|id| id.starts_with(kind) && !version(id).is_empty()).collect();
+        ids.sort_by_key(|id| std::cmp::Reverse(version(id)));
+        ids.truncate(RECENT);
+        if ids.is_empty() {
+            ids.push(known);
+        }
+        out.extend(ids.into_iter().map(|id| Model {
+            id: id.into(),
+            efforts: efforts(&EFFORTS),
+        }));
+    }
+    out
+}
+
 /// `codex debug models` prints JSON.
 fn codex_models(out: &str) -> Vec<Model> {
     let v: serde_json::Value = serde_json::from_str(out).unwrap_or_default();
@@ -256,13 +376,9 @@ fn opencode_models(out: &str) -> Vec<Model> {
 async fn ask_harness(name: &str) -> Option<Vec<Model>> {
     let program = agent_session::harness_of(name).and_then(|h| agent_session::installed(&h)).ok()?;
     let args: &[&str] = match name {
-        // Its aliases follow the newest version by themselves.
         "claude" => {
-            let of = |id: &str| Model {
-                id: id.into(),
-                efforts: efforts(&EFFORTS),
-            };
-            return Some(["opus", "sonnet", "haiku", "fable"].map(of).to_vec());
+            let file = dirs_next::home_dir().unwrap_or_default().join(".claude.json");
+            return Some(claude_models(&std::fs::read_to_string(file).unwrap_or_default()));
         }
         "codex" => &["debug", "models"],
         _ => &["models"],
@@ -321,8 +437,9 @@ pub struct Template {
 }
 
 /// The ones that come with th. Where the numbers are from, and when:
-/// `docs/Engineering/Team-Templates.md`. Claude's names follow the newest model;
-/// the others are exact, so check that page when a vendor ships a new one.
+/// `docs/Engineering/Team-Templates.md`. Claude's become the newest version when
+/// they are offered; the others are exact, so check that page when a vendor
+/// ships a new one.
 fn built_in() -> Vec<Template> {
     let of = |name: &str, title: &str, about: &str, why: &str, lead: Seat, helpers: Vec<Seat>| Template {
         name: name.into(),
@@ -330,7 +447,11 @@ fn built_in() -> Vec<Template> {
         about: about.into(),
         why: why.into(),
         is_mine: false,
-        team: Lineup { lead, helpers },
+        team: Lineup {
+            lead,
+            helpers,
+            ..Lineup::default()
+        },
     };
     let lead = |model: &str| Seat::new("lead", "claude", model, "high", "");
     let own_version = "Design and build what people see. Make your own version; another designer makes one too.";
@@ -389,7 +510,7 @@ fn built_in() -> Vec<Template> {
 ///
 /// # Errors
 /// Returns an error if the store can't be read.
-pub fn templates(store: &PearlStore) -> Result<Vec<Template>> {
+pub fn templates(store: &PearlStore, models: &Models) -> Result<Vec<Template>> {
     let mut all: Vec<Template> = store
         .team_templates()?
         .into_iter()
@@ -405,13 +526,14 @@ pub fn templates(store: &PearlStore) -> Result<Vec<Template>> {
         })
         .collect();
     all.extend(built_in());
+    all.iter_mut().for_each(|t| t.team.pin(models));
     Ok(all)
 }
 
 /// # Errors
 /// Returns an error if there is no such template.
-pub fn template(store: &PearlStore, name: &str) -> Result<Lineup> {
-    let all = templates(store)?;
+pub fn template(store: &PearlStore, models: &Models, name: &str) -> Result<Lineup> {
+    let all = templates(store, models)?;
     match all.iter().find(|t| t.name == name) {
         Some(t) => Ok(t.team.clone()),
         None => bail!(
@@ -431,7 +553,14 @@ pub fn save_template(store: &PearlStore, name: &str, team: &Lineup) -> Result<()
     if built_in().iter().any(|t| t.name == name) {
         bail!("'{name}' comes with th. Choose another name");
     }
-    store.save_team_template(name, &serde_json::to_string(team)?)
+    // Where one project's agents work, and that they may trust it, is no
+    // matter of the next one's.
+    let team = Lineup {
+        dir: None,
+        trust: false,
+        ..team.clone()
+    };
+    store.save_team_template(name, &serde_json::to_string(&team)?)
 }
 
 // ── A project's own ───────────────────────────────────────────────────
@@ -449,10 +578,23 @@ pub fn of(store: &PearlStore, project: &str) -> Result<Option<Lineup>> {
 
 /// # Errors
 /// Returns an error if an agent runs this, or the team can't work here.
-pub async fn choose(store: &PearlStore, project: &Pearl, team: &Lineup) -> Result<()> {
+pub async fn choose(store: &PearlStore, project: &Pearl, team: Lineup) -> Result<Lineup> {
+    let team = settled(store, team).await?;
+    store.set_project_team(&project.id, &serde_json::to_string(&team)?)?;
+    Ok(team)
+}
+
+/// `team` with exact models and folder, if it can work here.
+///
+/// # Errors
+/// As [`choose`], which is the same for a project that exists.
+pub async fn settled(store: &PearlStore, mut team: Lineup) -> Result<Lineup> {
     require_person()?;
-    team.check(&models().await)?;
-    store.set_project_team(&project.id, &serde_json::to_string(team)?)
+    let models = models().await;
+    team.pin(&models);
+    team.check(&models)?;
+    team.settle_place(store.project_root())?;
+    Ok(team)
 }
 
 /// Choosing who may work on something is the person's approval, so an agent
@@ -525,7 +667,7 @@ pub async fn ask(store: &PearlStore, mail: &MailStore, project: &Pearl, role: &s
         );
     }
 
-    let name = seated(store, mail, project, seat).await?;
+    let name = seated(store, mail, project, &team, seat).await?;
     let open = if let Some(t) = open {
         t
     } else {
@@ -546,7 +688,8 @@ pub async fn ask(store: &PearlStore, mail: &MailStore, project: &Pearl, role: &s
 }
 
 /// The running agent for a seat: the one that had it, else a new one.
-async fn seated(store: &PearlStore, mail: &MailStore, project: &Pearl, seat: &Seat) -> Result<String> {
+async fn seated(store: &PearlStore, mail: &MailStore, project: &Pearl, team: &Lineup, seat: &Seat) -> Result<String> {
+    let engine = team.engine(seat);
     // On another model since: that is another agent.
     let runs_on = seat.runs_on();
     let had = store
@@ -554,12 +697,12 @@ async fn seated(store: &PearlStore, mail: &MailStore, project: &Pearl, seat: &Se
         .into_iter()
         .find(|(role, on, _)| *role == seat.role && *on == runs_on);
     let name = match had.map(|(_, _, agent)| agent) {
-        Some(n) if agent_session::bring_back(mail, &n, &seat.engine())? => n,
+        Some(n) if agent_session::bring_back(mail, &n, &engine)? => n,
         _ => {
             let taken = mail.list_agents()?.into_iter().map(|a| a.name).collect();
             let name = crate::board::agent_name(&format!("{} {}", seat.role, crate::board::without_key(&project.title)), &taken);
             let harness = agent_session::harness_of(&seat.on)?;
-            let started = agent_session::start_in_background(mail, &name, &harness, &seat.engine(), std::env::current_dir()?, crate::team::MEMBER_PROMPT)?;
+            let started = agent_session::start_in_background(mail, &name, &harness, &engine, team.place(store.project_root()), crate::team::MEMBER_PROMPT)?;
             store.set_seat_agent(&project.id, &seat.role, &runs_on, &name)?;
             agent_session::show_pane(&name, &started.tmux, false);
             name
@@ -588,7 +731,7 @@ mod tests {
                 .collect()
         };
         Models(BTreeMap::from([
-            ("claude".into(), list(&["opus", "sonnet", "haiku", "fable"], &EFFORTS)),
+            ("claude".into(), claude_models("")),
             ("codex".into(), list(&["gpt-6.3-astra"], &EFFORTS)),
             (
                 "antigravity".into(),
@@ -610,7 +753,19 @@ mod tests {
             ("codex", Some("gpt-6.3-astra"), Some("high"))
         );
         assert!(!s.job.is_empty());
-        assert_eq!(s.runs_on(), "Codex, gpt-6.3-astra at high effort");
+        assert_eq!(s.runs_on(), "Codex, GPT-6.3 Astra at high effort");
+        for (id, name) in [
+            ("claude-opus-5-6", "Opus 5.6"),
+            ("claude-opus-5", "Opus 5"),
+            ("claude-haiku-4-5-20251001", "Haiku 4.5"),
+            ("gemini-4-neon", "Gemini 4 Neon"),
+            ("gemini-helium", "Gemini Helium"),
+            ("gpt-6-sol", "GPT-6 Sol"),
+            ("opencode/kimi-k3", "opencode/kimi-k3"),
+            ("opus", "Opus"),
+        ] {
+            assert_eq!(model_name(id), name);
+        }
         let s = Seat::parse("x", "gemini").unwrap();
         assert_eq!((s.on.as_str(), s.model, s.effort), ("antigravity", None, None));
         assert_eq!(Seat::parse("x", "claude@max").unwrap().effort.as_deref(), Some("max"));
@@ -621,7 +776,9 @@ mod tests {
     fn every_built_in_template_works_with_all_harnesses() {
         let all = built_in();
         for t in &all {
-            t.team.check(&all_models()).unwrap_or_else(|e| panic!("{}: {e}", t.name));
+            let mut team = t.team.clone();
+            team.pin(&all_models());
+            team.check(&all_models()).unwrap_or_else(|e| panic!("{}: {e}", t.name));
             assert!(!t.about.is_empty() && !t.why.is_empty(), "{}", t.name);
             assert!(t.team.helpers.iter().all(|h| !h.job.is_empty()), "{}", t.name);
         }
@@ -632,7 +789,8 @@ mod tests {
     fn what_is_missing_is_named() {
         let mut m = all_models();
         m.0.remove("codex");
-        let t = named("build");
+        let mut t = named("build");
+        t.pin(&m);
         assert_eq!(t.missing(&m), ["Codex isn't installed"]);
         assert!(t.check(&m).is_err());
         m.0.insert("codex".into(), vec![]);
@@ -653,8 +811,10 @@ mod tests {
     #[test]
     fn helpers_need_names_of_their_own() {
         let with = |roles: &[&str]| {
-            let mut t = Lineup::default();
-            t.helpers = roles.iter().map(|r| Seat::parse(r, "claude").unwrap()).collect();
+            let t = Lineup {
+                helpers: roles.iter().map(|r| Seat::parse(r, "claude").unwrap()).collect(),
+                ..Lineup::default()
+            };
             t.check(&all_models())
         };
         assert!(with(&["design", "design-2"]).is_ok());
@@ -689,17 +849,77 @@ mod tests {
         save_template(&s, "Mine", &Lineup::default()).unwrap();
         assert!(save_template(&s, "design", &Lineup::default()).is_err());
         assert!(save_template(&s, "  ", &Lineup::default()).is_err());
-        let all = templates(&s).unwrap();
+        let trusting = Lineup {
+            dir: Some("/x".into()),
+            trust: true,
+            ..Lineup::default()
+        };
+        save_template(&s, "Mine", &trusting).unwrap();
+        let all = templates(&s, &all_models()).unwrap();
         assert!(all[0].is_mine && all[0].name == "Mine");
+        assert_eq!(all[0].team, Lineup::default(), "a template trusts no folder");
+        assert_eq!(all[1].team.lead.runs_on(), "Claude Code, Opus 5.6 at high effort", "exact, not just opus");
         assert_eq!(all.len(), built_in().len() + 1);
-        assert!(template(&s, "nope").unwrap_err().to_string().contains("solo"));
+        assert!(template(&s, &all_models(), "nope").unwrap_err().to_string().contains("solo"));
+    }
+
+    #[test]
+    fn claude_models_are_exact_and_the_newest_first() {
+        let ids = |s: &str| claude_models(s).into_iter().map(|m| m.id).collect::<Vec<_>>();
+        let cache = r#"{"additionalModelCostsCache":{"claude-opus-5":{},"claude-opus-4-8":{},"claude-opus-5-10":{},"claude-opus-5-6":{},"claude-haiku-4-5-20251001":{},"other":{}}}"#;
+        assert_eq!(
+            ids(cache),
+            [
+                "claude-opus-5-10",
+                "claude-opus-5-6",
+                "claude-opus-5",
+                "claude-fable-5-2",
+                "claude-sonnet-5-6",
+                "claude-haiku-4-5-20251001"
+            ]
+        );
+        assert_eq!(ids("not json").len(), 4);
+    }
+
+    #[test]
+    fn agents_start_in_the_chosen_folder_of_the_same_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap().join("repo");
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        std::fs::create_dir_all(root.join("../other")).unwrap();
+        let git = std::process::Command::new("git").arg("-C").arg(&root).args(["init", "-q"]).status().unwrap();
+        assert!(git.success());
+        let settle = |dir: &str, trust| {
+            let mut t = Lineup {
+                dir: Some(dir.into()),
+                trust,
+                ..Lineup::default()
+            };
+            t.settle_place(&root).map(|()| t)
+        };
+        let t = settle("app", true).unwrap();
+        assert_eq!(t.place(&root), root.join("app"));
+        assert!(t.engine(&t.lead).trust);
+        assert_eq!(settle(root.to_str().unwrap(), false).unwrap().dir, None, "the repo itself needs no entry");
+        assert_eq!(settle("", false).unwrap().place(&root), root);
+        for bad in ["../other", "nope", "~/no-such-folder"] {
+            assert!(settle(bad, false).is_err(), "{bad}");
+        }
+        let home = dirs_next::home_dir().unwrap().canonicalize().unwrap();
+        for wide in [Path::new("/"), &home, home.parent().unwrap()] {
+            let mut t = Lineup {
+                trust: true,
+                ..Lineup::default()
+            };
+            assert!(t.settle_place(wide).is_err(), "{}", wide.display());
+        }
     }
 
     #[test]
     fn a_leader_with_helpers_is_told_how_to_use_them() {
         let said = told_to_lead("th-1", &named("build").helpers);
         assert!(
-            said.contains("- build: Codex, gpt-6.3-astra at high effort.") && said.contains("th project ask th-1 <helper>"),
+            said.contains("- build: Codex, GPT-6.3 Astra at high effort.") && said.contains("th project ask th-1 <helper>"),
             "{said}"
         );
         assert!(told_to_lead("th-1", &[]).contains("th team start"));

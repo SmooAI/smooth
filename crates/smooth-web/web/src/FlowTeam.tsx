@@ -3,7 +3,21 @@
 
 import { useState } from 'react';
 
-import { changeSeat, effortsFor, harness, MAX_HELPERS, newHelper, runsOn, sameTeam, type Seat, type Team, type Teams, type Template } from './flow';
+import {
+    changeSeat,
+    effortsFor,
+    harness,
+    MAX_HELPERS,
+    modelName,
+    newHelper,
+    runsOn,
+    samePlace,
+    sameTeam,
+    type Seat,
+    type Team,
+    type Teams,
+    type Template,
+} from './flow';
 
 function SeatFields({ seat, teams, set, remove }: { seat: Seat; teams: Teams; set: (s: Seat) => void; remove?: () => void }) {
     const models = (teams.models[seat.on] ?? []).map((m) => m.id);
@@ -41,9 +55,11 @@ function SeatFields({ seat, teams, set, remove }: { seat: Seat; teams: Teams; se
                 Model
                 <select value={seat.model ?? ''} onChange={(e) => change({ model: e.target.value || null })}>
                     <option value="">Its default</option>
-                    {seat.model && !models.includes(seat.model) && <option>{seat.model}</option>}
+                    {seat.model && !models.includes(seat.model) && <option value={seat.model}>{modelName(seat.model)}</option>}
                     {models.map((m) => (
-                        <option key={m}>{m}</option>
+                        <option key={m} value={m} title={m}>
+                            {modelName(m)}
+                        </option>
                     ))}
                 </select>
             </label>
@@ -70,6 +86,52 @@ function SeatFields({ seat, teams, set, remove }: { seat: Seat; teams: Teams; se
                 </>
             )}
         </fieldset>
+    );
+}
+
+/** Where the agents start, and whether they may trust it. Off until the person says so. */
+export function PlaceFields(props: {
+    dir: string;
+    trust: boolean;
+    set: (p: { dir: string; trust: boolean }) => void;
+    folders?: string[];
+    placeholder?: string;
+    isFixed?: boolean;
+}) {
+    const { dir, trust, set, folders = [], placeholder, isFixed } = props;
+    return (
+        <>
+            <label>
+                Folder
+                <input
+                    list="flow-folders"
+                    required={!placeholder}
+                    placeholder={placeholder}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    value={dir}
+                    disabled={isFixed}
+                    // Trust was given for the folder that stood there.
+                    onChange={(e) => set({ dir: e.target.value, trust: false })}
+                />
+                <datalist id="flow-folders">
+                    {folders.map((f) => (
+                        <option key={f} value={f} />
+                    ))}
+                </datalist>
+            </label>
+            <label className="check">
+                <input type="checkbox" checked={trust} onChange={(e) => set({ dir, trust: e.target.checked })} />
+                <span>
+                    Let these agents trust this folder
+                    <small>
+                        They start without asking you first. Files in it, such as hooks and settings, can then run code on this computer. Only for code you
+                        trust.
+                    </small>
+                </span>
+            </label>
+        </>
     );
 }
 
@@ -131,6 +193,7 @@ export function Templates({ teams, picked, pick }: { teams: Teams; picked: Team;
 
 /** The team of a project that exists already. */
 export function TeamTab(props: {
+    root: string;
     team: Team;
     teams: Teams;
     seats: Record<string, string>;
@@ -155,6 +218,10 @@ export function TeamTab(props: {
                     </div>
                 ))}
                 {all.length === 1 && <p className="m none">No helpers. The leader works on its own.</p>}
+                <p className="m">
+                    They start in {props.team.dir ?? props.root}
+                    {props.team.trust && ' and may trust it'}.
+                </p>
                 <button className="alt" onClick={() => setDraft(props.team)}>
                     Change the team
                 </button>
@@ -169,6 +236,12 @@ export function TeamTab(props: {
     return (
         <div className="team">
             <TeamFields team={draft} teams={teams} set={setDraft} />
+            <PlaceFields
+                dir={draft.dir ?? ''}
+                trust={!!draft.trust}
+                placeholder={props.root}
+                set={({ dir, trust }) => setDraft({ ...draft, dir: dir || null, trust })}
+            />
             <p className="m">
                 {lead
                     ? `${lead} hears about new helpers when it next looks at the project. A new leader starts only when this one has stopped.`
@@ -177,7 +250,7 @@ export function TeamTab(props: {
             <div className="row">
                 <button
                     className="go"
-                    disabled={isBusy || sameTeam(draft, props.team)}
+                    disabled={isBusy || (sameTeam(draft, props.team) && samePlace(draft, props.team))}
                     onClick={() =>
                         void run(
                             () => props.save(draft),

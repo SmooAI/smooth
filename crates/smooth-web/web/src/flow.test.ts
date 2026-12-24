@@ -7,10 +7,12 @@ import {
     changeSeat,
     effortsFor,
     hashOf,
+    modelName,
     newHelper,
     placeFrom,
     projects,
     runsOn,
+    samePlace,
     sameTeam,
     short,
     stateOf,
@@ -158,10 +160,32 @@ test('new helpers get a name nobody has, and seats read as a sentence', () => {
     const team = { lead: seat({ role: 'lead' }), helpers: [] as Seat[] };
     for (let i = 0; i < 5; i++) team.helpers.push(newHelper(team, 'claude'));
     assert.equal(new Set(team.helpers.map((h) => h.role)).size, 5);
-    assert.equal(runsOn(seat()), 'Claude Code, opus at max effort');
+    assert.equal(runsOn(seat()), 'Claude Code, Opus at max effort');
     assert.equal(runsOn(seat({ model: null, effort: null })), 'Claude Code');
     assert.ok(sameTeam(team, structuredClone(team)));
     assert.ok(!sameTeam(team, { ...team, helpers: [] }));
+});
+
+test('models go by their exact names', () => {
+    // The same list as in project_team.rs.
+    for (const [id, name] of [
+        ['claude-opus-5-6', 'Opus 5.6'],
+        ['claude-opus-5', 'Opus 5'],
+        ['claude-haiku-4-5-20251001', 'Haiku 4.5'],
+        ['gemini-4-neon', 'Gemini 4 Neon'],
+        ['gemini-helium', 'Gemini Helium'],
+        ['gpt-6-sol', 'GPT-6 Sol'],
+        ['gpt-6.3-astra', 'GPT-6.3 Astra'],
+        ['opencode/kimi-k3', 'opencode/kimi-k3'],
+    ])
+        assert.equal(modelName(id), name);
+});
+
+test('a changed folder or trust is a change to save', () => {
+    const team = { lead: seat({ role: 'lead' }), helpers: [] };
+    assert.ok(samePlace(team, { ...team, dir: null, trust: false }));
+    assert.ok(!samePlace(team, { ...team, dir: '/x' }));
+    assert.ok(!samePlace(team, { ...team, trust: true }));
 });
 
 test('a helper between two tasks is still on its project', () => {

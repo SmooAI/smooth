@@ -30,7 +30,7 @@ import {
     type Teams,
     type Who,
 } from './flow';
-import { TeamFields, Templates, TeamTab } from './FlowTeam';
+import { PlaceFields, TeamFields, Templates, TeamTab } from './FlowTeam';
 import { board, usePolled, useTeams } from './useBoard';
 
 const FlowTerminal = lazy(() => import('./FlowTerminal'));
@@ -600,6 +600,7 @@ function Aside(props: { project: Project; story: Story | null; harnesses: string
             {tab === 'Team' &&
                 (story && teams ? (
                     <TeamTab
+                        root={repo.root}
                         team={story.team ?? ALONE}
                         teams={teams}
                         seats={story.seats}
@@ -687,10 +688,12 @@ function AgentPage({ who, overview, act }: { who: Who; overview: Overview; act: 
 
 function NewProject({ overview, act, go }: { overview: Overview; act: Act; go: (p: Place) => void }) {
     const [title, setTitle] = useState('');
-    const [root, setRoot] = useState(() => localStorage.getItem('flow.repo') ?? projects(overview)[0]?.repo.root ?? '');
-    const [made, setMade] = useState('');
-    const repo = overview.repos.find((r) => r.root === root) ?? overview.repos[0];
-    const { teams, error: noTeams } = useTeams(repo?.root ?? null);
+    const [place, setPlace] = useState(() => ({
+        dir: localStorage.getItem('flow.folder') ?? projects(overview)[0]?.repo.root ?? overview.repos[0]?.root ?? '',
+        trust: false,
+    }));
+    const [made, setMade] = useState<{ id: string; root: string } | null>(null);
+    const { teams, error: noTeams } = useTeams(overview.repos[0]?.root ?? '');
     const [chosen, setTeam] = useState<Team | null>(null);
     const team = chosen ?? teams?.templates.find((t) => !t.is_mine && !t.missing.length)?.team ?? ALONE;
     const [goal, setGoal] = useState('');
@@ -702,17 +705,18 @@ function NewProject({ overview, act, go }: { overview: Overview; act: Act; go: (
         try {
             // Trying again after a failed start must not make a second project,
             // and the team may be what has to change.
-            if (made && !(await act('/team', { root: repo.root, id: made, team }))) return setBusy(false);
-            const id = made || (await board<{ id: string }>('/create', { root: repo.root, title: title.trim(), about: goal.trim(), team })).id;
-            setMade(id);
-            localStorage.setItem('flow.repo', repo.root);
-            if (await act('/start', { root: repo.root, id, said: goal.trim() })) go({ at: 'card', root: repo.root, id });
+            const dir = place.dir.trim();
+            const theirs = { ...team, dir, trust: place.trust };
+            if (made && !(await act('/team', { ...made, team: theirs }))) return setBusy(false);
+            const p = made ?? (await board<{ id: string; root: string }>('/create', { root: dir, title: title.trim(), about: goal.trim(), team: theirs }));
+            setMade(p);
+            localStorage.setItem('flow.folder', dir);
+            if (await act('/start', { ...p, said: goal.trim() })) go({ at: 'card', ...p });
         } catch (e) {
             setError((e as Error).message);
         }
         setBusy(false);
     };
-    if (!repo) return <p className="page">No repo has pearls yet. Run th pearls init in one.</p>;
     return (
         <form
             className="page new-project"
@@ -743,18 +747,7 @@ function NewProject({ overview, act, go }: { overview: Overview; act: Act; go: (
                 What should it achieve?
                 <textarea required rows={5} value={goal} onChange={(e) => setGoal(e.target.value)} />
             </label>
-            <div className="row">
-                <label>
-                    Repo
-                    <select value={repo.root} disabled={!!made} onChange={(e) => setRoot(e.target.value)}>
-                        {overview.repos.map((r) => (
-                            <option key={r.root} value={r.root}>
-                                {r.project}
-                            </option>
-                        ))}
-                    </select>
-                </label>
-            </div>
+            <PlaceFields dir={place.dir} trust={place.trust} set={setPlace} folders={overview.repos.map((r) => r.root)} isFixed={!!made} />
             <h2>Who works on it</h2>
             <p className="m">
                 The leader gives helpers work when it needs them. Picking them here is your permission for that; a helper costs nothing until then.
@@ -771,7 +764,7 @@ function NewProject({ overview, act, go }: { overview: Overview; act: Act; go: (
                 <p className="m">{noTeams || 'Asking which models there are…'}</p>
             )}
             {error && <p className="notice bad">{error}</p>}
-            <button className="go" disabled={isBusy || !title.trim() || !goal.trim() || !teams}>
+            <button className="go" disabled={isBusy || !title.trim() || !goal.trim() || !place.dir.trim() || !teams}>
                 {isBusy ? 'Starting…' : 'Start'}
             </button>
         </form>

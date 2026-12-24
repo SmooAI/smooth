@@ -55,6 +55,8 @@ pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub struct Engine {
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The person said that agents may trust the folder this one starts in.
+    pub trust: bool,
 }
 
 impl Engine {
@@ -70,6 +72,19 @@ impl Engine {
             Some(_) if on == "opencode" => bail!("OpenCode can't be told an effort. Leave it out"),
             Some(e) if !EFFORTS.contains(&e.as_str()) => bail!("no effort '{e}'. Choose {}", EFFORTS.join(", ")),
             _ => Ok(()),
+        }
+    }
+
+    /// Say that the person trusts `dir`, for this run only. Claude Code has no
+    /// option for it: see [`answer_trust`]. `OpenCode` never asks.
+    fn trust_args(&self, on: &str, dir: &Path) -> Vec<String> {
+        let dir = dir.display().to_string();
+        match on {
+            _ if !self.trust => vec![],
+            // A path has dots, which would split a dotted key.
+            "codex" => vec!["-c".into(), format!("projects={{{}={{trust_level=\"trusted\"}}}}", serde_json::json!(dir))],
+            "antigravity" => vec!["--settings".into(), serde_json::json!({ "trustedWorkspaces": [dir] }).to_string()],
+            _ => vec![],
         }
     }
 
@@ -172,7 +187,7 @@ pub struct Started {
 
 pub fn start_in_background(store: &MailStore, name: &str, harness: &Manifest, engine: &Engine, dir: PathBuf, prompt: &str) -> Result<Started> {
     let tmux = tmux_name(name);
-    let (launch, session) = prepare(store, name, harness, engine, dir, prompt, Some(&tmux))?;
+    let (launch, session) = prepare(store, name, harness, engine, dir.clone(), prompt, Some(&tmux))?;
     if let Err(e) = launch.in_tmux(&tmux) {
         // Nothing runs under this name, so don't leave it taken.
         if let Some(id) = &session {
@@ -180,6 +195,9 @@ pub fn start_in_background(store: &MailStore, name: &str, harness: &Manifest, en
             let _ = std::fs::remove_file(session_state_dir().join(id));
         }
         return Err(e);
+    }
+    if engine.trust && harness.name == "claude" {
+        answer_trust(&tmux, &dir);
     }
     Ok(Started {
         tmux,
@@ -222,6 +240,7 @@ fn prepare(
         },
     );
     argv.splice(0..0, engine.effort_args(&harness.name));
+    argv.splice(0..0, engine.trust_args(&harness.name, &dir));
     let mut token = None;
     if let Some(id) = &session {
         if harness.name == "opencode" {
@@ -309,6 +328,7 @@ fn reopening(harness: &Manifest, engine: &Engine, dir: PathBuf, session: &str) -
     };
     let mut argv = render_argv(&harness.resume.argv, &vars);
     argv.extend(engine.resume_args(&harness.name));
+    argv.extend(engine.trust_args(&harness.name, &dir));
     Ok(Launch {
         dir,
         program: installed(harness)?,
@@ -347,7 +367,10 @@ pub fn bring_back(store: &MailStore, name: &str, engine: &Engine) -> Result<bool
     }
     let Ok(dir) = folder(&dirs, &agent, &session) else { return Ok(false) };
     let harness = harness_of(&agent.harness)?;
-    let tmux = reopen(store, &dirs, &agent, &session, &harness, reopening(&harness, engine, dir, &session)?)?;
+    let tmux = reopen(store, &dirs, &agent, &session, &harness, reopening(&harness, engine, dir.clone(), &session)?)?;
+    if engine.trust && harness.name == "claude" {
+        answer_trust(&tmux, &dir);
+    }
     show_pane(name, &tmux, false);
     Ok(true)
 }
@@ -613,6 +636,40 @@ pub async fn show_terminal(agent: &str) -> Result<()> {
     Err(attach(&name))
 }
 
+/// The person said that agents may trust `dir`, so answer Claude Code's question
+/// about it. Gives up quietly: then the question is there for the person.
+fn answer_trust(tmux_name: &str, dir: &Path) {
+    let pane = format!("={tmux_name}:");
+    for _ in 0..60 {
+        let Ok(o) = tmux().args(["capture-pane", "-p", "-t", &pane]).output() else {
+            return;
+        };
+        let screen = String::from_utf8_lossy(&o.stdout).into_owned();
+        let key = trust_key(&screen, dir);
+        if let Some(key) = key {
+            let _ = tmux().args(["send-keys", "-t", &pane, key]).output();
+        }
+        let has_prompt = || !screen.contains("Trust this folder?") && screen.lines().any(|l| l.starts_with('❯'));
+        if !o.status.success() || key == Some("Enter") || has_prompt() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+}
+
+/// The next key towards "Yes" on Claude Code's trust question. Only for exactly
+/// this folder, and Enter only once "Yes" is the line that is selected.
+fn trust_key(screen: &str, dir: &Path) -> Option<&'static str> {
+    let mut lines = screen.lines().map(str::trim).skip_while(|l| *l != "Trust this folder?").skip(1);
+    // A long path is broken over several lines.
+    let asked: String = lines.by_ref().take_while(|l| !l.starts_with("Files here")).collect();
+    if Path::new(&asked) != dir {
+        return None;
+    }
+    let yes = lines.find(|l| l.ends_with("Yes, I trust this folder"))?;
+    Some(if yes.starts_with('❯') { "Enter" } else { "Down" })
+}
+
 /// This background session has stopped at a permission question.
 pub fn is_asking(session: &str) -> bool {
     let Some(name) = terminal_name(session) else {
@@ -865,6 +922,7 @@ mod tests {
         let e = Engine {
             model: Some("m".into()),
             effort: Some("high".into()),
+            trust: false,
         };
         assert_eq!(e.effort_args("claude"), ["--effort", "high"]);
         assert_eq!(e.effort_args("antigravity"), ["--effort", "high"]);
@@ -875,6 +933,7 @@ mod tests {
         let with = |model: &str, effort: Option<&str>| Engine {
             model: Some(model.into()),
             effort: effort.map(Into::into),
+            trust: false,
         };
         assert!(with("opencode/kimi-k3.1", None).check("opencode").is_ok());
         assert!(with("claude-opus-5-6[1m]", None).check("claude").is_ok());
@@ -887,6 +946,35 @@ mod tests {
         ] {
             assert!(bad.check("claude").is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_folder_is_trusted_only_when_the_person_said_so() {
+        let dir = Path::new("/a b/c.d");
+        for on in ["claude", "codex", "antigravity", "opencode"] {
+            assert!(Engine::default().trust_args(on, dir).is_empty(), "{on}");
+        }
+        let e = Engine {
+            trust: true,
+            ..Engine::default()
+        };
+        assert_eq!(e.trust_args("codex", dir), ["-c", r#"projects={"/a b/c.d"={trust_level="trusted"}}"#]);
+        assert_eq!(e.trust_args("antigravity", dir), ["--settings", r#"{"trustedWorkspaces":["/a b/c.d"]}"#]);
+        assert!(e.trust_args("claude", dir).is_empty());
+    }
+
+    #[test]
+    fn the_trust_question_is_answered_for_that_folder_alone() {
+        let ask = |path: &str, no: &str, yes: &str| {
+            format!("────\n Trust this folder?\n {path}\n Files here can run code without asking. Learn more\n {no} No, exit\n {yes} Yes, I trust this folder\n enter to confirm · esc to cancel\n")
+        };
+        let dir = Path::new("/work/app");
+        assert_eq!(trust_key(&ask("/work/app", "❯", " "), dir), Some("Down"));
+        assert_eq!(trust_key(&ask("/work/app", " ", "❯"), dir), Some("Enter"));
+        assert_eq!(trust_key(&ask("/work/\n app", " ", "❯"), dir), Some("Enter"), "a broken line");
+        assert_eq!(trust_key(&ask("/work", " ", "❯"), dir), None, "the folder above it");
+        assert_eq!(trust_key(&ask("/work/app/x", " ", "❯"), dir), None);
+        assert_eq!(trust_key("❯ Run rm -rf?\n  Yes, I trust this folder", dir), None);
     }
 
     #[test]

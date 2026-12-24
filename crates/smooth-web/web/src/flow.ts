@@ -67,6 +67,10 @@ export interface Seat {
 export interface Team {
     lead: Seat;
     helpers: Seat[];
+    /** The folder they all start in. Without one, the repo itself. */
+    dir?: string | null;
+    /** They may trust that folder, so that no harness stops to ask. */
+    trust?: boolean;
 }
 
 export interface Template {
@@ -110,11 +114,30 @@ export function newHelper(team: Team, on: string): Seat {
     return { role, on, model: null, effort: null, job: '' };
 }
 
-/** "Codex, gpt-6.3-astra at high effort" */
-export const runsOn = (s: Seat) => `${harness(s.on)}${s.model ? `, ${s.model}` : ''}${s.effort ? ` at ${s.effort} effort` : ''}`;
+/** `claude-opus-5-6` is Opus 5.6. `th` has the same in `project_team.rs`. */
+export function modelName(id: string): string {
+    if (id.includes('/')) return id;
+    const isNumber = (w: string) => /^\d/.test(w);
+    let out = '';
+    let was = '';
+    // A date at the end says which build it is, not which model.
+    for (const w of id
+        .replace(/^claude-/, '')
+        .split('-')
+        .filter((x) => x.length < 8 || !isNumber(x))) {
+        const sep = !out ? '' : out === 'GPT' ? '-' : isNumber(was) && isNumber(w) ? '.' : ' ';
+        out += sep + (w === 'gpt' ? 'GPT' : w.charAt(0).toUpperCase() + w.slice(1));
+        was = w;
+    }
+    return out;
+}
+
+/** "Codex, GPT-6.3 Astra at high effort" */
+export const runsOn = (s: Seat) => `${harness(s.on)}${s.model ? `, ${modelName(s.model)}` : ''}${s.effort ? ` at ${s.effort} effort` : ''}`;
 
 export const sameTeam = (a: Team, b: Team) =>
     JSON.stringify([a.lead, a.helpers].flat().map(plainSeat)) === JSON.stringify([b.lead, b.helpers].flat().map(plainSeat));
+export const samePlace = (a: Team, b: Team) => (a.dir ?? '') === (b.dir ?? '') && !!a.trust === !!b.trust;
 const plainSeat = (s: Seat) => [s.role, s.on, s.model, s.effort, s.job];
 
 /** What is on screen; kept in the address so a reload or a link comes back to it. */

@@ -11,13 +11,18 @@ you make a project, later in its **Team** tab. In a terminal:
 ```bash
 th project templates                          # the templates, and why each one
 th project team th-123 --template design      # use one
-th project team th-123 --lead claude:opus@high --helper build=codex:gpt-6.3-astra
+th project team th-123 --lead claude:claude-opus-5-6@high --helper build=codex:gpt-6.3-astra
 th project team th-123 --save-as "My team"    # keep it as a template of your own
+th project team th-123 --dir apps/web --trust # where they start, see below
 th project start th-123                       # the chosen leader starts
 ```
 
 An agent is written `harness`, `harness:model` or `harness:model@effort`. `th` checks
 it against the models that the harness on this computer offers.
+
+**Models are exact versions.** `claude:opus` is a short way to type the newest one
+here, and is saved as that version, for example `claude-opus-5-6`. A project keeps
+its model when a newer one comes out. The built-in templates always offer the newest.
 
 - **Choosing a helper is your approval** for the leader to give it work, so only
   you can do it, not an agent ([ADR-017](../Decisions/ADR-017-teams-one-approval.md)).
@@ -26,6 +31,29 @@ it against the models that the harness on this computer offers.
 - At most five helpers. More bring little and cost a lot, see below.
 - New helpers count at once. A new leader takes over when the current one has stopped.
 - OpenCode has no effort setting; Codex and Antigravity have fewer steps than Claude.
+
+## Where they work, and trust
+
+Every agent of a project starts in its folder: the repo, or a folder or worktree of
+it that you choose. In the web app a new project can go in any folder, also one that
+`th` has not seen before.
+
+Claude Code, Codex and Antigravity ask whether you trust a folder before they work
+in it. An agent in the background would wait there until you open it. With **Let
+these agents trust this folder** (`--trust`) you answer that once for the project:
+
+| Harness     | How `th` passes it on                                                          |
+| ----------- | ------------------------------------------------------------------------------ |
+| Codex       | an option for that run; its settings stay as they are                          |
+| Antigravity | an option for that run; its settings stay as they are                          |
+| Claude Code | has no option, so `th` picks "Yes" on its question; Claude Code remembers that |
+| OpenCode    | does not ask                                                                   |
+
+It is off until you choose it, only you can, and it ends when you choose another
+folder. `th` answers Claude Code only when the question names exactly that folder.
+Your home folder, or one above it, can't be trusted this way. Trusting a folder means
+that files in it, such as hooks and settings, can run code on this computer. It does
+not change what an agent asks permission for afterwards.
 
 ## Why these templates
 

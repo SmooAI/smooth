@@ -481,13 +481,29 @@
     margin-bottom: 16px;
     max-width: 640px;
 }
-.flow .new-project .row {
-    gap: 18px;
-    margin-bottom: 20px;
+.flow .new-project > label.check,
+.flow .check {
+    display: flex;
+    align-items: start;
+    gap: 10px;
+    max-width: 640px;
+    margin-bottom: 16px;
 }
-.flow .new-project .row label {
+.flow .check input {
+    width: 18px;
+    height: 18px;
+    min-height: 0;
+    flex: none;
+    margin: 2px 0 0;
+}
+.flow .check small {
+    display: block;
+}
+.flow .team > label:not(.check) {
     display: grid;
     gap: 5px;
+    margin: 16px 0;
+    max-width: 640px;
 }
 
 .flow .templates {

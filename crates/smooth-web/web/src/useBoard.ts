@@ -25,13 +25,14 @@ export function terminalUrl(agent: string, cols: number, rows: number): string {
 }
 
 /** Models and templates for one repo. They hardly change, so they are read once. */
+/** Models and templates. `root` is '' while the board has no repo yet. */
 export function useTeams(root: string | null) {
     const [teams, setTeams] = useState<Teams | null>(null);
     const [error, setError] = useState('');
     const reload = useCallback(async () => {
         if (root === null) return;
         try {
-            setTeams(await board<Teams>(`/teams?${new URLSearchParams({ root })}`));
+            setTeams(await board<Teams>(`/teams?${new URLSearchParams(root ? { root } : {})}`));
             setError('');
         } catch (e) {
             setError((e as Error).message);

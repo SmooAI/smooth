@@ -80,6 +80,23 @@ impl BoardState {
         Err(failure(StatusCode::NOT_FOUND, "no such repo on the board"))
     }
 
+    /// A folder the person named for a new project. Any folder will do: they can
+    /// type in the agents' terminals as well.
+    fn folder(named: &str) -> Result<String, Failure> {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let path = match named.trim().strip_prefix('~') {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
+            _ => named.trim().to_string(),
+        };
+        if path.starts_with('/') && std::path::Path::new(&path).is_dir() {
+            return Ok(path);
+        }
+        Err(failure(
+            StatusCode::BAD_REQUEST,
+            "There is no such folder. Write its whole path, or start with ~/",
+        ))
+    }
+
     async fn run(&self, dir: Option<&str>, args: &[&str]) -> Result<Value, Failure> {
         let Some((bin, first)) = self.argv.as_deref().and_then(<[OsString]>::split_first) else {
             return Err(failure(
@@ -228,17 +245,22 @@ async fn create(State(st): State<BoardState>, Json(b): Json<CreateBody>) -> Resu
     let mut args = vec!["create", &about];
     args.extend(team.as_deref());
     args.extend(["--", &b.title]);
-    st.act(&b.root, &args).await
+    let made = st.run(Some(&BoardState::folder(&b.root)?), &args).await?;
+    *st.overview.lock().await = None;
+    Ok(Json(made))
 }
 
 #[derive(Deserialize)]
 struct RepoQuery {
-    root: String,
+    /// Left out while the board has no repo yet.
+    root: Option<String>,
 }
 
 async fn teams(State(st): State<BoardState>, Query(q): Query<RepoQuery>) -> Result<Json<Value>, Failure> {
-    st.repo(&q.root).await?;
-    st.run(Some(&q.root), &["teams"]).await.map(Json)
+    if let Some(root) = &q.root {
+        st.repo(root).await?;
+    }
+    st.run(q.root.as_deref(), &["teams"]).await.map(Json)
 }
 
 #[derive(Deserialize)]
@@ -446,6 +468,17 @@ mod tests {
         let body = json!({ "root": root, "id": "th-1", "said": "go", "on": "claude" });
         let (status, said) = ask(app(root), "POST", "/api/board/start", "tok", body).await;
         assert_eq!((status, &said["error"]), (StatusCode::BAD_REQUEST, &json!("bob is on it already")));
+    }
+
+    #[test]
+    fn a_new_project_can_go_in_any_folder_there_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_str().unwrap();
+        assert_eq!(BoardState::folder(&format!(" {dir} ")).ok().as_deref(), Some(dir));
+        assert_eq!(BoardState::folder("~").ok(), std::env::var("HOME").ok());
+        for bad in ["", "relative", "/no/such/folder", "~nobody"] {
+            assert!(BoardState::folder(bad).is_err(), "{bad}");
+        }
     }
 
     #[tokio::test]
