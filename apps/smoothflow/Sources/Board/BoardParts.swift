@@ -309,7 +309,17 @@ struct StoryLog<Tail: View>: View {
     let lines: [Story.Line]?
     @ViewBuilder var tail: Tail
 
+    private static var end: String { "end" }
+
     var body: some View {
+        ScrollViewReader { reader in
+            log
+                // The anchor holds the bottom only until something longer arrives.
+                .onChange(of: lines?.last?.id) { withAnimation(.easeOut(duration: 0.15)) { reader.scrollTo(Self.end, anchor: .bottom) } }
+        }
+    }
+
+    private var log: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Space.md) {
                 if lines == nil {
@@ -351,6 +361,7 @@ struct StoryLog<Tail: View>: View {
                     }
                 }
                 tail
+                Color.clear.frame(height: 1).id(Self.end)
             }
             .padding(Theme.Space.lg)
             .frame(maxWidth: .infinity, alignment: .leading)

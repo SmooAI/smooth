@@ -86,7 +86,21 @@ enum Theme {
     static let teal = dynamic(dark: rgb(0x00A6A6), light: rgb(0x0E8C93))
     static let blue = dynamic(dark: rgb(0x2E62E6), light: rgb(0x1E4EC7))
 
-    // MARK: - Light terminal palette
+    // MARK: - Terminal palettes
+
+    /// The dark counterpart of `terminalLight`, on the dark `ground`.
+    static let terminalDark = TerminalPalette(
+        background: "#161412",
+        foreground: "#EFEAE2",
+        cursor: "#DB5F40",
+        cursorText: "#161412",
+        selectionBackground: "#3D352E",
+        selectionForeground: "#EFEAE2",
+        palette: [
+            "#3A332D", "#E5686B", "#58C08A", "#E0B25A", "#7C9FF0", "#C98BD0", "#4FB9BC", "#CFC7BB",
+            "#857C72", "#F08484", "#7AD3A3", "#F0C878", "#9DB8F6", "#DBA6E0", "#78CFD1", "#F7F3EC",
+        ]
+    )
 
     /// Light-mode terminal colours matched to the warm alabaster `ground` (#F5F2EC)
     /// and warm `ink` (#1F1B18). All 16 ANSI colours are tuned for clear contrast

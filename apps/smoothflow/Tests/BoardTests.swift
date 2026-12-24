@@ -18,6 +18,12 @@ final class BoardTests: XCTestCase {
 
     private func shown(_ t: SurfaceTab) -> [String] { t.panes.compactMap { t.board?.agents[$0] } }
 
+    func testTheFooterCountsTheProjectsAgentsToo() {
+        let agents = [agent("a"), agent("b", asks: true), agent("gone", live: false), agent("in a session", terminal: false)]
+        XCTAssertEqual(Running.words((1, 0, 0, 2), agents: agents), "1 needs you · 2 working · 2 idle")
+        XCTAssertEqual(Running.words((0, 0, 0, 0), agents: []), "Nothing running")
+    }
+
     // MARK: the board
 
     func testDecodesWhatThePageGets() throws {

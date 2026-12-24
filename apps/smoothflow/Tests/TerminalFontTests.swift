@@ -89,4 +89,21 @@ final class TerminalFontTests: XCTestCase {
         d.set(400.0, forKey: TerminalSettings.sizeKey)
         XCTAssertNil(TerminalSettings.load(d).size, "an out-of-range size is ignored")
     }
+
+    // MARK: colours
+
+    func testTheUsersColorsWin() {
+        XCTAssertTrue(TerminalFont.picksColors(in: "font-size = 12\ntheme = light:Day,dark:Night"))
+        XCTAssertTrue(TerminalFont.picksColors(in: "palette = 0=#000000"))
+        XCTAssertFalse(TerminalFont.picksColors(in: "# theme = Night\ntheme =\nbackground-opacity = 0.9"))
+    }
+
+    func testBothPalettesAreComplete() {
+        for p in [Theme.terminalDark, Theme.terminalLight] {
+            let lines = TerminalFont.colorOverrides(p).split(separator: "\n")
+            XCTAssertEqual(lines.count, 22)
+            XCTAssertTrue(lines.contains("palette = 15=\(p.palette[15])"))
+            XCTAssertTrue(lines.allSatisfy { $0.range(of: "#[0-9A-F]{6}$", options: .regularExpression) != nil })
+        }
+    }
 }

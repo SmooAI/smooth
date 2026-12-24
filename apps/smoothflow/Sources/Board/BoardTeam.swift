@@ -78,9 +78,10 @@ struct SeatFields: View {
             Text(name)
                 .font(Theme.TextStyle.caption)
                 .foregroundStyle(Color(Theme.muted))
+                .fixedSize()
             Picker(name, selection: value, content: options)
                 .labelsHidden()
-                .frame(width: 240, alignment: .leading)
+                .frame(maxWidth: 240, alignment: .leading)
         }
     }
 

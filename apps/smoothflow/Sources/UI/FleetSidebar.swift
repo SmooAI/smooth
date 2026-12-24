@@ -55,7 +55,7 @@ struct FleetSidebar: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             HStack(spacing: Theme.Space.xs) {
-                Text("FLEET · \(store.order.count) sessions")
+                Text(store.order.isEmpty ? "FLEET" : "FLEET · \(counted(store.order.count, "session"))")
                     .font(Theme.TextStyle.sectionHeader)
                     .tracking(0.6)
                     .foregroundStyle(Color(Theme.faint))
@@ -104,8 +104,7 @@ struct FleetSidebar: View {
     }
 
     private var footer: some View {
-        let c = store.counts
-        return VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
             HStack(spacing: Theme.Space.xs) {
                 Circle().fill(Color(connectionDotColor)).frame(width: 7, height: 7)
                 Text(connectionText)
@@ -114,10 +113,7 @@ struct FleetSidebar: View {
                     .lineLimit(1)
                     .accessibilityIdentifier("sidebar.connection")
             }
-            Text("\(c.working) working · \(c.needsYou) need you · \(c.done) done · \(c.idle) idle")
-                .font(Theme.TextStyle.micro)
-                .monospacedDigit()
-                .foregroundStyle(Color(Theme.faint))
+            Running(store: store, board: app.board)
         }
         .padding(.horizontal, Theme.Space.md)
         .padding(.vertical, Theme.Space.sm + 2)
@@ -252,5 +248,30 @@ private struct FleetSessionRow: View {
         }
         // No identifier on the row itself: SwiftUI would stamp it onto both Texts,
         // hiding sidebar.title.* / sidebar.state.* from XCUITest.
+    }
+}
+
+/// What everything here is doing, sessions and the projects' agents together.
+struct Running: View {
+    @ObservedObject var store: FlowStore
+    @ObservedObject var board: BoardStore
+
+    var body: some View {
+        Text(Self.words(store.counts, agents: board.board?.agents ?? []))
+            .font(Theme.TextStyle.micro)
+            .monospacedDigit()
+            .foregroundStyle(Color(Theme.faint))
+            .accessibilityIdentifier("sidebar.running")
+    }
+
+    /// Only agents `th` runs in the background: the others may be a session
+    /// that is counted already.
+    static func words(_ c: (working: Int, needsYou: Int, done: Int, idle: Int), agents: [Agent]) -> String {
+        let own = agents.filter { $0.isLive && $0.hasTerminal }
+        let asking = own.filter(\.needsYou).count
+        let working = own.filter { $0.isWorking && !$0.needsYou }.count
+        let all = [(c.needsYou + asking, "need you"), (c.working + working, "working"), (c.idle + own.count - asking - working, "idle"), (c.done, "done")]
+        let said = all.filter { $0.0 > 0 }.map { n, what in "\(n) \(n == 1 && what == "need you" ? "needs you" : what)" }
+        return said.isEmpty ? "Nothing running" : said.joined(separator: " · ")
     }
 }

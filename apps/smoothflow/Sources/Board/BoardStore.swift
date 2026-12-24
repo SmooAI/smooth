@@ -61,7 +61,8 @@ final class BoardStore: ObservableObject {
     func follow(_ key: Stories.Key?) async {
         guard let key else { return }
         while !Task.isCancelled {
-            if isVisible() { await read(key) }
+            // Once even when the window is covered, or it is empty when it comes back.
+            if isVisible() || stories.known[key] == nil { await read(key) }
             try? await Task.sleep(for: .seconds(3))
         }
     }

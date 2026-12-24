@@ -72,16 +72,35 @@ final class GhosttyRuntime {
         }
         rt.close_surface_cb = { _, _ in }
         app = ghostty_app_new(&rt, cfg)
+        if let app { ghostty_app_set_color_scheme(app, Self.isDark ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT) }
+        appearance = NSApp?.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.appearanceChanged() }
+        }
     }
 
-    /// The user's own ~/.config/ghostty config applies (theme, and their font
-    /// if they set one), then our overrides: no shell integration (no PTY of
+    private var appearance: NSKeyValueObservation?
+    private var wasDark = GhosttyRuntime.isDark
+
+    private static var isDark: Bool { NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) != .aqua }
+
+    /// Light or dark: our own colours change with the config, a user's
+    /// `theme = light:…,dark:…` with the colour scheme.
+    private func appearanceChanged() {
+        guard let app, wasDark != Self.isDark else { return }
+        wasDark = Self.isDark
+        ghostty_app_set_color_scheme(app, wasDark ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT)
+        reloadConfig()
+    }
+
+    /// The user's own ~/.config/ghostty config applies (their colours and font
+    /// if they set any, else the app's), then our overrides: no shell integration (no PTY of
     /// ours to integrate with), padding, and the terminal font (th-bcd819 —
     /// see `TerminalFont` for the precedence).
     private static func buildConfig() -> ghostty_config_t? {
         guard let cfg = ghostty_config_new() else { return nil }
         ghostty_config_load_default_files(cfg)
-        let overrides = baseOverrides + TerminalFont.overrides(settings: TerminalSettings.load(), userKeys: TerminalFont.readUserConfigKeys())
+        let colors = TerminalFont.userPicksColors() ? "" : TerminalFont.colorOverrides(isDark ? Theme.terminalDark : Theme.terminalLight)
+        let overrides = baseOverrides + colors + TerminalFont.overrides(settings: TerminalSettings.load(), userKeys: TerminalFont.readUserConfigKeys())
         overrides.withCString { ov in "smoothflow".withCString { src in ghostty_config_load_string(cfg, ov, UInt(overrides.utf8.count), src) } }
         ghostty_config_finalize(cfg)
         return cfg
