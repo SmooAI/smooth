@@ -1,0 +1,37 @@
+{
+    "smooth-flow": {
+        "SessionStart": [
+            {
+                "type": "command",
+                "command": "th flow hook antigravity SessionStart || echo '{}'",
+                "timeout": 5
+            }
+        ],
+        "PreInvocation": [
+            {
+                "type": "command",
+                "command": "th flow hook antigravity PreInvocation || echo '{}'",
+                "timeout": 5
+            }
+        ],
+        "Stop": [
+            {
+                "type": "command",
+                "command": "th flow hook antigravity Stop || echo '{}'",
+                "timeout": 5
+            }
+        ],
+        "PreToolUse": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "th flow hook antigravity PreToolUse || echo '{}'",
+                        "timeout": 5
+                    }
+                ]
+            }
+        ]
+    }
+}

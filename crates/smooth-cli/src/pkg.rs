@@ -13,7 +13,8 @@
 //! | codex | `skills/` → `~/.codex/skills/`, `.mcp.json` → `[mcp_servers.*]`, `harness/codex/config.toml` key-merged into `~/.codex/config.toml`, `harness/codex/hooks.json` key-merged into `~/.codex/hooks.json` (Codex ≥ 0.153 reads Claude-style hooks), `rules/` → a managed section in `~/.codex/AGENTS.md` |
 //! | opencode | `skills/` → `~/.opencode/skills/`, `.mcp.json` → `mcp.*`, `harness/opencode/plugin.js` → `~/.config/opencode/plugins/<pkg>.js` (OpenCode 1), `harness/opencode/` with a `server.js` → `~/.config/opencode/plugins/<pkg>` (OpenCode 2), `rules/` → a managed section in `~/.config/opencode/AGENTS.md` |
 //! | cursor | `rules/*.md` → `~/.cursor/rules/<pkg>/*.mdc` (Cursor frontmatter; `harness/cursor/rules/<stem>.mdc` replaces a rendering), `.mcp.json` → `mcpServers.*` in `~/.cursor/mcp.json`, `harness/cursor/hooks.json` merged into `~/.cursor/hooks.json` |
-//! | gemini, qwen, droid | hook-only (th-b00115): `harness/<h>/hooks.json` key-merged into `~/.gemini/settings.json` / `~/.qwen/settings.json` / `~/.factory/settings.json` |
+//! | antigravity | `.mcp.json` → `~/.gemini/config/mcp_config.json`, `harness/antigravity/` (hooks + skills) linked as `~/.gemini/config/plugins/<pkg>` |
+//! | qwen, droid | hook-only (th-b00115): `harness/<h>/hooks.json` key-merged into `~/.qwen/settings.json` / `~/.factory/settings.json` |
 //! | copilot | hook-only: `harness/copilot/hooks.json` → `~/.copilot/hooks/<pkg>.json` |
 //! | amp, pi | hook-only: `harness/amp/plugin.ts` → `~/.config/amp/plugins/<pkg>.ts`, `harness/pi/extension.ts` → `~/.pi/agent/extensions/<pkg>.ts` |
 //! | (all) | `skills/` → `~/.smooth/skills/` so `th` itself discovers them |
@@ -48,7 +49,7 @@ pub enum Cmd {
     /// marketplace.json (path or URL) whose plugins are all installed.
     Install {
         source: String,
-        /// claude-code | codex | opencode | cursor | gemini | qwen | droid |
+        /// claude-code | codex | opencode | cursor | antigravity | qwen | droid |
         /// copilot | amp | pi | all (comma-separated). The last six get only
         /// their SmoothFlow state hooks/plugin.
         #[arg(long, default_value = "all")]
@@ -169,7 +170,7 @@ impl Targets {
         }
         let h = Harness::parse(name).map_err(|_| {
             anyhow::anyhow!(
-                "unknown harness '{}' (expected claude-code|codex|opencode|cursor|gemini|qwen|droid|copilot|amp|pi|all)",
+                "unknown harness '{}' (expected claude-code|codex|opencode|cursor|antigravity|qwen|droid|copilot|amp|pi|all)",
                 name.trim()
             )
         })?;
@@ -189,7 +190,7 @@ fn parse_harnesses(spec: &str) -> Result<Targets> {
         out.add(part)?;
     }
     if out.full.is_empty() && out.hooks.is_empty() {
-        bail!("no harness given (expected claude-code|codex|opencode|cursor|gemini|qwen|droid|copilot|amp|pi|all)");
+        bail!("no harness given (expected claude-code|codex|opencode|cursor|antigravity|qwen|droid|copilot|amp|pi|all)");
     }
     Ok(out)
 }
@@ -199,7 +200,6 @@ fn parse_harnesses(spec: &str) -> Result<Targets> {
 /// to `/api/flow/hooks`. Skills, MCP and rules are not rendered for these yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookHarness {
-    Gemini,
     Qwen,
     Droid,
     Copilot,
@@ -208,12 +208,11 @@ pub enum HookHarness {
 }
 
 impl HookHarness {
-    pub const ALL: [Self; 6] = [Self::Gemini, Self::Qwen, Self::Droid, Self::Copilot, Self::Amp, Self::Pi];
+    pub const ALL: [Self; 5] = [Self::Qwen, Self::Droid, Self::Copilot, Self::Amp, Self::Pi];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Gemini => "gemini",
             Self::Qwen => "qwen",
             Self::Droid => "droid",
             Self::Copilot => "copilot",
@@ -225,7 +224,6 @@ impl HookHarness {
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "gemini" | "gemini-cli" => Some(Self::Gemini),
             "qwen" | "qwen-code" => Some(Self::Qwen),
             "droid" | "factory" => Some(Self::Droid),
             "copilot" | "copilot-cli" => Some(Self::Copilot),
@@ -239,7 +237,6 @@ impl HookHarness {
     #[must_use]
     pub fn marker_dir(self, home: &Path) -> PathBuf {
         match self {
-            Self::Gemini => home.join(".gemini"),
             Self::Qwen => home.join(".qwen"),
             Self::Droid => home.join(".factory"),
             Self::Copilot => home.join(".copilot"),
@@ -313,11 +310,14 @@ impl Paths {
     fn cursor_hooks(&self) -> PathBuf {
         self.home.join(".cursor").join("hooks.json")
     }
+    /// Antigravity's user plugins, shared by its CLI and App.
+    fn antigravity_plugins(&self) -> PathBuf {
+        self.home.join(".gemini").join("config").join("plugins")
+    }
     /// The settings file whose `hooks` key a hook-only harness reads, or the
     /// directory its per-package hook file / plugin goes in.
     fn hook_target(&self, h: HookHarness) -> PathBuf {
         match h {
-            HookHarness::Gemini => self.home.join(".gemini").join("settings.json"),
             HookHarness::Qwen => self.home.join(".qwen").join("settings.json"),
             HookHarness::Droid => self.home.join(".factory").join("settings.json"),
             HookHarness::Copilot => self.home.join(".copilot").join("hooks"),
@@ -873,6 +873,7 @@ fn install_root(paths: &Paths, fetched: &Fetched, targets: &Targets) -> Result<S
             Harness::Codex => render_codex(paths, root, &m, &mut rec)?,
             Harness::OpenCode => render_opencode(paths, root, &m, &mut rec)?,
             Harness::Cursor => render_cursor(paths, root, &m, &mut rec)?,
+            Harness::Antigravity => render_antigravity(paths, root, &m, &mut rec)?,
         }
     }
     for h in &targets.hooks {
@@ -1173,6 +1174,25 @@ fn render_cursor(paths: &Paths, root: &Path, m: &Manifest, rec: &mut Installed) 
     Ok(())
 }
 
+/// Antigravity loads plugin directories from `~/.gemini/config/plugins/`. Ours
+/// carries the hooks, and its `skills` entry points back at the package's.
+fn render_antigravity(paths: &Paths, root: &Path, m: &Manifest, rec: &mut Installed) -> Result<()> {
+    let h = "antigravity";
+    render_mcp(paths, Harness::Antigravity, m, rec)?;
+    let overlay = root.join("harness").join(h);
+    if overlay.join("plugin.json").is_file() {
+        let dst = paths.antigravity_plugins().join(&m.name);
+        match place_link(&overlay, &dst, h)? {
+            Some(f) => {
+                println!("   {h}: plugin → {}", dst.display());
+                rec.files.push(f);
+            }
+            None => note(rec, format!("{h}: {} exists and is not ours — left alone", dst.display())),
+        }
+    }
+    Ok(())
+}
+
 /// SmoothFlow state wiring for a hook-only harness (th-b00115).
 fn render_hook_harness(paths: &Paths, root: &Path, m: &Manifest, hh: HookHarness, rec: &mut Installed) -> Result<()> {
     let h = hh.as_str();
@@ -1181,7 +1201,7 @@ fn render_hook_harness(paths: &Paths, root: &Path, m: &Manifest, hh: HookHarness
     match hh {
         // Claude-style nesting under the `hooks` key of the CLI's own
         // settings.json; every other key in that file is left alone.
-        HookHarness::Gemini | HookHarness::Qwen | HookHarness::Droid => render_hooks_overlay(root, h, &target, rec)?,
+        HookHarness::Qwen | HookHarness::Droid => render_hooks_overlay(root, h, &target, rec)?,
         // Copilot reads every *.json under ~/.copilot/hooks/: the package gets
         // a file of its own, so nothing is merged into anyone else's.
         HookHarness::Copilot => {
@@ -1264,7 +1284,7 @@ fn render_mcp(paths: &Paths, harness: Harness, m: &Manifest, rec: &mut Installed
         let table = match harness {
             Harness::Codex => "mcp_servers",
             Harness::OpenCode => "mcp",
-            Harness::ClaudeCode | Harness::Cursor => "mcpServers",
+            Harness::ClaudeCode | Harness::Cursor | Harness::Antigravity => "mcpServers",
         };
         rec.keys.push(OwnedKey {
             harness: harness.to_string(),
@@ -1526,7 +1546,7 @@ fn customization_points(root: &Path) -> Vec<String> {
         point("opencode/plugin.js", has("harness/opencode/plugin.js")),
         point("cursor/rules", has("harness/cursor/rules")),
         point("cursor/hooks.json", has("harness/cursor/hooks.json")),
-        point("gemini/hooks.json", has("harness/gemini/hooks.json")),
+        point("antigravity/plugin.json", has("harness/antigravity/plugin.json")),
         point("qwen/hooks.json", has("harness/qwen/hooks.json")),
         point("droid/hooks.json", has("harness/droid/hooks.json")),
         point("copilot/hooks.json", has("harness/copilot/hooks.json")),
@@ -2970,10 +2990,11 @@ mod tests {
             vec![Harness::Codex, Harness::ClaudeCode]
         );
         assert_eq!(parse_harnesses("cursor").unwrap().full, vec![Harness::Cursor]);
-        let t = parse_harnesses("copilot,pi, gemini-cli,cursor,copilot").unwrap();
-        assert_eq!(t.full, vec![Harness::Cursor]);
-        assert_eq!(t.hooks, vec![HookHarness::Copilot, HookHarness::Pi, HookHarness::Gemini]);
-        assert_eq!(t.names(), ["cursor", "copilot", "pi", "gemini"]);
+        let t = parse_harnesses("copilot,pi, agy,cursor,copilot").unwrap();
+        assert_eq!(t.full, vec![Harness::Antigravity, Harness::Cursor]);
+        assert_eq!(t.hooks, vec![HookHarness::Copilot, HookHarness::Pi]);
+        assert_eq!(t.names(), ["antigravity", "cursor", "copilot", "pi"]);
+        assert!(parse_harnesses("gemini").is_err(), "retired for antigravity");
         let err = parse_harnesses("aider").unwrap_err().to_string();
         assert!(err.contains("unknown harness 'aider'") && err.contains("|qwen|"), "{err}");
         assert!(parse_harnesses(",").is_err());
@@ -3002,7 +3023,6 @@ mod tests {
                 r#"{{"hooks":{{"BeforeAgent":[{{"hooks":[{{"type":"command","command":"${{CLAUDE_PLUGIN_ROOT}}/hooks/flow-hook.sh BeforeAgent {h}"}}]}}]}}}}"#
             )
         };
-        w("harness/gemini/hooks.json", &nested("gemini"));
         w("harness/qwen/hooks.json", &nested("qwen"));
         w("harness/droid/hooks.json", &nested("droid"));
         w(
@@ -3024,8 +3044,8 @@ mod tests {
         }
         // User-owned settings and hooks that must survive.
         std::fs::write(
-            home.join(".gemini/settings.json"),
-            r#"{"security":{"auth":{"selectedType":"gemini-api-key"}},"hooks":{"BeforeAgent":[{"hooks":[{"type":"command","command":"mine.sh"}]}]}}"#,
+            home.join(".factory/settings.json"),
+            r#"{"theme":"mine","hooks":{"BeforeAgent":[{"hooks":[{"type":"command","command":"mine.sh"}]}]}}"#,
         )
         .unwrap();
         std::fs::write(
@@ -3042,7 +3062,7 @@ mod tests {
         let index = Index::load(&paths).unwrap();
         let rec = &index.packages["fix"];
         let root = rec.root.display().to_string();
-        assert_eq!(rec.harnesses, ["cursor", "gemini", "qwen", "droid", "copilot", "amp", "pi"]);
+        assert_eq!(rec.harnesses, ["cursor", "qwen", "droid", "copilot", "amp", "pi"]);
         assert!(
             rec.notes.iter().any(|n| n == "qwen: not installed on this machine — skipped"),
             "{:?}",
@@ -3050,22 +3070,16 @@ mod tests {
         );
         assert!(!home.join(".qwen").exists(), "nothing conjured for a missing harness");
 
-        // gemini: merged beside the user's hook, the rest of settings.json intact.
-        let g = load_json(&home.join(".gemini/settings.json")).unwrap();
-        assert_eq!(g["security"]["auth"]["selectedType"], "gemini-api-key");
+        // droid: merged beside the user's hook, the rest of settings.json intact.
+        let g = load_json(&home.join(".factory/settings.json")).unwrap();
+        assert_eq!(g["theme"], "mine");
         let cmds: Vec<&str> = g["hooks"]["BeforeAgent"][0]["hooks"]
             .as_array()
             .unwrap()
             .iter()
             .map(|h| h["command"].as_str().unwrap())
             .collect();
-        assert_eq!(cmds, ["mine.sh", &format!("{root}/hooks/flow-hook.sh BeforeAgent gemini")]);
-        // droid: settings.json created with just the hooks.
-        let d = load_json(&home.join(".factory/settings.json")).unwrap();
-        assert_eq!(
-            d["hooks"]["BeforeAgent"][0]["hooks"][0]["command"],
-            format!("{root}/hooks/flow-hook.sh BeforeAgent droid")
-        );
+        assert_eq!(cmds, ["mine.sh", &format!("{root}/hooks/flow-hook.sh BeforeAgent droid")]);
         // copilot: a file of its own, root substituted.
         let c = load_json(&home.join(".copilot/hooks/fix.json")).unwrap();
         assert_eq!(c["hooks"]["Stop"][0]["bash"], format!("{root}/hooks/flow-hook.sh Stop copilot"));
@@ -3109,27 +3123,73 @@ mod tests {
         .unwrap();
         let rec = Index::load(&paths).unwrap().packages["fix"].clone();
         assert!(
-            ["cursor", "gemini", "droid", "copilot", "amp", "pi"]
-                .iter()
-                .all(|h| rec.harnesses.iter().any(|x| x == h)),
+            ["cursor", "droid", "copilot", "amp", "pi"].iter().all(|h| rec.harnesses.iter().any(|x| x == h)),
             "{:?}",
             rec.harnesses
         );
-        let g = load_json(&home.join(".gemini/settings.json")).unwrap();
+        let g = load_json(&home.join(".factory/settings.json")).unwrap();
         assert_eq!(g["hooks"]["BeforeAgent"][0]["hooks"].as_array().unwrap().len(), 2);
         assert_eq!(load_json(&paths.cursor_hooks()).unwrap()["hooks"]["stop"].as_array().unwrap().len(), 2);
 
         rm(&paths, "fix").unwrap();
-        let g = load_json(&home.join(".gemini/settings.json")).unwrap();
+        let g = load_json(&home.join(".factory/settings.json")).unwrap();
         assert_eq!(g["hooks"]["BeforeAgent"][0]["hooks"].as_array().unwrap().len(), 1, "only ours removed: {g}");
-        assert_eq!(g["security"]["auth"]["selectedType"], "gemini-api-key");
+        assert_eq!(g["theme"], "mine");
         let cur = load_json(&paths.cursor_hooks()).unwrap();
         assert_eq!(cur["hooks"]["stop"], serde_json::json!([{"command": "user-stop.sh"}]));
         assert_eq!(cur["hooks"]["afterFileEdit"][0]["command"], "fmt.sh");
         assert!(!home.join(".copilot/hooks/fix.json").exists());
         assert!(std::fs::symlink_metadata(home.join(".config/amp/plugins/fix.ts")).is_err());
         assert!(std::fs::symlink_metadata(home.join(".pi/agent/extensions/fix.ts")).is_err());
-        assert!(load_json(&home.join(".factory/settings.json")).unwrap()["hooks"].get("BeforeAgent").is_none());
+    }
+
+    /// Antigravity gets one linked plugin, and an install that still has the
+    /// retired Gemini hooks loses them on the way.
+    #[test]
+    #[cfg(unix)]
+    fn antigravity_is_a_linked_plugin_and_replaces_the_gemini_hooks() {
+        let (tmp, paths) = home();
+        let src = pkg_dir(&tmp);
+        let overlay = src.join("harness/antigravity");
+        std::fs::create_dir_all(&overlay).unwrap();
+        std::fs::write(overlay.join("plugin.json"), r#"{"name":"fix"}"#).unwrap();
+        let gemini = tmp.path().join(".gemini/settings.json");
+        std::fs::create_dir_all(tmp.path().join(".gemini/antigravity-cli")).unwrap();
+        std::fs::write(
+            &gemini,
+            r#"{"hooks":{"BeforeAgent":[{"hooks":[{"type":"command","command":"mine.sh"},{"type":"command","command":"th flow hook gemini BeforeAgent"}]}]}}"#,
+        )
+        .unwrap();
+        let mut index = Index::default();
+        index.packages.insert(
+            "fix".into(),
+            Installed {
+                harnesses: vec!["gemini".into()],
+                hooks: vec![OwnedHook {
+                    harness: "gemini".into(),
+                    file: gemini.clone(),
+                    event: "BeforeAgent".into(),
+                    matcher: String::new(),
+                    command: "th flow hook gemini BeforeAgent".into(),
+                }],
+                ..Installed::default()
+            },
+        );
+        index.save(&paths).unwrap();
+
+        install(&paths, &Source::Path(src), &[Harness::Antigravity]).unwrap();
+        let g = load_json(&gemini).unwrap();
+        assert_eq!(
+            g["hooks"]["BeforeAgent"][0]["hooks"].as_array().unwrap().len(),
+            1,
+            "only the user's own is left: {g}"
+        );
+        let rec = Index::load(&paths).unwrap().packages["fix"].clone();
+        assert_eq!(rec.harnesses, ["antigravity"]);
+        let plugin = tmp.path().join(".gemini/config/plugins/fix");
+        assert_eq!(std::fs::read_link(&plugin).unwrap(), rec.root.join("harness/antigravity"));
+        rm(&paths, "fix").unwrap();
+        assert!(std::fs::symlink_metadata(&plugin).is_err());
     }
 
     #[test]
@@ -3170,7 +3230,6 @@ mod tests {
         let registry = smooth_flow::harness::Registry::builtin();
         // (overlay, manifest name, command field)
         for (overlay, name, field) in [
-            ("gemini", "gemini", "command"),
             ("qwen", "qwen", "command"),
             ("droid", "droid", "command"),
             ("copilot", "copilot", "bash"),
@@ -3198,7 +3257,7 @@ mod tests {
                         // no-opinion answer when `th` is missing or too old.
                         let fallback = match (name, event.as_str()) {
                             ("cursor-agent", "beforeSubmitPrompt") => r#"echo '{"continue":true}'"#,
-                            ("gemini" | "copilot" | "cursor-agent", _) => "echo '{}'",
+                            ("copilot" | "cursor-agent", _) => "echo '{}'",
                             _ => "exit 0",
                         };
                         assert_eq!(cmd, format!("th flow hook {name} {event} || {fallback}"), "{overlay}");

@@ -249,11 +249,11 @@ mod tests {
         let h = render_harnesses(&[
             json!({"name": "claude", "installed": true}),
             json!({"name": "codex", "installed": true, "health": {"verdict": "degraded", "reason": "hooks untrusted", "fix": "th harness enable codex"}}),
-            json!({"name": "gemini", "installed": false}),
+            json!({"name": "antigravity", "installed": false}),
         ]);
         assert!(h.contains("- claude (installed)"), "{h}");
         assert!(h.contains("needs setup: hooks untrusted (fix: th harness enable codex)"), "{h}");
-        assert!(h.contains("- gemini (not installed)"), "{h}");
+        assert!(h.contains("- antigravity (not installed)"), "{h}");
 
         let r = render_repos(&json!({"repos": [{"name": "smooth", "path": "/d/smooth", "branch": "main"}], "scanning": false}));
         assert_eq!(r, "- smooth /d/smooth (main)\n");

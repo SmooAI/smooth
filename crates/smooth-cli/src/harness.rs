@@ -28,6 +28,7 @@
 //! | codex | `~/.codex/config.toml` | skills → `~/.codex/skills/`, SmoothFlow hooks key-merged into `~/.codex/hooks.json` (th-4ad334), rules → `~/.codex/AGENTS.md` | plugin state detection; `~/.smooth` added to the workspace-write sandbox's `writable_roots` |
 //! | opencode | `~/.config/opencode/opencode.json` | skills → `~/.opencode/skills/`, lifecycle plugin → `~/.config/opencode/plugins/`, rules → `~/.config/opencode/AGENTS.md` | — |
 //! | cursor | `~/.cursor/mcp.json` | rules → `~/.cursor/rules/smooth-agent/*.mdc` | — |
+//! | antigravity | `~/.gemini/config/mcp_config.json` | hooks + skills as a plugin → `~/.gemini/config/plugins/smooth-agent` | — |
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -114,7 +115,7 @@ pub enum Cmd {
     /// Idempotent — re-run after upgrading `th` or the plugin. This is the
     /// install AND the update command.
     Enable {
-        /// claude-code | codex | opencode | cursor | all
+        /// claude-code | codex | opencode | cursor | antigravity | all
         provider: String,
     },
     /// Show, per harness: installed?, MCP entry state, plugin/skills state,
@@ -142,7 +143,7 @@ pub enum Cmd {
     /// symlinks that resolve into smooth-owned sources. Never touches
     /// user-owned config; plugin uninstall stays with the harness's own CLI.
     Disable {
-        /// claude-code | codex | opencode | cursor | all
+        /// claude-code | codex | opencode | cursor | antigravity | all
         provider: String,
     },
     /// `/th-clear`'s one-shot resume: `arm` after a handoff checkpoint, and
@@ -592,7 +593,7 @@ fn enable(h: Harness, home: &Path) {
             codex_sandbox_step(home);
             compact_step(h, home);
         }
-        Harness::OpenCode | Harness::Cursor => pkg_step(h, home),
+        Harness::OpenCode | Harness::Cursor | Harness::Antigravity => pkg_step(h, home),
     }
 }
 
@@ -603,7 +604,7 @@ fn compact_step(h: Harness, home: &Path) {
     let (result, where_) = match h {
         Harness::ClaudeCode => (harness_compact::sync_claude(home, want), "~/.claude/settings.json autoCompactWindow"),
         Harness::Codex => (harness_compact::sync_codex(home, want), "~/.codex/config.toml model_auto_compact_token_limit"),
-        Harness::OpenCode | Harness::Cursor => return,
+        Harness::OpenCode | Harness::Cursor | Harness::Antigravity => return,
     };
     match result {
         Ok(outcome) => println!("   compact: {}", harness_compact::describe(&outcome, where_)),
@@ -820,6 +821,13 @@ fn status(h: Harness, home: &Path) {
                 println!("   rules: {n} rendered in {}", dir.display());
             }
         }
+        Harness::Antigravity => {
+            if smooth_owned_link(&home.join(".gemini/config/plugins/smooth-agent"), home) {
+                println!("   plugin: smooth-agent linked (hooks, skills)");
+            } else {
+                println!("   plugin: not linked — `th harness enable antigravity`");
+            }
+        }
         Harness::OpenCode => {
             let n = smooth_skill_links(home).len();
             if n == 0 {
@@ -869,7 +877,7 @@ fn disable(h: Harness, home: &Path) -> Result<()> {
     let compact = match h {
         Harness::ClaudeCode => Some(harness_compact::sync_claude(home, None)?),
         Harness::Codex => Some(harness_compact::sync_codex(home, None)?),
-        Harness::OpenCode | Harness::Cursor => None,
+        Harness::OpenCode | Harness::Cursor | Harness::Antigravity => None,
     };
     match compact {
         Some(harness_compact::Sync::Removed) => println!("   compact: th's auto-compact threshold removed"),
@@ -884,13 +892,17 @@ fn disable(h: Harness, home: &Path) -> Result<()> {
 
 /// Where the canonical smooth-agent package lives on this machine: the path
 /// a previous `th pkg install <path>` of smooth-agent used (a repo checkout —
-/// the freshest source, and what `enable` should re-render from), else the
+/// the freshest source, and what `enable` should re-render from; a versioned
+/// plugin-cache directory is only where the last render came from), else the
 /// newest installed Claude plugin cache, else the marketplace checkout.
 fn package_root(home: &Path) -> Option<PathBuf> {
+    // Recorded paths are canonical, and home may be reached through a link.
+    let cache = home.join(".claude/plugins/cache");
+    let in_cache = |p: &Path| p.starts_with(&cache) || cache.canonicalize().is_ok_and(|c| p.starts_with(c));
     if let Some(p) = pkg::Index::load(&pkg::Paths::new(home.to_path_buf()))
         .ok()
         .and_then(|i| i.packages.get("smooth-agent").and_then(|r| r.source.strip_prefix("path:").map(PathBuf::from)))
-        .filter(|p| p.join("skills").is_dir())
+        .filter(|p| p.join("skills").is_dir() && !in_cache(p))
     {
         return Some(p);
     }
@@ -1240,6 +1252,31 @@ mod tests {
         }
         // 0.31.1 > 0.4.0 numerically even though it sorts lower lexically.
         assert!(package_root(tmp.path()).unwrap().to_string_lossy().contains("0.31.1"));
+    }
+
+    /// th-a23f8b: `enable` records the cache version it rendered from, and used
+    /// to keep rendering from that one after an upgrade brought a newer one.
+    #[test]
+    #[cfg(unix)]
+    fn enable_moves_on_to_a_newer_plugin_version() {
+        let tmp = home();
+        let cache = tmp.path().join(".claude/plugins/cache/smooth/smooth-agent");
+        let market = tmp.path().join(".claude/plugins/marketplaces/smooth/claude-plugins/smooth-agent");
+        let add = |v: &str| {
+            std::fs::create_dir_all(&cache).unwrap();
+            assert!(Command::new("cp").arg("-R").arg(&market).arg(cache.join(v)).status().unwrap().success());
+        };
+        let recorded = || {
+            pkg::Index::load(&pkg::Paths::new(tmp.path().to_path_buf())).unwrap().packages["smooth-agent"]
+                .source
+                .clone()
+        };
+        add("0.98.0");
+        enable(Harness::OpenCode, tmp.path());
+        assert!(recorded().ends_with("0.98.0"), "{}", recorded());
+        add("0.99.0");
+        enable(Harness::OpenCode, tmp.path());
+        assert!(recorded().ends_with("0.99.0"), "{}", recorded());
     }
 
     #[test]

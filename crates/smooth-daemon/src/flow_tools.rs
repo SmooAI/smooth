@@ -173,7 +173,7 @@ impl Verb {
             Self::Harnesses => "The coding agents (harnesses) SmoothFlow can launch on this machine, whether each is installed, and any setup it still needs.",
             Self::Repos => "Search every git repo and worktree under the user's home folder by name, path or branch — use it to pick the directory for flow_new.",
             Self::Infer => "What SmoothFlow infers for a directory: its worktree, project, branch, pearl and Jira key — the context a new session there would carry.",
-            Self::New => "Start a new SmoothFlow session: a coding agent (claude by default, or codex, opencode, gemini, th-code…) or a shell, in a directory, optionally with a first prompt and a pearl. Returns the session id.",
+            Self::New => "Start a new SmoothFlow session: a coding agent (claude by default, or codex, opencode, antigravity, th-code…) or a shell, in a directory, optionally with a first prompt and a pearl. Returns the session id.",
             Self::Send => "Send a message to a running SmoothFlow session (typed into the agent and submitted). Returns immediately; use flow_prompt_wait to wait for the reply.",
             Self::PromptWait => "Send a prompt to a SmoothFlow agent and wait until its turn ends (idle, needs_you, limited, done). Refuses when the agent is waiting on an approval. Returns the final state and the last lines of its screen.",
             Self::Approve => "Answer a SmoothFlow agent's pending permission request: allow, deny, or allow_session. ONLY with the user's explicit consent — relay what the agent wants to do and let the user decide.",
@@ -215,7 +215,7 @@ impl Verb {
             Self::New => json!({
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "description": "Harness to run: claude, codex, opencode, gemini, th-code, … (see `flow_harnesses`), or `shell`. Default claude." },
+                    "kind": { "type": "string", "description": "Harness to run: claude, codex, opencode, antigravity, th-code, … (see `flow_harnesses`), or `shell`. Default claude." },
                     "directory": { "type": "string", "description": "Directory (git worktree) to run in. Find one with `flow_repos`. Default: inferred from the daemon's workspace." },
                     "ssh_host": { "type": "string", "description": "Run on this machine over the system ssh instead of here: a ~/.ssh/config alias or [user@]host. Excludes directory and pearl_id. The harness must be installed there; state comes from reading the screen, and the remote program usually ends if the connection drops." },
                     "remote_directory": { "type": "string", "description": "With ssh_host: the directory on that machine (~ is its home). Default: the remote login directory." },
@@ -299,7 +299,7 @@ impl Verb {
                     "clone_into": { "type": "string", "description": "Directory a git URL is cloned under. Default ~/dev." },
                     "pearl_id": { "type": "string", "description": "Pearl the work is for. Creates the worktree ../<repo>-<pearl>-<slug> on a new branch (unless branch is given)." },
                     "branch": { "type": "string", "description": "Branch to work on: a worktree ../<repo>-<branch> checked out on it (created from HEAD when it doesn't exist)." },
-                    "kind": { "type": "string", "description": "Harness to start: claude, codex, opencode, gemini, th-code, … (see `flow_harnesses`), or `shell`. Default claude." },
+                    "kind": { "type": "string", "description": "Harness to start: claude, codex, opencode, antigravity, th-code, … (see `flow_harnesses`), or `shell`. Default claude." },
                     "prompt": { "type": "string", "description": "First prompt for the agent. Omit to open it idle." },
                     "title": { "type": "string", "description": "Session title — what the user reads in the sidebar." },
                     "model": { "type": "string", "description": "Model override for the harness." }

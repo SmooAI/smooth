@@ -231,7 +231,7 @@
         },
         {
             "name": "flow_new",
-            "description": "Start a new SmoothFlow session: a coding agent (claude by default, or codex, opencode, gemini, th-code…) or a shell, in a directory, optionally with a first prompt and a pearl. Returns the session id."
+            "description": "Start a new SmoothFlow session: a coding agent (claude by default, or codex, opencode, antigravity, th-code…) or a shell, in a directory, optionally with a first prompt and a pearl. Returns the session id."
         },
         {
             "name": "flow_prompt_wait",

@@ -32,7 +32,7 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("crush", include_str!("../harnesses/crush.toml")),
     ("cline", include_str!("../harnesses/cline.toml")),
     // Hook-capable CLIs (th-b00115) — each reports real lifecycle events.
-    ("gemini", include_str!("../harnesses/gemini.toml")),
+    ("antigravity", include_str!("../harnesses/antigravity.toml")),
     ("qwen", include_str!("../harnesses/qwen.toml")),
     ("cursor-agent", include_str!("../harnesses/cursor-agent.toml")),
     ("copilot", include_str!("../harnesses/copilot.toml")),
@@ -1597,12 +1597,12 @@ mod tests {
         // (name, source, session id mode, launch with prompt+model, launch with neither, resume argv, prompt_as)
         let table: &[Row<'_>] = &[
             (
-                "gemini",
+                "antigravity",
                 StateSource::Hooks,
-                SessionIdMode::Preassigned,
-                &["--session-id", "sid-1", "--model", "m1", "fix it"],
-                &["--session-id", "sid-1"],
-                &["--resume", "sid-1"],
+                SessionIdMode::Learned,
+                &["--model", "m1", "-i", "fix it"],
+                &[],
+                &["--conversation", "sid-1"],
                 PromptAs::Argv,
             ),
             (
@@ -1679,9 +1679,9 @@ mod tests {
             assert!(!m.state.hooks.install.is_empty(), "{name} says how its hooks are wired");
             ScrapeRules::compile(&m.state.scrape).unwrap_or_else(|e| panic!("{name} scrape: {e}"));
         }
-        // Steer: Gemini needs a pause before Enter; everything else submits at once.
+        // Steer: every built-in submits at once.
         for (name, delay) in [
-            ("gemini", 300),
+            ("antigravity", 0),
             ("qwen", 0),
             ("cursor-agent", 0),
             ("copilot", 0),
@@ -1695,7 +1695,7 @@ mod tests {
         }
         // Qwen speaks Claude's hook names + decision protocol: the empty map IS the Claude table.
         assert!(r.get("qwen").unwrap().state.hooks.event_map.is_empty());
-        for name in ["gemini", "cursor-agent", "copilot", "droid", "amp", "pi"] {
+        for name in ["antigravity", "cursor-agent", "copilot", "droid", "amp", "pi"] {
             assert!(!r.get(name).unwrap().state.hooks.event_map.is_empty(), "{name} maps its own event names");
         }
     }
@@ -1745,7 +1745,7 @@ mod tests {
         let path = std::env::join_paths([&shims, &bin]).unwrap();
         let r = Registry::builtin();
         for (name, exe) in [
-            ("gemini", "gemini"),
+            ("antigravity", "agy"),
             ("qwen", "qwen"),
             ("cursor-agent", "cursor-agent"),
             ("copilot", "copilot"),

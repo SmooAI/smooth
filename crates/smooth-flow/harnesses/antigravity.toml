@@ -1,0 +1,53 @@
+# Antigravity CLI (`agy`), Google's successor to Gemini CLI. Six hook events, in
+# a plugin under ~/.gemini/config/plugins/; stdin carries conversationId + cwd
+# (antigravity.google/docs/hooks). There is no permission or session-end event,
+# so a waiting approval is read off the screen.
+# agy 1.6.3 --help: -i/--prompt-interactive "Run an initial prompt interactively
+# and continue the session", --conversation "Resume a previous conversation by ID".
+name = "antigravity"
+display_name = "Antigravity CLI"
+
+[binary]
+names = ["agy"]
+prefer_paths = [".local/bin/agy"]
+skip_path_patterns = ["cmux-cli-shims"]
+
+[launch]
+argv = ["--model", "{model}", "-i", "{prompt}"]
+prompt_as = "argv"
+session_id = "learned"
+
+[resume]
+argv = ["--conversation", "{session_id}"]
+mode = "resume_session"
+
+[state]
+source = "hooks"
+
+[state.hooks]
+install = "th harness enable antigravity  # harness/antigravity/ linked as ~/.gemini/config/plugins/<pkg>"
+
+[state.hooks.event_map]
+SessionStart = "ignore"
+PreInvocation = "working"
+PreToolUse = "working"
+Stop = "idle"
+
+[state.scrape]
+working = ["esc to cancel", "esc to interrupt"]
+idle = ["\\? for shortcuts"]
+needs_you = ["do you trust", "terms of service", "choose your color scheme"]
+usage_limit = ["quota exceeded", "rate limit", "usage limit"]
+error = ["api error", "fatal error"]
+
+[steer]
+method = "bracketed_paste"
+submit_key = "Enter"
+
+[kill]
+signal = "TERM"
+grace_ms = 3000
+
+[install]
+skills_dir = "~/.gemini/config/skills"
+mcp_config = "~/.gemini/config/mcp_config.json"
