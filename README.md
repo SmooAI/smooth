@@ -27,7 +27,7 @@ th harness enable all            # connect the coding agents you already have
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
 | Two pick up the same job                   | **Pearls**: one task list with dependencies, shared by every agent and every git worktree of a repo                         | `th pearls ready`                              |
 | One needs something from another           | **Agent mail**: messages between sessions, even from different vendors                                                      | `th msg`                                       |
-| A context window fills up                  | **Handoffs**: the state of the work is saved on its pearl, and a fresh session picks it up                                  | `/th-handoff`, `/th-clear`                     |
+| A context window fills up                  | **Handoffs**: the state of the work is saved on its pearl, and a fresh session picks it up                                  | `/th-handoff`                                  |
 | Six test suites start at once              | **A build queue**: heavy commands wait for a free slot, and for the machine to have memory and CPU to spare                 | `th ci-queue run -- cargo test`                |
 | Every worktree recompiles the same Rust    | **A build cache**: dependencies are compiled once and reused across worktrees                                               | `th cargo build`                               |
 | A job needs more than one agent            | **Teams**: you approve a goal and its members once, and one agent leads Claude Code, Codex, OpenCode and Antigravity agents | `th team`                                      |
@@ -99,7 +99,7 @@ Install or update th (Smooth, by Smoo AI) to the latest release on this machine 
 2. Run `th harness enable claude-code`, `th harness enable opencode` and `th harness enable codex`. They are idempotent: each sets up the plugin, the MCP server, hooks and skills, and for Claude Code it also moves the statusline to the newest plugin.
 3. Verify:
    - `th harness status` shows all three harnesses.
-   - `th harness budget` prints: suggest /th-clear 150k · warn 270k · auto-compact 300k.
+   - `th harness budget` prints: warn 270k · auto-compact 300k.
    - ~/.claude/settings.json has "autoCompactWindow": 300000, unless I set my own value.
    - ~/.codex/config.toml has model_auto_compact_token_limit = 300000.
    - If ~/.claude/settings.json has no statusLine entry, run `th doctor --setup-statusline`.

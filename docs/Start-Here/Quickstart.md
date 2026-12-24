@@ -26,12 +26,12 @@ th harness status
 `enable` is idempotent and doubles as the update command. Each harness gets:
 
 - **The `th` MCP server**: pearls, agent mail and SmoothFlow as tools.
-- **The smooth-agent plugin or skills**: `/th-handoff`, `/th-clear`, pearls-flow, agent-comms.
-- **The context budget.** Sessions auto-compact at 300k tokens instead of running to the model's limit, the agent suggests `/th-clear` at milestones past 150k, and the Claude Code statusline shows a context meter.
+- **The smooth-agent plugin or skills**: `/th-handoff`, pearls-flow, agent-comms.
+- **The context budget.** Sessions auto-compact at 300k tokens instead of running to the model's limit, the agent saves its handoff just before that, and the Claude Code statusline shows a context meter.
 
 ```console
 $ th harness budget
-suggest /th-clear 150k · warn 270k · auto-compact 300k · claude-code · …
+warn 270k · auto-compact 300k · claude-code · …
 ```
 
 `th harness budget --report` shows where your own Claude Code input tokens went over the last 30 days, and an upper bound on what the budget would have saved.

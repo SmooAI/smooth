@@ -122,10 +122,6 @@ pub struct SettingDef {
 /// `AutoMode::from_env_value` also takes a few aliases from the env var).
 pub const AUTO_MODES: &[&str] = &["bypass", "accept-edits", "ask", "deny"];
 
-/// The `harness.context_reset` values: let the harness auto-compact at the
-/// budget, or hand off through `/th-clear`.
-pub const CONTEXT_RESETS: &[&str] = &["compact", "clear"];
-
 /// Allowed values of `buildcache.target`.
 const BUILDCACHE_TARGETS: &[&str] = &["worktree", "inherit"];
 
@@ -225,7 +221,7 @@ pub const REGISTRY: &[SettingDef] = &[
         default: Some("300000"),
         default_note: "",
         env: "SMOOTH_CONTEXT_BUDGET",
-        description: "Context tokens at which a harness session resets (auto-compaction, or /th-clear — see harness.context_reset); 0 disables the budget",
+        description: "Context tokens at which a harness session auto-compacts (`th harness enable` writes it into the harness); 0 disables the budget",
         component: "harness",
         apply: Apply::Immediate,
     },
@@ -235,7 +231,7 @@ pub const REGISTRY: &[SettingDef] = &[
         default: Some("270000"),
         default_note: "",
         env: "SMOOTH_CONTEXT_BUDGET_WARN",
-        description: "Context tokens at which a harness session is told once that the reset is near, so it checkpoints its pearl; never blocks; 0 disables the nudge",
+        description: "Context tokens at which a harness session is told once that auto-compaction is near, so it checkpoints its pearl; never blocks; 0 disables the nudge",
         component: "harness",
         apply: Apply::Immediate,
     },
@@ -246,36 +242,6 @@ pub const REGISTRY: &[SettingDef] = &[
         default_note: "none: every harness and model uses harness.context_budget",
         env: "SMOOTH_CONTEXT_BUDGETS",
         description: "Per-harness / per-model budget overrides as selector=tokens (codex=200000, claude-code/claude-opus-*=300000, */claude-sonnet-*=180000); most specific wins",
-        component: "harness",
-        apply: Apply::Immediate,
-    },
-    SettingDef {
-        key: "harness.context_reset",
-        kind: Kind::Enum(CONTEXT_RESETS),
-        default: Some("compact"),
-        default_note: "",
-        env: "SMOOTH_CONTEXT_RESET",
-        description: "How a session resets at its budget: compact (the harness auto-compacts there, set by `th harness enable`; the pearl handoff is re-injected) or clear (/th-clear)",
-        component: "harness",
-        apply: Apply::Immediate,
-    },
-    SettingDef {
-        key: "harness.context_suggest",
-        kind: Kind::Int,
-        default: Some("150000"),
-        default_note: "",
-        env: "SMOOTH_CONTEXT_SUGGEST",
-        description: "Context tokens past which finished work (a merge, a pearl close) has the agent mention /th-clear in its final report, once per context segment; 0 disables",
-        component: "harness",
-        apply: Apply::Immediate,
-    },
-    SettingDef {
-        key: "harness.context_suggests",
-        kind: Kind::List,
-        default: None,
-        default_note: "none: every harness and model uses harness.context_suggest",
-        env: "SMOOTH_CONTEXT_SUGGESTS",
-        description: "Per-harness / per-model overrides of harness.context_suggest as selector=tokens (*/claude-sonnet-*=120000); most specific wins",
         component: "harness",
         apply: Apply::Immediate,
     },

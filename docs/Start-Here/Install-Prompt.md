@@ -16,7 +16,7 @@ Install or update th (Smooth, by Smoo AI) to the latest release on this machine 
 2. Run `th harness enable claude-code`, `th harness enable opencode` and `th harness enable codex`. They are idempotent: each sets up the plugin, the MCP server, hooks and skills, and for Claude Code it also moves the statusline to the newest plugin.
 3. Verify:
    - `th harness status` shows all three harnesses.
-   - `th harness budget` prints: suggest /th-clear 150k · warn 270k · auto-compact 300k.
+   - `th harness budget` prints: warn 270k · auto-compact 300k.
    - ~/.claude/settings.json has "autoCompactWindow": 300000, unless I set my own value.
    - ~/.codex/config.toml has model_auto_compact_token_limit = 300000.
    - If ~/.claude/settings.json has no statusLine entry, run `th doctor --setup-statusline`.

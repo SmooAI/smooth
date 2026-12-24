@@ -35,13 +35,33 @@ pub fn prompt() -> Result<String> {
     extract_prompt(INSTALL_PROMPT_MD).ok_or_else(|| anyhow!("docs/Start-Here/Install-Prompt.md has no ```text block — this build is broken"))
 }
 
+/// Best-effort copy to the system clipboard; `false` when no tool worked.
+fn copy_to_clipboard(text: &str) -> bool {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let tools: &[(&str, &[&str])] = &[("pbcopy", &[]), ("wl-copy", &[]), ("xclip", &["-selection", "clipboard"]), ("clip.exe", &[])];
+    tools.iter().any(|(bin, args)| {
+        let Ok(mut child) = std::process::Command::new(bin)
+            .args(*args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        let wrote = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+        child.wait().is_ok_and(|st| st.success()) && wrote
+    })
+}
+
 /// `th install-prompt`: the prompt on stdout; with `copy`, also on the
 /// clipboard (the note goes to stderr so redirection stays clean).
 pub fn cmd_install_prompt(copy: bool) -> Result<()> {
     let text = prompt()?;
     print!("{text}");
     if copy {
-        if crate::harness_clear::copy_to_clipboard(&text) {
+        if copy_to_clipboard(&text) {
             eprintln!("{} copied — paste it into Claude Code, Codex or OpenCode", "✓".green().bold());
         } else {
             eprintln!("{} couldn't reach a clipboard (pbcopy / wl-copy / xclip / clip.exe)", "!".yellow().bold());

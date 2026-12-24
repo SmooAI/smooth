@@ -146,18 +146,12 @@ pub enum Cmd {
         /// claude-code | codex | opencode | cursor | antigravity | all
         provider: String,
     },
-    /// `/th-clear`'s one-shot resume: `arm` after a handoff checkpoint, and
-    /// the SessionStart hook's `claim` injects it into the next session in
-    /// this terminal (after `/clear`). Inert unless armed. SMOODEV-3759.
-    #[command(subcommand)]
-    Handoff(crate::harness_clear::HandoffCmd),
-    /// Context-budget hook: on Stop / PostToolUse / UserPromptSubmit, read the
+    /// Context-budget hook: on PostToolUse / UserPromptSubmit, read the
     /// session's context size (and model) against its budget —
     /// `harness.context_budget`, overridden per harness/model by
-    /// `harness.context_budgets`. In `harness.context_reset = compact` mode
-    /// (default) the harness auto-compacts at the budget (`th harness enable`
-    /// sets that) and the hook asks once for a pearl checkpoint before it; in
-    /// `clear` mode it nudges, then blocks the Stop so the agent runs th-clear.
+    /// `harness.context_budgets`. The harness auto-compacts at the budget
+    /// (`th harness enable` sets that); the hook asks once for a pearl
+    /// checkpoint before it, and never blocks.
     /// Reads the hook payload on stdin; with none, prints the budget.
     /// `--report` shows where this machine's Claude Code input tokens went.
     Budget {
@@ -198,10 +192,9 @@ pub enum Cmd {
 pub async fn cmd(cmd: Cmd) -> Result<()> {
     // Hook paths first: they must not depend on a resolvable harness home.
     let cmd = match cmd {
-        Cmd::Handoff(c) => return crate::harness_clear::handoff_cmd(c),
         Cmd::Budget { report: true, days, json, .. } => return crate::harness_budget_report::run(days, json),
         Cmd::Budget { statusline: true, harness, .. } => {
-            crate::harness_clear::statusline_cmd(&harness);
+            crate::harness_budget::statusline_cmd(&harness);
             return Ok(());
         }
         Cmd::Budget {
@@ -212,7 +205,7 @@ pub async fn cmd(cmd: Cmd) -> Result<()> {
             format,
             ..
         } => {
-            crate::harness_clear::budget_cmd(&harness, event, tokens, model, format);
+            crate::harness_budget::budget_cmd(&harness, event, tokens, model, format);
             return Ok(());
         }
         other => other,
@@ -272,7 +265,7 @@ pub async fn cmd(cmd: Cmd) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Handoff(_) | Cmd::Budget { .. } => unreachable!("handled above"),
+        Cmd::Budget { .. } => unreachable!("handled above"),
     }
 }
 
@@ -637,7 +630,7 @@ fn compact_status(h: Harness, home: &Path) {
             "   compact: harness default (near the full window) — `th harness enable {h}` sets {}k",
             w / 1000
         ),
-        (None, None) => println!("   compact: harness default (budget off or harness.context_reset=clear)"),
+        (None, None) => println!("   compact: harness default (budget off)"),
     }
 }
 
