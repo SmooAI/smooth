@@ -24,6 +24,7 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     let store = FlowStore()
     /// Projects and the agents `th` runs on them.
     let board = BoardStore()
+    private(set) lazy var boardActions = BoardActions(store: board, open: { [weak self] in self?.open($0) }, showNew: { [weak self] in self?.showBoard(.new) })
     let daemon = DaemonManager()
     /// The live keyboard map (Settings ▸ Keyboard + ~/.smooth/smoothflow/keybindings.toml).
     let keymap = KeymapStore()
@@ -211,8 +212,6 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
                 reattachSurfaces()
                 prewarmNextShell()
                 Task { await board.refresh() }
-                // A page asked for before there was a daemon.
-                shownChanged(shown)
             case let .relaunched(id):
                 if let v = surfaces[id] { client.send(.attach(id: id, cols: v.gridSize.cols, rows: v.gridSize.rows)) }
             case let .handoff(id, h):

@@ -16,7 +16,7 @@ struct PaletteItem: Identifiable, Equatable {
     /// A session row's state dot.
     var session: Session?
     /// A project's or an agent's mark.
-    var glyph: BoardSidebar.Glyph.State?
+    var glyph: StateGlyph.State?
 
     var id: String {
         switch target {
@@ -162,7 +162,7 @@ private struct CommandPaletteList: View {
         let isSelected = model.current == item
         return HStack(spacing: 8) {
             Group {
-                if let s = item.session { StateDot(session: s) } else if let g = item.glyph { BoardSidebar.Glyph(g) } else { Color.clear }
+                if let s = item.session { StateDot(session: s) } else if let g = item.glyph { StateGlyph(g) } else { Color.clear }
             }
             .frame(width: 9, height: 9)
             Text(item.title).lineLimit(1).fontWeight(isSelected ? .semibold : .regular)

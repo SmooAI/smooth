@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Sidebar · center · rail. The rail is about what the center shows: a session's
-/// pearl, or the page of the agent or project.
+/// pearl, or the messages, tasks and changes of the project or agent.
 @MainActor
 final class MainWindowController: NSWindowController {
     let center: CenterViewController
@@ -28,7 +28,7 @@ final class MainWindowController: NSWindowController {
         let main = NSSplitViewItem(viewController: center)
         main.minimumThickness = 420
         rail.pearl = NSHostingController(rootView: PearlRail(store: app.store, app: app))
-        rail.page.onOpen = { [weak app] in app?.open($0) }
+        rail.board = NSHostingController(rootView: BoardPanel(subject: rail.subject, store: app.board, actions: app.boardActions))
         let railItem = NSSplitViewItem(viewController: rail)
         railItem.minimumThickness = 240
         railItem.canCollapse = true
@@ -50,11 +50,10 @@ final class MainWindowController: NSWindowController {
 
     func showBeside(_ shown: AppController.Shown) {
         guard let item = splitVC.splitViewItems.last else { return }
-        let address = center.app.client.address
         switch shown {
         case .home, .new: item.isCollapsed = true
-        case let .team(place): rail.show(place, at: address)
-        case let .agent(name): rail.show(.agent(name), at: address)
+        case let .team(place): rail.show(place)
+        case let .agent(name): rail.show(.agent(name))
         case .session: rail.showPearl()
         }
         guard shown != .home, shown != .new else { return }
@@ -68,14 +67,18 @@ final class MainWindowController: NSWindowController {
 @MainActor
 final class RailViewController: NSViewController {
     var pearl: NSViewController?
-    let page = BoardWebView(.beside)
+    var board: NSHostingController<BoardPanel>?
+    let subject = BoardPanel.Subject()
 
     override func loadView() { view = NSView() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if let pearl { addChild(pearl) }
-        for v in [pearl?.view, page].compactMap({ $0 }) {
+        // The divider decides how wide it is, not the text in it.
+        board?.sizingOptions = []
+        for child in [pearl, board].compactMap({ $0 }) {
+            addChild(child)
+            let v = child.view
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
             NSLayoutConstraint.activate([
@@ -87,13 +90,14 @@ final class RailViewController: NSViewController {
     }
 
     func showPearl() {
-        page.isHidden = true
+        subject.place = nil
+        board?.view.isHidden = true
         pearl?.view.isHidden = false
     }
 
-    func show(_ place: BoardPlace, at address: DaemonAddress.Endpoint?) {
-        page.isHidden = false
+    func show(_ place: BoardPlace) {
+        subject.place = place
+        board?.view.isHidden = false
         pearl?.view.isHidden = true
-        page.show(hash: place.hash, at: address)
     }
 }

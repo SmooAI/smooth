@@ -592,19 +592,7 @@
     flex: 1 1 130px;
 }
 
-/* In the Mac app, which has the sidebar and the terminals itself. */
-.flow:is(.page, .beside) {
-    grid-template-columns: minmax(0, 1fr);
-}
-.flow.page {
-    padding: 0;
-}
-.flow.beside .head {
-    padding: 12px 16px 10px;
-}
-.flow.beside h1 {
-    font-size: 18px;
-}
+/* One agent next to its terminal: the chat is the first of the tabs. */
 .flow aside.only {
     flex: 1;
     display: flex;

@@ -62,16 +62,6 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(["SMOODEV-12: Fix the login", "Fix: the login", "SMOODEV-12:"].map(WorkName.of), ["Fix the login", "Fix: the login", "SMOODEV-12:"])
     }
 
-    func testAPlaceSurvivesThePagesAddress() {
-        for place in [BoardPlace.project(root: "/a b/c&d+e", id: "th-1"), .agent("böb")] {
-            XCTAssertEqual(BoardPlace(hash: place.hash), place)
-        }
-        XCTAssertEqual(BoardPlace(hash: "repo=%2Fa+b&card=th-1"), .project(root: "/a b", id: "th-1"), "as the page writes it")
-        XCTAssertNil(BoardPlace(hash: ""))
-        XCTAssertNil(BoardPlace(hash: "new"))
-        XCTAssertNil(BoardPlace(hash: "repo=%2Fa"))
-    }
-
     // MARK: a project's tab
 
     func testEveryoneGetsAPaneAndTheLeaderIsLeft() throws {
@@ -228,19 +218,16 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(url.absoluteString, "ws://127.0.0.1:80/api/board/terminal?agent=build%20x&cols=91&rows=17&token=a%2Bb%26c")
     }
 
-    func testThePageNeverHasTheTokenInItsAddress() {
-        let url = BoardWebView.url(endpoint, shape: .beside, hash: BoardPlace.agent("bob").hash)
-        XCTAssertEqual(url.absoluteString, "http://127.0.0.1:80/flow?in=beside#agent=bob")
-        XCTAssertTrue(BoardWebView.isOurs(url, endpoint))
-        for other in ["http://127.0.0.1:81/flow", "https://127.0.0.1:80/flow", "http://evil.test/flow", "http://127.0.0.1:80/other", "file:///flow"] {
-            XCTAssertFalse(BoardWebView.isOurs(URL(string: other)!, endpoint), other)
-        }
-        XCTAssertFalse(BoardWebView.isOurs(url, nil))
+    func testAFolderNameReachesTheDaemonWhole() {
+        let url = BoardStore.url(endpoint, "card", [URLQueryItem(name: "root", value: "/a b/c&d+e")])
+        XCTAssertEqual(url.absoluteString, "http://127.0.0.1:80/api/board/card?root=/a%20b/c%26d%2Be")
+        XCTAssertEqual(BoardStore.url(endpoint, "").absoluteString, "http://127.0.0.1:80/api/board", "the token is a header, never in the address")
     }
 
     func testProblemsAreSaidInWords() {
         XCTAssertEqual(BoardStore.explain(status: 503, body: Data(#"{"error":"This th is too old for the board. Update it."}"#.utf8)), "This th is too old for the board. Update it.")
         XCTAssertTrue(BoardStore.explain(status: 404, body: Data()).contains("too old"))
+        XCTAssertEqual(BoardStore.explain(status: 404, body: Data(#"{"error":"no such repo on the board"}"#.utf8)), "no such repo on the board")
         XCTAssertTrue(BoardStore.explain(status: 500, body: Data("oops".utf8)).contains("500"))
     }
 

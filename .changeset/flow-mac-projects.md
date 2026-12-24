@@ -6,4 +6,6 @@
 
 The web app has the same page for one agent. Split panes in the Mac app now keep their proportions when you resize the window.
 
+The overview, the panel beside a terminal and the form for a new project are native, so the app starts no web view for them.
+
 Projects, sessions and tabs are now named after the work instead of its pearl id or issue key, which moves to the details. Rename a project where it is listed or by clicking its name; its issue key stays, so Jira sync still finds the ticket.

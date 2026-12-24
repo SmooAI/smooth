@@ -117,7 +117,7 @@ The sidebar starts with your projects and the agents on them, the same ones the
 | an agent                           | that agent alone, with the whole tab, and its task and messages beside it |
 | **Only this**, **Show all** or ⌘⇧↩ | from the team to one agent, and back                                      |
 | Overview (⌘0)                      | every question that waits for you, and all projects                       |
-| New project…                       | the web app's form                                                        |
+| New project…                       | a form for the goal, the folder and who works on it                       |
 
 Agents that join or leave get and lose their pane by themselves. **Closing a pane
 or a tab never ends an agent**; opening the project again brings it back. An agent
@@ -131,10 +131,12 @@ How it is built, in `Sources/Board/`:
   who is on it and leaves dividers alone unless somebody came or went.
 - **`AgentTerminal`** joins one agent's terminal to a libghostty surface over
   `/api/board/terminal`. The app keeps one per agent on screen, and reconnects.
-- **`BoardWebView`** shows `/flow?in=page` over the center and `/flow?in=beside` in
-  the right rail. The page and the app tell each other where they are through the
-  address after `#`. The daemon's token is handed over by script and never in the
-  address, and any other site opens in your browser.
+- **`BoardPanel`** (right rail) and **`BoardPage`** (over the center) are SwiftUI;
+  there is no web view in them. `BoardStore.follow` reads one card's `Story` every
+  3 s while its view is there and the window can be seen. `Stories` keeps what was
+  read, so a project opened before is there at once, and half-written messages.
+- **`Prose`** draws the Markdown agents write, with the system's parser. It never
+  loads anything: a picture shows as its description, and only `http(s)` links open.
 - **Actions on a session** (Allow, Kill, Steer, …) are off while a project is on
   screen, because the session they would reach is out of sight.
 - A saved layout keeps a project's tab as a place, not as panes.

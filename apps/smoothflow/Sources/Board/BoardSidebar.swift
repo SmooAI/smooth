@@ -21,7 +21,7 @@ struct BoardSidebar: View {
             }
             ForEach(listed) { p in
                 row(id: "project.\(p.card.id)", isOn: app.shown == .team(p.place)) { app.open(p.place) } label: {
-                    Glyph(p.needsYou ? .ask : p.isWorking ? .on : .quiet)
+                    StateGlyph(p.needsYou ? .ask : p.isWorking ? .on : .quiet)
                     Text(p.title).fontWeight(.medium).lineLimit(1).help("\(p.card.title) · \(p.card.id)")
                     Spacer()
                     if p.crew.count > 1 { Text("\(p.crew.count)").font(.caption).foregroundStyle(Color(Theme.muted)) }
@@ -65,7 +65,7 @@ struct BoardSidebar: View {
 
     private func agent(_ a: Agent, note: String) -> some View {
         row(id: "agent.\(a.name)", isOn: app.shown == .agent(a.name)) { app.open(agent: a.name) } label: {
-            Glyph(a.needsYou ? .ask : a.isWorking ? .on : .quiet)
+            StateGlyph(a.needsYou ? .ask : a.isWorking ? .on : .quiet)
             Text(a.name).lineLimit(1)
             Spacer()
             Text(a.needsYou ? "asks you" : note).font(.caption).foregroundStyle(Color(a.needsYou ? Theme.amber : Theme.muted))
@@ -83,20 +83,5 @@ struct BoardSidebar: View {
         .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(isOn ? Color.primary.opacity(0.1) : .clear).padding(.horizontal, 10))
         .accessibilityIdentifier("board.\(id)")
         .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-
-    /// Shape says it too, for people who can't tell the colours apart.
-    struct Glyph: View {
-        enum State { case ask, on, quiet }
-        let state: State
-        init(_ state: State) { self.state = state }
-
-        var body: some View {
-            Text(state == .ask ? "◆" : state == .on ? "●" : "○")
-                .font(.system(size: 10))
-                .foregroundStyle(Color(state == .ask ? Theme.amber : state == .on ? Theme.teal : Theme.faint))
-                .frame(width: 12)
-                .accessibilityHidden(true)
-        }
     }
 }

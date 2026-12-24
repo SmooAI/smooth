@@ -6,7 +6,6 @@ import {
     asks,
     changeSeat,
     effortsFor,
-    frameFrom,
     hashOf,
     jobOf,
     modelName,
@@ -251,8 +250,4 @@ test('an agent is shown with its own task, or the project it leads or helps', ()
     assert.deepEqual(ids(build), ['/b', 't', 'q']);
     assert.deepEqual(ids(idle), ['/a', undefined, 'p']);
     assert.deepEqual(ids(who('stranger')), [undefined, undefined, undefined]);
-});
-
-test('only the frames the Mac app asks for change the page', () => {
-    assert.deepEqual(['?in=page', '?token=x&in=beside', '', '?in=else'].map(frameFrom), ['page', 'beside', 'whole', 'whole']);
 });

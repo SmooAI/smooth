@@ -8,6 +8,8 @@ enum Theme {
     static let ink = NSColor(srgbRed: 0x1f / 255, green: 0x29 / 255, blue: 0x33 / 255, alpha: 1)
     static let muted = NSColor(srgbRed: 0x5a / 255, green: 0x6b / 255, blue: 0x76 / 255, alpha: 1)
     static let faint = NSColor(srgbRed: 0x9a / 255, green: 0xa5 / 255, blue: 0xad / 255, alpha: 1)
+    /// The one thing to do next. Dark enough for white text on it.
+    static let coral = NSColor(srgbRed: 0xc2 / 255, green: 0x4a / 255, blue: 0x2a / 255, alpha: 1)
     static let amberWash = NSColor(srgbRed: 0xff / 255, green: 0xf4 / 255, blue: 0xdd / 255, alpha: 1)
     static let blue = NSColor(srgbRed: 0x2a / 255, green: 0x5f / 255, blue: 0xd0 / 255, alpha: 1)
 

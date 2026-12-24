@@ -37,13 +37,14 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// The two rows that belong to a session, not to a project.
     private var sessionRows: [NSView] = []
 
-    /// A web page over the whole center, in place of the tabs.
+    /// The overview or a new project over the whole center, in place of the tabs.
     enum Page: String { case home, new }
     private(set) var page: Page?
-    private lazy var pageView: BoardWebView = {
-        let v = BoardWebView(.page)
-        v.onOpen = { [weak self] in self?.app.open($0) }
-        v.onPage = { [weak self] in self?.show(page: $0) }
+    private let shownPage = BoardPage.Shown()
+    private lazy var pageView: NSView = {
+        let v = NSHostingView(rootView: BoardPage(shown: shownPage, store: app.board, actions: app.boardActions, form: NewProject()))
+        // The window decides how large it is, not the text in it.
+        v.sizingOptions = []
         return v
     }()
     /// What the focused session can use; disabled segments, never hidden ones.
@@ -716,15 +717,16 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
 
     func show(page next: Page) {
         page = next
+        shownPage.page = next
         show(pageView)
         tellShown()
-        pageView.show(hash: next == .home ? "" : next.rawValue, at: app.client.address)
-        pageView.focusContent()
+        view.window?.makeFirstResponder(pageView)
     }
 
     private func leavePage() {
         guard page != nil else { return }
         page = nil
+        shownPage.page = nil
         tab = .terminal
     }
 

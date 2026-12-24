@@ -8,7 +8,6 @@ import remarkGfm from 'remark-gfm';
 import {
     alone,
     asks,
-    frameFrom,
     GLYPH,
     harness,
     hashOf,
@@ -38,9 +37,6 @@ import { PlaceFields, TeamFields, Templates, TeamTab } from './FlowTeam';
 import { board, usePolled, useTeams } from './useBoard';
 
 const FlowTerminal = lazy(() => import('./FlowTerminal'));
-
-/** The Mac app shows one page, or the panel beside a terminal of its own. */
-const FRAME = frameFrom(window.location.search);
 
 type Act = (path: string, body: unknown) => Promise<boolean>;
 
@@ -119,8 +115,8 @@ export default function FlowPage() {
     } else page = <Home waiting={waiting} all={all} act={act} go={go} />;
 
     return (
-        <div className={`flow ${FRAME}`}>
-            {FRAME === 'whole' && <Side overview={data} waiting={waiting} all={all} place={place} go={go} />}
+        <div className="flow">
+            <Side overview={data} waiting={waiting} all={all} place={place} go={go} />
             <main>
                 {data && error && (
                     <p className="notice bad" role="status">
@@ -545,7 +541,7 @@ function ProjectPage({ project, overview, waiting, act }: { project: Project; ov
                         {isDone(card) ? ' · finished' : lead ? ` · led by ${lead.name}` : ' · nobody is on it'}
                     </small>
                 </div>
-                {FRAME !== 'beside' && <Views view={view} set={setView} count={crew.filter((w) => w.has_terminal).length} />}
+                <Views view={view} set={setView} count={crew.filter((w) => w.has_terminal).length} />
             </div>
             {view === 'Terminals' ? (
                 crew.length ? (
@@ -554,16 +550,11 @@ function ProjectPage({ project, overview, waiting, act }: { project: Project; ov
                     <p className="page m">No agent is running on this project.</p>
                 )
             ) : (
-                <Panel isBeside={FRAME === 'beside'} tabs={asideOf({ project, story, harnesses: overview.harnesses, lead: lead?.name, act: tell })}>
+                <Panel tabs={asideOf({ project, story, harnesses: overview.harnesses, lead: lead?.name, act: tell })}>
                     <section className="chat">
                         <Log story={story}>
                             {mine.map((a) => (
-                                <Question
-                                    key={a.who.name}
-                                    ask={a}
-                                    act={tell}
-                                    go={a.who.question || FRAME === 'beside' ? undefined : () => setView('Terminals')}
-                                />
+                                <Question key={a.who.name} ask={a} act={tell} go={a.who.question ? undefined : () => setView('Terminals')} />
                             ))}
                         </Log>
                         <Composer
@@ -587,7 +578,7 @@ const ALONE: Team = { lead: { role: 'lead', on: 'claude', model: null, effort: n
  * The chat with a panel of tabs next to it. Beside a terminal there is room for
  * one column, so the chat becomes the first tab.
  */
-function Panel({ tabs, isBeside, children }: { tabs: Record<string, ReactNode>; isBeside: boolean; children: ReactNode }) {
+function Panel({ tabs, isBeside, children }: { tabs: Record<string, ReactNode>; isBeside?: boolean; children: ReactNode }) {
     const all: Record<string, ReactNode> = isBeside ? { Chat: children, ...tabs } : tabs;
     const [picked, setTab] = useState('');
     const tab = picked in all ? picked : Object.keys(all)[0];
@@ -743,7 +734,7 @@ function useWide(): boolean {
 
 function AgentPage({ who, overview, act }: { who: Who; overview: Overview; act: Act }) {
     const [view, setView] = useState<View>('Chat');
-    const isWide = useWide() && FRAME === 'whole' && who.has_terminal;
+    const isWide = useWide() && who.has_terminal;
     const job = jobOf(overview, who);
     const { card, project } = job;
     // Messages are not kept by repo, so any of them can answer.
@@ -775,11 +766,7 @@ function AgentPage({ who, overview, act }: { who: Who; overview: Overview; act: 
                 <Log story={story}>
                     {who.summary && <p className="m">{who.summary}</p>}
                     {who.needs_you && (
-                        <Question
-                            ask={job}
-                            act={tell}
-                            go={who.question || !who.has_terminal || isWide || FRAME === 'beside' ? undefined : () => setView('Terminals')}
-                        />
+                        <Question ask={job} act={tell} go={who.question || !who.has_terminal || isWide ? undefined : () => setView('Terminals')} />
                     )}
                 </Log>
                 <Composer crew={[who]} harnesses={[]} send={(to, body) => tell('/send', { to, body, about: card?.id })} />
@@ -801,7 +788,7 @@ function AgentPage({ who, overview, act }: { who: Who; overview: Overview; act: 
                         )}
                     </small>
                 </div>
-                {who.has_terminal && !isWide && FRAME === 'whole' && <Views view={view} set={setView} count={1} />}
+                {who.has_terminal && !isWide && <Views view={view} set={setView} count={1} />}
             </div>
             {isWide ? (
                 <div className="proj wide">
@@ -811,7 +798,7 @@ function AgentPage({ who, overview, act }: { who: Who; overview: Overview; act: 
             ) : view === 'Terminals' ? (
                 <Terminals crew={[who]} />
             ) : (
-                panel(FRAME === 'beside')
+                panel(false)
             )}
         </>
     );

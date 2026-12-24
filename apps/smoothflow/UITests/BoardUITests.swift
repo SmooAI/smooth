@@ -12,9 +12,8 @@ final class BoardUITests: FlowUITestCase {
 
     private func element(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
 
-    /// The mock's page says where it is. A web view has no identifier of its own.
-    private func isPage(_ place: String) -> Bool {
-        app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", place, place)).firstMatch.exists
+    private func says(_ text: String) -> Bool {
+        app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", text, text)).firstMatch.exists
     }
 
     private var headers: [String] {
@@ -34,7 +33,7 @@ final class BoardUITests: FlowUITestCase {
 
         element("board.agent.bob").click()
         XCTAssertTrue(waitUntil { self.shows(["bob"]) }, "bob alone: \(headers)")
-        XCTAssertTrue(waitUntil { self.isPage("in=beside #agent=bob") }, "bob's page beside it; tree: \(dump())")
+        XCTAssertTrue(waitUntil { self.says("Redis or memory?") }, "bob's question beside it; tree: \(dump())")
 
         element("board.project.th-login1").click()
         XCTAssertTrue(waitUntil { self.shows(["ada", "bob", "eve"]) }, "back to everybody: \(headers)")
@@ -58,6 +57,21 @@ final class BoardUITests: FlowUITestCase {
         XCTAssertTrue(waitUntil { self.app.staticTexts["Quick login"].exists || self.element("board.project.th-login1").label.contains("Quick login") }, dump())
     }
 
+    func testAMessageGoesToTheLeader() {
+        element("board.project.th-login1").click()
+        let box = app.textFields["composer.text"].firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 10), dump())
+        box.click()
+        box.typeText("Start with the cache")
+        // Something else on screen in between: what was typed is still there.
+        element("board.home").click()
+        element("board.project.th-login1").click()
+        XCTAssertTrue(waitUntil { box.value as? String == "Start with the cache" }, dump())
+        box.click()
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        XCTAssertTrue(waitUntil { self.says("to ada") && box.value as? String != "Start with the cache" }, dump())
+    }
+
     func testZoomIsOneAgentOrTheTeam() {
         element("board.project.th-login1").click()
         XCTAssertTrue(waitUntil { self.headers.count == 3 }, "\(headers)")
@@ -69,7 +83,7 @@ final class BoardUITests: FlowUITestCase {
 
     func testTheOverviewAndASessionTakeTurns() {
         app.typeKey("0", modifierFlags: .command)
-        XCTAssertTrue(waitUntil { self.isPage("in=page") }, dump())
+        XCTAssertTrue(waitUntil { self.app.staticTexts["home.title"].exists }, dump())
         element("board.agent.ivy").click()
         XCTAssertTrue(waitUntil { self.app.staticTexts["pane.note"].exists }, "ivy has no terminal here; tree: \(dump())")
         app.staticTexts["sidebar.title.fs-1b8e05bb"].click()

@@ -38,9 +38,9 @@ Every request needs the daemon's token, which the page is served with. Only repo
 on the board can be named, except that a new project can go in any folder. A terminal is a view on the agent's tmux session:
 closing it leaves the agent running.
 
-The [Mac app](SmoothFlow-macOS.md#projects-and-their-agents-smoodev-4303) shows the
-same page without its sidebar (`?in=page`), or only the panel that goes beside a
-terminal (`?in=beside`).
+The [Mac app](SmoothFlow-macOS.md#projects-and-their-agents-smoodev-4303) draws the
+same things natively from the same API. A rule about projects, jobs or teams in
+`flow.ts` has a twin in the app's `Sources/Board/`; change both.
 
 ## Related
 

@@ -140,14 +140,6 @@ export const sameTeam = (a: Team, b: Team) =>
 export const samePlace = (a: Team, b: Team) => (a.dir ?? '') === (b.dir ?? '') && !!a.trust === !!b.trust;
 const plainSeat = (s: Seat) => [s.role, s.on, s.model, s.effort, s.job];
 
-/** How the page is shown. The Mac app has its own sidebar and terminals, so it
- * asks for one `page`, or for what belongs in the panel `beside` a terminal. */
-export type Frame = 'whole' | 'page' | 'beside';
-export function frameFrom(search: string): Frame {
-    const f = new URLSearchParams(search).get('in');
-    return f === 'page' || f === 'beside' ? f : 'whole';
-}
-
 /** What is on screen; kept in the address so a reload or a link comes back to it. */
 export type Place = { at: 'home' } | { at: 'new' } | { at: 'card'; root: string; id: string } | { at: 'agent'; name: string };
 

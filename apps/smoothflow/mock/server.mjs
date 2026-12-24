@@ -160,7 +160,7 @@ const handoff = (s) => ({
     pr: s.state === 'done' ? { number: 2901, url: 'https://github.com/SmooAI/smooai/pull/2901', ci: 'green' } : null,
 });
 
-// ---------- projects (GET /api/board, the page, the terminals) ----------
+// ---------- projects (GET /api/board, one card, the terminals) ----------
 const agent = (name, o = {}) => ({
     name,
     harness: 'claude',
@@ -189,6 +189,42 @@ const cardOf = (id, o) => ({
     ...o,
 });
 let projectTitle = 'SMOODEV-1: Faster login';
+const messages = [
+    {
+        id: 'm1',
+        peer: 'ada',
+        is_mine: false,
+        body: 'I split it in **two** tasks:\n\n1. cache the keys\n2. `measure` it',
+        at: '10:02',
+        time: '2026-12-24T10:02:00Z',
+    },
+];
+/** What one project, task or agent tells about itself. */
+const story = (id) => ({
+    id,
+    about: id === 'th-login1' ? 'Logging in takes under a second.' : '',
+    log: [{ time: '2026-12-24T10:00:00Z', at: '10:00', text: `opened ${id}` }],
+    tasks: id === 'th-login1' ? [{ id: 'th-cache1', title: 'Cache the keys', is_done: false }] : [],
+    docs: [{ name: 'plan', by: 'ada', content: '# Plan\n\nKeys first.' }],
+    messages,
+    changes: [{ branch: 'th-login1-cache', files: [{ path: 'src/login.rs', added: 12, removed: 3 }] }],
+    team: null,
+    seats: {},
+});
+const teams = {
+    models: { claude: [{ id: 'claude-opus-5-6', efforts: ['low', 'high'] }], codex: [{ id: 'gpt-6.3-astra', efforts: ['low', 'high'] }] },
+    templates: [
+        {
+            name: 'solo',
+            title: 'One agent',
+            about: 'Plans and builds on its own.',
+            why: '',
+            is_mine: false,
+            missing: [],
+            team: { lead: { role: 'lead', on: 'claude', model: 'claude-opus-5-6', effort: null, job: '' }, helpers: [] },
+        },
+    ],
+};
 function board() {
     const [ada, bob, eve] = crew;
     const root = `${HOME}/dev/smooai/smooth`;
@@ -608,21 +644,20 @@ const server = http.createServer((req, res) => {
     };
     let m;
     if (url.pathname === '/api/board') return json(200, board());
-    if (url.pathname === '/api/board/rename') {
+    if (url.pathname === '/api/board/card') return json(200, story(url.searchParams.get('id')));
+    if (url.pathname === '/api/board/teams') return json(200, teams);
+    if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/board\/(rename|send|start|create|team|template)$/))) {
         let raw = '';
         req.on('data', (chunk) => (raw += chunk));
         req.on('end', () => {
-            const { name } = JSON.parse(raw);
-            projectTitle = `SMOODEV-1: ${name}`;
-            json(200, { note: `renamed it to ${name}` });
+            const b = JSON.parse(raw);
+            if (m[1] === 'rename') projectTitle = `SMOODEV-1: ${b.name}`;
+            if (m[1] === 'send')
+                messages.push({ id: `m${messages.length + 1}`, peer: b.to, is_mine: true, body: b.body, at: 'now', time: new Date().toISOString() });
+            if (m[1] === 'create') projectTitle = b.title;
+            json(200, m[1] === 'create' ? { id: 'th-login1', root: board().repos[0].root } : { note: `${m[1]}: done` });
         });
         return;
-    }
-    if (url.pathname === '/flow') {
-        res.writeHead(200, { 'content-type': 'text/html' });
-        return res.end(
-            '<!doctype html><title>flow</title><body style="background:#141110;color:#ddd;font:14px sans-serif"><h1 id=h></h1><script>const f=()=>h.textContent=`page ${location.search} ${decodeURIComponent(location.hash)}`;f();onhashchange=f</script>',
-        );
     }
     if (req.method === 'GET' && url.pathname === '/api/flow/sessions') return json(200, { sessions: [...sessions.values()] });
     if (req.method === 'GET' && (m = url.pathname.match(/^\/api\/flow\/sessions\/([^/]+)\/handoff$/))) {

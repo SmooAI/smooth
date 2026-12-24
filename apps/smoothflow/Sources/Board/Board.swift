@@ -1,10 +1,12 @@
 import Foundation
 
 /// `th`'s projects and the agents on them, as `GET /api/board` tells it. The
-/// rules match the web page's (`crates/smooth-web/web/src/flow.ts`).
+/// rules match the web app's (`crates/smooth-web/web/src/flow.ts`).
 struct Board: Decodable, Equatable, Sendable {
     var agents: [Agent]
     var repos: [Repo]
+    /// What an agent can be started on here.
+    var harnesses: [String] = []
 
     struct Repo: Decodable, Equatable, Sendable {
         var root: String
@@ -20,6 +22,19 @@ struct Board: Decodable, Equatable, Sendable {
         var who: Agent?
         var project: String?
         var helpers: [String]
+        var waitsFor: [String] = []
+        var ago = ""
+        /// Of its tasks.
+        var done = 0
+        var total = 0
+
+        var tasksDone: String { total == 0 ? "No tasks yet" : "\(done) of \(counted(total, "task"))" }
+
+        /// What to look it up by elsewhere: its issue key, if it has one, and its id.
+        var references: String {
+            let key = WorkName.split(title).key.trimmingCharacters(in: CharacterSet(charactersIn: " :·-"))
+            return key.isEmpty || key == id ? id : "\(key) · \(id)"
+        }
 
         var isDone: Bool { lane == "done" }
     }
@@ -34,7 +49,7 @@ struct Board: Decodable, Equatable, Sendable {
     /// each repo's own.
     var projects: [Project] {
         let all = repos.flatMap { repo in
-            repo.cards.filter { $0.kind == "project" && !$0.title.isEmpty }.map { Project(root: repo.root, card: $0, crew: crew(repo, $0)) }
+            repo.cards.filter { $0.kind == "project" && !$0.title.isEmpty }.map { Project(root: repo.root, repo: repo.project, card: $0, crew: crew(repo, $0)) }
         }
         let rank = { (p: Project) in p.card.isDone ? 2 : p.crew.isEmpty ? 1 : 0 }
         return all.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
@@ -74,22 +89,33 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable {
     var summary: String
     /// It runs in the background, so its terminal can be shown here.
     var hasTerminal: Bool
+    var question: String? = nil
 
     var id: String { name }
 
-    private static let harnesses = [
-        "claude": "Claude Code", "claude-code": "Claude Code", "codex": "Codex",
-        "opencode": "OpenCode", "antigravity": "Antigravity", "agy": "Antigravity",
-    ]
-
-    var harnessName: String { Self.harnesses[harness] ?? harness }
+    var harnessName: String { harnessTitle(harness) }
 
     /// "waiting for you", "working", "quiet for 4m"
     var doing: String { needsYou ? "waiting for you" : isWorking ? "working" : "quiet for \(ago)" }
 }
 
+func harnessTitle(_ id: String) -> String {
+    switch id {
+    case "claude", "claude-code": "Claude Code"
+    case "codex": "Codex"
+    case "opencode": "OpenCode"
+    case "antigravity", "agy": "Antigravity"
+    default: id
+    }
+}
+
+/// "1 task", "3 tasks"
+func counted(_ n: Int, _ one: String) -> String { "\(n) \(n == 1 ? one : one + "s")" }
+
 struct Project: Equatable, Identifiable, Sendable {
     var root: String
+    /// The repo's name.
+    var repo: String
     var card: Board.Card
     var crew: [Agent]
 
@@ -110,34 +136,41 @@ struct Project: Equatable, Identifiable, Sendable {
     var needsYou: Bool { crew.contains(where: \.needsYou) }
 }
 
+/// What an agent works on: its own task if it has one, else the project it is on.
+struct Job: Equatable, Identifiable, Sendable {
+    var who: Agent
+    var root: String?
+    var card: Board.Card?
+    var project: Board.Card?
+
+    var id: String { who.name }
+    /// What a message to it is about.
+    var about: Board.Card? { card ?? project }
+}
+
+extension Board {
+    func job(of who: Agent) -> Job {
+        var helps: Job?
+        for repo in repos {
+            let mine = repo.cards.filter { $0.who?.name == who.name }
+            if let card = mine.first(where: { $0.kind != "project" }) ?? mine.first {
+                let project = card.kind == "project" ? card : repo.cards.first { $0.id == card.project }
+                return Job(who: who, root: repo.root, card: card, project: project)
+            }
+            // Started by a project's leader, with no task right now.
+            if helps == nil, let project = repo.cards.first(where: { $0.kind == "project" && $0.helpers.contains(who.name) }) {
+                helps = Job(who: who, root: repo.root, project: project)
+            }
+        }
+        return helps ?? Job(who: who)
+    }
+
+    /// Everybody who waits for the person.
+    var asks: [Job] { agents.filter(\.needsYou).map(job) }
+}
+
 /// What a board tab is about.
 enum BoardPlace: Codable, Hashable, Sendable {
     case project(root: String, id: String)
     case agent(String)
-
-    /// The web page's address for it (`placeFrom` in `flow.ts`).
-    var hash: String {
-        switch self {
-        case let .project(root, id): "repo=\(Self.encode(root))&card=\(Self.encode(id))"
-        case let .agent(name): "agent=\(Self.encode(name))"
-        }
-    }
-
-    init?(hash: String) {
-        // The page writes spaces as `+` (URLSearchParams).
-        var c = URLComponents()
-        c.percentEncodedQuery = hash.replacingOccurrences(of: "+", with: "%20")
-        let value = { (key: String) in c.queryItems?.first { $0.name == key }?.value.flatMap { $0.isEmpty ? nil : $0 } }
-        if let root = value("repo"), let id = value("card") {
-            self = .project(root: root, id: id)
-        } else if let name = value("agent") {
-            self = .agent(name)
-        } else {
-            return nil
-        }
-    }
-
-    private static func encode(_ s: String) -> String {
-        s.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._"))) ?? s
-    }
 }
