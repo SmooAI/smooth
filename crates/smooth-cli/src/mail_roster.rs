@@ -277,7 +277,7 @@ fn ago(secs: i64) -> String {
 }
 
 fn is_harness(command: &str) -> bool {
-    ["claude", "codex", "opencode"].iter().any(|h| command.contains(h))
+    ["claude", "codex", "opencode", "agy"].iter().any(|h| command.contains(h))
 }
 
 fn commands() -> HashMap<i64, String> {

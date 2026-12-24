@@ -1537,6 +1537,8 @@ mod tests {
         std::fs::write(m.home.join(".smooth/daemon.addr"), format!("{}\n", listener.local_addr().unwrap())).unwrap();
         assert_eq!(daemon_check(&m).level, Level::Ok);
         drop(listener);
+        // Nothing serves port 1; the port just freed may be taken by another test.
+        std::fs::write(m.home.join(".smooth/daemon.addr"), "127.0.0.1:1\n").unwrap();
         assert_eq!(daemon_check(&m).level, Level::Warn);
     }
 

@@ -255,7 +255,7 @@ pub enum MsgCommands {
     /// payload on stdin. Wired up by `th harness enable`, not run by hand.
     #[command(hide = true)]
     Hook {
-        /// claude-code | codex | opencode
+        /// claude-code | codex | opencode | antigravity
         harness: String,
     },
     /// Poll for new messages and print them as they arrive.

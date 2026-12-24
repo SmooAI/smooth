@@ -33,5 +33,28 @@
                 ]
             }
         ]
+    },
+    "smooth-mail": {
+        "SessionStart": [
+            {
+                "type": "command",
+                "command": "th msg hook antigravity || echo '{}'",
+                "timeout": 10
+            }
+        ],
+        "PreInvocation": [
+            {
+                "type": "command",
+                "command": "th msg hook antigravity || echo '{}'",
+                "timeout": 10
+            }
+        ],
+        "Stop": [
+            {
+                "type": "command",
+                "command": "th msg hook antigravity || echo '{}'",
+                "timeout": 10
+            }
+        ]
     }
 }

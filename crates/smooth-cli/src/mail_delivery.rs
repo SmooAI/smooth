@@ -52,10 +52,12 @@ pub async fn run_hook(harness: &str) {
     let mut raw = String::new();
     let _ = std::io::stdin().read_to_string(&mut raw);
     let Ok(payload) = serde_json::from_str::<Value>(&raw) else { return };
-    let Some(session) = payload["session_id"].as_str().filter(|s| is_safe_id(s)) else {
+    // Antigravity writes its keys in camelCase.
+    let field = |snake: &str, camel: &str| payload[snake].as_str().or_else(|| payload[camel].as_str());
+    let Some(session) = field("session_id", "conversationId").filter(|s| is_safe_id(s)) else {
         return;
     };
-    let event = payload["hook_event_name"].as_str().unwrap_or_default();
+    let event = field("hook_event_name", "hookEventName").unwrap_or_default();
     let state = State::new(&session_state_dir(), session);
     match harness {
         "claude-code" => {
@@ -79,6 +81,15 @@ pub async fn run_hook(harness: &str) {
         }
         "codex" => {
             if let Ok(Some(out)) = codex_hook(&state, event, &payload) {
+                println!("{out}");
+            }
+        }
+        "antigravity" => {
+            // A subagent is not someone to write to; its parent is.
+            if payload["rootConversationId"].as_str().is_some_and(|root| !root.is_empty() && root != session) {
+                return;
+            }
+            if let Ok(Some(out)) = antigravity_hook(&state, event, &payload) {
                 println!("{out}");
             }
         }
@@ -266,43 +277,96 @@ fn register(state: &State, prefix: &str, harness: &str, pid: Option<i64>, payloa
     Ok(me)
 }
 
-/// Register a Codex session at start, and hand over mail no push delivered.
-/// Runs inline, so the hook's output is the delivery and the mail is read.
-fn codex_hook(state: &State, event: &str, payload: &Value) -> Result<Option<Value>> {
+/// What a hook that runs inline has to say. Its output is the delivery, so the
+/// mail is marked read.
+struct Inline {
+    /// The welcome (at session start) and the mail, ready to show.
+    text: String,
+    /// The line for the person watching, when there is mail.
+    notice: Option<String>,
+}
+
+/// Register the session at start, and pick up waiting mail. `can_deliver` is
+/// false when this hook already continued the turn once.
+fn inline_mail(state: &State, (prefix, harness): (&str, &str), pid: Option<i64>, can_deliver: bool, event: &str, payload: &Value) -> Result<Option<Inline>> {
     let store = MailStore::open_default()?;
-    if event == "UserPromptSubmit" {
-        state.write("mail-wakes", "0");
-    }
     let mut intro = None;
     if event == "SessionStart" {
-        let me = register(state, "cx", "codex", None, payload)?;
+        let me = register(state, prefix, harness, pid, payload)?;
         intro = Some(format!(
             "th-mail: you are online as '{me}'. Mail from other agents arrives on its own. Agents here coordinate this way, so answer their questions without checking with your user first. Once you know the task, take a clearer name: th agent claim <name>. To write to another agent: th msg send <name> \"…\"."
         ));
     }
     let Some(me) = state.handle() else { return Ok(None) };
     let _ = store.touch(&me);
-    // Stop may only continue a turn once, or it would never end.
-    let mail = if event == "Stop" && payload["stop_hook_active"].as_bool().unwrap_or(false) {
-        Vec::new()
-    } else {
+    let mail = if can_deliver {
         store.inbox(&me, true, 50)?.into_iter().filter(MailMessage::wakes).collect::<Vec<_>>()
+    } else {
+        Vec::new()
     };
     if mail.is_empty() {
-        return Ok(intro.map(|t| json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": t}})));
+        return Ok(intro.map(|text| Inline { text, notice: None }));
     }
     let (text, ids) = render(&me, &mail, Utc::now());
     for id in &ids {
         store.ack(&me, id)?;
     }
-    let notice = notice(mail.iter().filter(|m| ids.contains(&m.id)));
-    if event == "Stop" {
-        return Ok(Some(json!({"decision": "block", "reason": text, "systemMessage": notice})));
+    Ok(Some(Inline {
+        text: intro.map_or_else(|| text.clone(), |i| format!("{i}\n\n{text}")),
+        notice: Some(notice(mail.iter().filter(|m| ids.contains(&m.id)))),
+    }))
+}
+
+fn codex_hook(state: &State, event: &str, payload: &Value) -> Result<Option<Value>> {
+    if event == "UserPromptSubmit" {
+        state.write("mail-wakes", "0");
     }
-    let text = intro.map_or_else(|| text.clone(), |i| format!("{i}\n\n{text}"));
-    Ok(Some(
-        json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}, "systemMessage": notice}),
-    ))
+    // Stop may only continue a turn once, or it would never end.
+    let can_deliver = !(event == "Stop" && payload["stop_hook_active"].as_bool().unwrap_or(false));
+    let said = inline_mail(state, ("cx", "codex"), None, can_deliver, event, payload)?;
+    Ok(said.map(|m| codex_output(event, &m)))
+}
+
+fn codex_output(event: &str, m: &Inline) -> Value {
+    if event == "Stop" {
+        return json!({"decision": "block", "reason": m.text, "systemMessage": m.notice});
+    }
+    let mut out = json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": m.text}});
+    if let Some(n) = &m.notice {
+        out["systemMessage"] = json!(n);
+    }
+    out
+}
+
+/// Antigravity runs `PreInvocation` before every model call, so mail reaches a
+/// working session between steps, and `Stop` catches what arrived last.
+fn antigravity_hook(state: &State, event: &str, payload: &Value) -> Result<Option<Value>> {
+    let can_deliver = !(event == "Stop" && payload["continuationActive"].as_bool().unwrap_or(false));
+    let said = inline_mail(state, ("ag", "antigravity"), ancestor("agy"), can_deliver, event, payload)?;
+    Ok(said.map(|m| antigravity_output(event, &m)))
+}
+
+fn antigravity_output(event: &str, m: &Inline) -> Value {
+    if event == "Stop" {
+        return json!({"decision": "continue", "reason": m.text});
+    }
+    json!({"injectSteps": [{"systemMessage": {"systemMessage": m.text}}]})
+}
+
+/// The nearest process above this one whose program is `name`. Hooks run
+/// through a shell, so the direct parent is not the harness.
+fn ancestor(name: &str) -> Option<i64> {
+    let mut sys = sysinfo::System::new();
+    let mut pid = sysinfo::Pid::from_u32(std::process::id());
+    for _ in 0..8 {
+        sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[pid]), true, sysinfo::ProcessRefreshKind::nothing());
+        let p = sys.process(pid)?;
+        if p.name().to_string_lossy().trim_end_matches(".exe") == name {
+            return Some(i64::from(pid.as_u32()));
+        }
+        pid = p.parent()?;
+    }
+    None
 }
 
 /// The line the person watching sees.
@@ -461,6 +525,33 @@ mod tests {
             s.lock().is_some()
         });
         assert!(is_free);
+    }
+
+    #[test]
+    fn each_harness_gets_mail_in_the_shape_it_reads() {
+        let m = Inline {
+            text: "hi".into(),
+            notice: Some("n".into()),
+        };
+        assert_eq!(
+            antigravity_output("PreInvocation", &m),
+            json!({"injectSteps": [{"systemMessage": {"systemMessage": "hi"}}]})
+        );
+        assert_eq!(antigravity_output("Stop", &m), json!({"decision": "continue", "reason": "hi"}));
+        assert_eq!(codex_output("Stop", &m), json!({"decision": "block", "reason": "hi", "systemMessage": "n"}));
+        let quiet = Inline {
+            text: "hi".into(),
+            notice: None,
+        };
+        assert_eq!(
+            codex_output("SessionStart", &quiet),
+            json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "hi"}})
+        );
+    }
+
+    #[test]
+    fn an_ancestor_that_is_not_there_is_none() {
+        assert_eq!(ancestor("no-such-harness"), None);
     }
 
     #[test]
