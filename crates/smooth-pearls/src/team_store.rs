@@ -41,6 +41,8 @@ pub struct Team {
     pub id: String,
     pub goal: String,
     pub repo: Option<String>,
+    /// The project (an epic pearl) it works on, if any.
+    pub project: Option<String>,
     pub leader: String,
     #[serde(skip)]
     pub leader_session: String,
@@ -80,7 +82,7 @@ pub fn one_line(s: &str) -> String {
     visible.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-const TEAM_COLS: &str = "id, goal, repo, leader, leader_session, created_at, ended_at";
+const TEAM_COLS: &str = "id, goal, repo, leader, leader_session, created_at, ended_at, project";
 
 fn row_to_team(r: &rusqlite::Row<'_>) -> rusqlite::Result<Team> {
     Ok(Team {
@@ -91,6 +93,7 @@ fn row_to_team(r: &rusqlite::Row<'_>) -> rusqlite::Result<Team> {
         leader_session: r.get(4)?,
         created_at: parse_dt(&r.get::<_, String>(5)?),
         ended_at: parse_opt_dt(r.get::<_, Option<String>>(6)?.as_deref()),
+        project: r.get(7)?,
     })
 }
 
@@ -122,6 +125,17 @@ impl MailStore {
             )
             .context("create team")?;
         self.get_team(&id)?.context("the team just created")
+    }
+
+    /// Record which project the team works on.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn set_team_project(&self, team_id: &str, project: &str) -> Result<()> {
+        self.conn
+            .execute("UPDATE teams SET project = ?1 WHERE id = ?2", params![project, team_id])
+            .context("set team project")?;
+        Ok(())
     }
 
     /// # Errors

@@ -30,6 +30,21 @@ not "high"/"low". `--label` is **singular** — one label per flag. To label an
 existing pearl use `th pearls label <id> add <label>`; `th pearls update` has no
 label flag. Add dependencies with `th pearls dep add <issue> <depends-on>`.
 
+## Projects
+
+A project is an epic pearl with tasks, documents and notes that every agent on it
+shares. If `th pearls show <id>` names a project, read `th project show <id>`
+before you start, and add to it as you go:
+
+```bash
+th pearls create --title="<task>" --project <project>   # or: th project add <project> "<task>"
+th project note <project> "found the cause: …"
+th project doc <project> plan                           # read; --write --rev <n> replaces it
+```
+
+Need a decision from your user? `th agent status waiting "<question>"` puts it at
+the top of their board (`th board`).
+
 ## Rules
 
 - **Create the pearl before writing code**; mark `in_progress` when you start;

@@ -7,6 +7,7 @@
 pub mod mail_store;
 pub mod memory;
 pub mod memory_tools;
+pub mod project_store;
 pub mod query;
 pub mod registry;
 #[allow(clippy::missing_errors_doc)]
@@ -18,6 +19,7 @@ pub mod types;
 pub use mail_store::{AgentStatus, MailAgent, MailMessage, MailStore, MessageKind};
 pub use memory::{Memory, MemoryStore};
 pub use memory_tools::register_memory_tools;
+pub use project_store::ProjectDoc;
 pub use query::PearlQuery;
 pub use registry::Registry;
 pub use store::{default_db_path, resolve_project_root, ImportOutcome, PearlStore};

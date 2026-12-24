@@ -452,6 +452,7 @@ impl MailStore {
         // error is the whole migration.
         let _ = conn.execute("ALTER TABLE agents ADD COLUMN machine TEXT", []);
         let _ = conn.execute("ALTER TABLE agents ADD COLUMN session_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE teams ADD COLUMN project TEXT", []);
         Ok(Self { conn })
     }
 

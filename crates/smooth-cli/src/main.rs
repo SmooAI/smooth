@@ -37,6 +37,8 @@ mod imessage_setup;
 mod install_prompt;
 use smooth_tools::mcp_config;
 mod agent_session;
+mod board;
+mod board_screen;
 /// th-19dac1: `th harness` — per-provider toolbox setup (EPIC th-1945b9).
 mod harness;
 mod harness_agentic;
@@ -64,6 +66,7 @@ mod operator_serve;
 mod pearls_handoff;
 /// th-55b2c7: `th pkg` — one package, N harness renderings.
 mod pkg;
+mod project;
 /// Reclaimable-disk findings reported by `th doctor` (pearl th-91de11).
 mod reclaim;
 /// macOS Reminders setup driven by `th doctor --setup-reminders` (pearl th-94cc4a).
@@ -83,7 +86,7 @@ mod vault;
 use smooai::cmd_orgs;
 
 use anstream::{eprintln, print, println};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use clap::{Parser, Subcommand};
 use dialoguer::{theme::ColorfulTheme, Input, Password, Select};
@@ -423,15 +426,15 @@ enum Commands {
     },
     /// Show unread agent mail (the same mailbox as `th msg inbox`).
     Inbox,
-    /// Pearl projects in the global registry (`~/.smooth/registry.json`) — `list`
-    /// shows every tracked project.
+    /// A goal several agents work on together, with its tasks, documents and notes
     ///
-    /// Register one by running `th pearls init` inside it. For per-pearl work use
-    /// `th pearls`.
+    /// A project is an epic pearl, and its tasks are the pearls under it. On its
+    /// own, `th project` opens the board. (`th pearls projects` lists the repos
+    /// that have pearls.)
     #[command(visible_alias = "projects")]
     Project {
         #[command(subcommand)]
-        cmd: ProjectCommands,
+        cmd: Option<project::ProjectCommands>,
     },
     /// Local pearl database (`~/.smooth/pearls.db`) — `status`, `path`,
     /// `backup` hint.
@@ -625,6 +628,10 @@ enum Commands {
         #[command(subcommand)]
         cmd: Option<team::TeamCommands>,
     },
+    /// This repo's pearls, who is on each, and a box to talk to them
+    ///
+    /// A live screen: watch agents work, message them, or start one on a pearl.
+    Board(board::BoardArgs),
     /// How much of each harness's plan is used, and when it resets
     ///
     /// The 5-hour, daily and weekly limits of Claude Code, Codex and Antigravity.
@@ -1690,14 +1697,6 @@ enum OperatorCommands {
 }
 
 #[derive(Subcommand)]
-enum ProjectCommands {
-    /// Not implemented — run `th pearls init` inside the project instead.
-    Create { name: String, description: Option<String> },
-    /// List every project in `~/.smooth/registry.json`.
-    List,
-}
-
-#[derive(Subcommand)]
 enum DbCommands {
     /// Show database status
     Status,
@@ -1791,6 +1790,9 @@ enum PearlCommands {
         priority: u8,
         #[arg(long)]
         label: Vec<String>,
+        /// The project it belongs to (see `th project list`)
+        #[arg(long)]
+        project: Option<String>,
     },
     /// List pearls
     List {
@@ -2344,6 +2346,7 @@ async fn run_main() -> Result<()> {
         Some(Commands::Spawn(args)) => agent_session::cmd_spawn(args).await,
         Some(Commands::Resume(args)) => agent_session::cmd_resume(args).await,
         Some(Commands::Team { cmd }) => team::cmd_team(cmd).await,
+        Some(Commands::Board(args)) => board::cmd(args).await,
         Some(Commands::Limits(args)) => limits::cmd(args).await,
         Some(Commands::Audit { cmd }) => cmd_audit(cmd),
         Some(Commands::Web) => {
@@ -2370,24 +2373,12 @@ async fn run_main() -> Result<()> {
         Some(Commands::Providers { cmd }) => cmd_providers(cmd).await,
         Some(Commands::Prime { ready_limit }) => cmd_prime(ready_limit),
         Some(Commands::InstallPrompt { copy }) => install_prompt::cmd_install_prompt(copy),
-        Some(Commands::Project { cmd }) => cmd_project(cmd),
+        Some(Commands::Project { cmd }) => project::cmd(cmd).await,
     }
 }
 
-/// `th project *` — the global registry view. `list` is the same data
-/// `th pearls projects` prints; `create` never had an implementation
-/// (`th pearls init` inside the project is what registers it).
-fn cmd_project(cmd: ProjectCommands) -> Result<()> {
-    match cmd {
-        ProjectCommands::List => print_registered_projects(),
-        ProjectCommands::Create { .. } => {
-            bail!("`th project create` is not implemented — run `th pearls init` inside the project to register it")
-        }
-    }
-}
-
-/// Print every project in `~/.smooth/registry.json`. Shared by
-/// `th pearls projects` and `th project list`.
+/// Print every project in `~/.smooth/registry.json`. For
+/// `th pearls projects`.
 fn print_registered_projects() -> Result<()> {
     let registry = smooth_pearls::Registry::load()?;
     let projects = registry.list();
@@ -5033,7 +5024,9 @@ async fn cmd_pearls(cmd: PearlCommands) -> Result<()> {
             r#type,
             priority,
             label,
+            project,
         } => {
+            let parent_id = project.map(|p| store.project_of(&p)).transpose()?.map(|p| p.id);
             let pearl_type = smooth_pearls::PearlType::from_str_loose(&r#type).unwrap_or(smooth_pearls::PearlType::Task);
             let prio = smooth_pearls::Priority::from_u8(priority).unwrap_or(smooth_pearls::Priority::Medium);
 
@@ -5043,7 +5036,7 @@ async fn cmd_pearls(cmd: PearlCommands) -> Result<()> {
                 pearl_type,
                 priority: prio,
                 assigned_to: None,
-                parent_id: None,
+                parent_id,
                 labels: label,
             };
             let issue = store.create(&new)?;
@@ -5086,6 +5079,9 @@ async fn cmd_pearls(cmd: PearlCommands) -> Result<()> {
             println!("  {} {} | {} | {}", "ID:".dimmed(), issue.id, issue.priority, issue.pearl_type);
             if let Some(ref assignee) = issue.assigned_to {
                 println!("  {} {assignee}", "Assigned:".dimmed());
+            }
+            if let Some(p) = issue.parent_id.as_deref().map(|p| store.get(p)).transpose()?.flatten() {
+                println!("  {} {} (th project show {})", "Project:".dimmed(), p.title, p.id);
             }
             if let Some(dt) = issue.scheduled_at {
                 let tag = if dt <= Utc::now() { " (due)" } else { "" };
@@ -5168,12 +5164,21 @@ async fn cmd_pearls(cmd: PearlCommands) -> Result<()> {
             priority,
             assign,
         } => {
+            let status = status.as_deref().and_then(smooth_pearls::PearlStatus::from_str_loose);
+            let mut assigned_to = assign.map(|a| if a.is_empty() { None } else { Some(a) });
+            // An agent that takes a pearl is the one on it: `th board` shows who.
+            if assigned_to.is_none() && status == Some(smooth_pearls::PearlStatus::InProgress) {
+                let is_free = store
+                    .get(&id)?
+                    .is_some_and(|p| p.assigned_to.is_none() || p.status != smooth_pearls::PearlStatus::InProgress);
+                assigned_to = mail::session_handle().filter(|_| is_free).map(Some);
+            }
             let updates = smooth_pearls::PearlUpdate {
                 title,
                 description,
-                status: status.as_deref().and_then(smooth_pearls::PearlStatus::from_str_loose),
+                status,
                 priority: priority.and_then(smooth_pearls::Priority::from_u8),
-                assigned_to: assign.map(|a| if a.is_empty() { None } else { Some(a) }),
+                assigned_to,
                 ..Default::default()
             };
             let updated = store.update(&id, &updates)?;
@@ -8174,7 +8179,7 @@ mod org_cli_tests {
 mod cli_dispatch_tests {
     use clap::{CommandFactory, Parser};
 
-    use super::{Cli, Commands, ProjectCommands};
+    use super::{Cli, Commands};
 
     /// clap's own derive validator — catches malformed `#[arg]`/`#[command]`
     /// definitions (duplicate long flags, bad defaults) that otherwise only
@@ -8382,44 +8387,21 @@ mod cli_dispatch_tests {
         assert!(found >= 9, "expected the audited delete verbs to be reachable, found {found}");
     }
 
-    /// Pearl th-91de11: `main`'s dispatch used to end in a `Some(_) =>` arm that
-    /// printed "Command not yet implemented. Coming soon!" and returned `Ok`.
-    /// That wildcard defeated match exhaustiveness — `th project` was unwired
-    /// and exited 0 — so a new `Commands` variant could ship dead and silent.
-    /// The arm is gone; this test pins the two `project` verbs that it hid.
+    /// Bare `th project` is the board; `projects` and `create` still parse.
     #[test]
     fn project_subcommands_parse_to_their_own_variant() {
-        let list = Cli::try_parse_from(["th", "project", "list"]).expect("th project list");
-        assert!(matches!(list.command, Some(Commands::Project { cmd: ProjectCommands::List })));
-
-        let create = Cli::try_parse_from(["th", "project", "create", "demo"]).expect("th project create");
+        use crate::project::ProjectCommands as P;
+        let parse = |args: &[&str]| match Cli::try_parse_from(args).expect("parses").command {
+            Some(Commands::Project { cmd }) => cmd,
+            _ => panic!("not a project command"),
+        };
+        assert!(parse(&["th", "project"]).is_none());
+        assert!(matches!(parse(&["th", "projects", "list"]), Some(P::List { json: false })));
+        assert!(matches!(parse(&["th", "project", "create", "demo"]), Some(P::New { .. })));
         assert!(matches!(
-            create.command,
-            Some(Commands::Project {
-                cmd: ProjectCommands::Create { .. }
-            })
+            parse(&["th", "project", "doc", "th-1", "plan", "--write", "--rev", "2"]),
+            Some(P::Doc { rev: Some(2), write: true, .. })
         ));
-    }
-
-    /// `th projects` is the documented alias and must reach the same variant.
-    #[test]
-    fn projects_alias_reaches_the_project_variant() {
-        let aliased = Cli::try_parse_from(["th", "projects", "list"]).expect("th projects list");
-        assert!(matches!(aliased.command, Some(Commands::Project { cmd: ProjectCommands::List })));
-    }
-
-    /// `th project create` has no implementation and must say so with a
-    /// non-zero exit, not the old "Coming soon!" + success.
-    #[test]
-    fn project_create_fails_loudly_instead_of_succeeding_silently() {
-        let err = super::cmd_project(ProjectCommands::Create {
-            name: "demo".to_string(),
-            description: None,
-        })
-        .expect_err("`th project create` must not report success");
-        let msg = err.to_string();
-        assert!(msg.contains("not implemented"), "{msg}");
-        assert!(msg.contains("th pearls init"), "the error must point at the working path: {msg}");
     }
 
     /// Pearl th-f50195: `th audit list`/`tail` matched only `<actor>.log`, so

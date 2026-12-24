@@ -121,12 +121,12 @@ async function send($: Engine, to: string, text: string) {
     await update($, seen, () => newest);
 }
 
-// The team screen is th's own. It opens in a pane beside this one where the
-// terminal can do that; elsewhere the person runs it themselves.
-async function startTeam($: Engine) {
+// These screens are th's own. They open in a pane beside this one where the
+// terminal can do that; elsewhere the person runs them themselves.
+async function openScreen($: Engine, args: string[], otherwise: string) {
     const env = await $.process.hookEnv();
-    const ran = await $.process.run(['th', 'team', 'new'], { env }).catch((e) => ({ exitCode: 1, stdout: '', stderr: String(e) }));
-    await update($, note, () => (ran.exitCode === 0 ? '' : 'To start a team, run `th team` in a terminal.'));
+    const ran = await $.process.run(['th', ...args], { env }).catch((e) => ({ exitCode: 1, stdout: '', stderr: String(e) }));
+    await update($, note, () => (ran.exitCode === 0 ? '' : otherwise));
 }
 
 const flat = (text: string, max: number) => {
@@ -320,7 +320,20 @@ export const register: Register = (on) => {
                     ))}
                 </Box>
                 {plans.length > 0 && usage}
-                <Button key="team" plain color="suggestion" label="✦ Start a team" onPress={() => startTeam($)} />
+                <Button
+                    key="board"
+                    plain
+                    color="suggestion"
+                    label="◈ Projects and tasks"
+                    onPress={() => openScreen($, ['board'], 'To see the board, run `th board` in a terminal.')}
+                />
+                <Button
+                    key="team"
+                    plain
+                    color="suggestion"
+                    label="✦ Start a team"
+                    onPress={() => openScreen($, ['team', 'new'], 'To start a team, run `th team` in a terminal.')}
+                />
                 {!all && quiet > 0 && (
                     <Button key="all" plain dimColor label={`+ ${quiet} quiet for over a day`} onPress={() => update($, isAll, () => true)} />
                 )}

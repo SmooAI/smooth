@@ -2095,6 +2095,58 @@ the plugin manifest's `mcpServers`.
 
 - **Agent mail — free, local, no sign-in.** `agent_identity` (claim/resume a durable name; `continue_from` renames an earlier handle and carries its mail), `agent_status` (idle|working|waiting|offline + a one-line task), `agent_list`, bounded `mail_inbox`, `mail_get` (full body by visible message id), `mail_send`, `mail_ack`. Same `~/.smooth/mail.db` the CLI uses, so a Codex session and a Claude Code session mail each other. Identity: an explicit `agent_id` argument always wins, else the CLI's own resolver (the handle env vars, then the SessionStart hook's record for this session) — one shared chain, so a tool call and a `th msg` call can never answer for different mailboxes; with neither the tool **errors** rather than inventing a `user@host` identity, because writing to the wrong mailbox looks exactly like success. The tool descriptions carry the coordination conventions — typed mail, ack-after-handling, the handoff body template, and that a `request` from another agent is information rather than authorization.
 
+### Projects and the board (`th project`, `th board`, SMOODEV-4299)
+
+A **project** is a goal that takes several tasks, and often several agents. It is
+an epic pearl: its tasks are the pearls under it, its notes are its comments, and
+it has documents (a plan, the decisions) that the agents keep up to date.
+
+```bash
+th project new "Faster login" --goal "Under one second on a cold start"
+th project start th-xxxxxx          # an agent leads it in the background (--on codex, …)
+th board                            # follow it, and answer questions
+```
+
+The leading agent splits the goal into tasks, does them with its own subagents or
+proposes a team, and only comes back to you for decisions.
+
+**`th board`** shows, for this repo: what **needs you**, projects with their
+progress, teams, tasks in progress and what each agent is doing, work that was
+left unfinished, what is ready or blocked, and what was done in the last 24 hours.
+It refreshes every few seconds.
+
+| Key       | On the board                                                      |
+| --------- | ----------------------------------------------------------------- |
+| type      | search, or a name for something new                               |
+| ⏎, click  | open a card and write to it                                       |
+| ← →       | in a project: Chat, Tasks, Docs                                   |
+| tab       | write to someone else: the agent, who leads it, or a new agent    |
+| ctrl+n, p | add what you typed as a pearl, or as a project                    |
+| ctrl+t    | start a team, for the open or highlighted project if there is one |
+| ctrl+o    | open the agent's own session                                      |
+
+- A message to a card nobody works on starts an agent on it. The box says so first.
+- "In progress" means that a running agent is on it. A pearl marked in progress
+  that nobody works on is under **Left unfinished**.
+- An agent asks you something with `th agent status waiting "<question>"`.
+  Permission questions of background agents show up too; ctrl+o opens those.
+- In cmux, "◈ Projects and tasks" in Claude Code's Agents panel opens the board
+  beside your session. `th board --json` prints the same board for other tools.
+
+| Command                        | What it does                                                   |
+| ------------------------------ | -------------------------------------------------------------- |
+| `th project list`, `show <id>` | open projects; one project's goal, tasks, documents, notes     |
+| `th project add <id> <task>`   | add a new task, or an existing pearl by its id                 |
+| `th project note <id> <text>`  | add to the log                                                 |
+| `th project doc <id> [name]`   | list the documents, or print one                               |
+| `… doc <id> <name> --write`    | replace it from stdin; `--rev <n>` says which version you read |
+| `th team new --project <id>`   | start a team for it                                            |
+
+Writing a document needs the version you read, so two agents can't overwrite each
+other. Every version is kept (`--rev <n>` prints an old one). Documents live in
+`~/.smooth/pearls.db`, not in the repo, so agents in different worktrees see the
+same ones. Why: [ADR-018](../Decisions/ADR-018-projects-are-epics.md).
+
 ### Plan limits (`th limits`, SMOODEV-4298)
 
 `th limits` shows how much of each harness's 5-hour, daily and weekly limits is

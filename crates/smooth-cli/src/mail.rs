@@ -63,10 +63,17 @@ pub enum AgentCommands {
     /// Publish presence: what this agent is doing right now.
     Status {
         /// idle | working | waiting | offline
-        #[arg(long)]
-        status: String,
-        /// Free-form "what I'm working on". Pass an empty string to clear.
-        #[arg(long)]
+        #[arg(value_name = "STATUS", required_unless_present = "status")]
+        state: Option<String>,
+        /// What you work on, or what you ask your user when waiting. An empty
+        /// string clears it
+        #[arg(value_name = "TASK")]
+        doing: Option<String>,
+        /// The same as STATUS
+        #[arg(long, conflicts_with_all = ["state", "doing"])]
+        status: Option<String>,
+        /// The same as TASK
+        #[arg(long, conflicts_with = "doing")]
         task: Option<String>,
         /// Which agent (defaults to the resolved handle).
         #[arg(long)]
@@ -651,9 +658,16 @@ pub async fn cmd_agent(cmd: AgentCommands) -> Result<()> {
                 println!("{} {unread}", "unread".dimmed());
             }
         }
-        AgentCommands::Status { status, task, name } => {
+        AgentCommands::Status {
+            state,
+            doing,
+            status,
+            task,
+            name,
+        } => {
             let name = name.unwrap_or_else(resolve_handle);
-            let status: AgentStatus = status.parse()?;
+            let task = doing.or(task);
+            let status: AgentStatus = state.or(status).unwrap_or_default().parse()?;
             s.set_status(&name, status, task.as_deref()).await?;
             println!(
                 "{} {} is {}{}",
@@ -845,7 +859,7 @@ pub async fn cmd_msg(cmd: Option<MsgCommands>) -> Result<()> {
         use crate::mail_picker::Next;
         return match crate::mail_picker::run(resolve_handle(), session_handle().is_some())? {
             Some(Next::Open(name)) => crate::agent_session::cmd_resume(crate::agent_session::ResumeArgs::named(name)).await,
-            Some(Next::StartTeam) => crate::team::cmd_team(None).await,
+            Some(Next::StartTeam | Next::StartTeamFor(_)) => crate::team::cmd_team(None).await,
             None => Ok(()),
         };
     };
@@ -1633,8 +1647,17 @@ mod cli_tests {
         else {
             panic!("expected status")
         };
-        assert_eq!(status.parse::<AgentStatus>().unwrap(), AgentStatus::Working);
+        assert_eq!(status.as_deref(), Some("working"));
         assert_eq!(task.as_deref(), Some("th-374f85"));
+
+        // The short form that agents are told to use.
+        let TestCommands::Agent {
+            cmd: AgentCommands::Status { state, doing, .. },
+        } = parse(&["th", "agent", "status", "waiting", "Redis or memory?"]).cmd
+        else {
+            panic!("expected status")
+        };
+        assert_eq!((state.as_deref(), doing.as_deref()), (Some("waiting"), Some("Redis or memory?")));
 
         let TestCommands::Agent {
             cmd: AgentCommands::Claim { name },
