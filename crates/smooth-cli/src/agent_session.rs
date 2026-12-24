@@ -502,6 +502,19 @@ fn tmux() -> Command {
     c
 }
 
+/// This background session has stopped at a permission question.
+pub fn is_asking(session: &str) -> bool {
+    let Ok(name) = std::fs::read_to_string(session_state_dir().join("tmux").join(session)) else {
+        return false;
+    };
+    tmux()
+        .args(["capture-pane", "-p", "-t", &format!("={}:", name.trim())])
+        .output()
+        .is_ok_and(|o| {
+            o.status.success() && smooth_tmux::detect::detect_state(&String::from_utf8_lossy(&o.stdout)) == smooth_tmux::detect::PaneState::AwaitingApproval
+        })
+}
+
 fn has_tmux(name: &str) -> bool {
     tmux()
         .args(["has-session", "-t", &format!("={name}")])
@@ -549,7 +562,7 @@ fn in_cmux() -> Option<(String, String)> {
 pub fn open_for_person(args: &[&str]) -> Result<bool> {
     let Some((cmux, caller)) = in_cmux() else { return Ok(false) };
     let mut command = String::from("env");
-    for v in ["SMOOTH_MAIL_DB", "SMOOTH_AGENT_SESSIONS_DIR"] {
+    for v in ["SMOOTH_MAIL_DB", "SMOOTH_AGENT_SESSIONS_DIR", "SMOOTH_PEARLS_DB"] {
         if let Ok(value) = std::env::var(v) {
             command.push_str(&format!(" {}", quoted(&format!("{v}={value}"))));
         }
@@ -664,7 +677,7 @@ impl Launch {
         for v in Self::cleared() {
             out.extend(["-u".to_string(), v.to_string()]);
         }
-        for v in ["PATH", "SMOOTH_MAIL_DB", "SMOOTH_AGENT_SESSIONS_DIR"] {
+        for v in ["PATH", "SMOOTH_MAIL_DB", "SMOOTH_AGENT_SESSIONS_DIR", "SMOOTH_PEARLS_DB"] {
             if let Ok(value) = std::env::var(v) {
                 out.push(format!("{v}={value}"));
             }

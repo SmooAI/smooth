@@ -82,8 +82,9 @@ struct App {
 ///
 /// # Errors
 /// Returns an error when the terminal can't be read or drawn on.
-pub fn run(agents: Vec<Entry>, harnesses: Vec<&'static str>, taken: HashSet<String>, dir: &Path, leader: Option<&str>) -> Result<Option<Plan>> {
+pub fn run(agents: Vec<Entry>, harnesses: Vec<&'static str>, taken: HashSet<String>, dir: &Path, leader: Option<&str>, goal: &str) -> Result<Option<Plan>> {
     let mut app = App::new(agents, harnesses, taken, dir, leader);
+    app.goal = goal.to_string();
     let mut terminal = ratatui::init();
     let _ = crossterm::execute!(std::io::stdout(), event::EnableMouseCapture, event::EnableBracketedPaste);
     let result = main_loop(&mut terminal, &mut app);

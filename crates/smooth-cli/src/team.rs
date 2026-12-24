@@ -7,12 +7,12 @@
 use std::fmt::Write as _;
 use std::io::IsTerminal as _;
 
-use anstream::println;
+use anstream::{print, println};
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
 use owo_colors::OwoColorize;
 use smooth_pearls::team_store::one_line;
-use smooth_pearls::{AgentStatus, MailStore, MessageKind, Team, TeamMember, TeamTask};
+use smooth_pearls::{AgentStatus, MailStore, MessageKind, Pearl, PearlStore, Team, TeamMember, TeamTask};
 
 use crate::agent_session;
 use crate::mail::{current_session_id, resolve_handle};
@@ -29,6 +29,9 @@ pub enum TeamCommands {
         /// Suggest this agent as the leader.
         #[arg(long)]
         leader: Option<String>,
+        /// The project it is for (`th project list`).
+        #[arg(long)]
+        project: Option<String>,
     },
     /// For an agent: propose a team that this session leads. Your user approves it once with
     /// `th team approve`; after that you can give its members work.
@@ -39,6 +42,9 @@ pub enum TeamCommands {
         /// An agent to include, by name (`th msg agents`). Repeat for more.
         #[arg(long = "member", short = 'm')]
         members: Vec<String>,
+        /// The project it is for (`th project list`).
+        #[arg(long)]
+        project: Option<String>,
     },
     /// Propose more members. They need your user's approval too.
     Add {
@@ -77,15 +83,16 @@ pub enum TeamCommands {
 const NOT_IN_A_SESSION: &str = "only an agent session can lead a team. Ask your agent to start one, for example: \"lead a team with <agent> to …\"";
 
 pub async fn cmd_team(cmd: Option<TeamCommands>) -> Result<()> {
-    let cmd = cmd.unwrap_or(TeamCommands::New { leader: None });
+    let cmd = cmd.unwrap_or(TeamCommands::New { leader: None, project: None });
     let mail = Mail::open().await?;
     let Some(store) = mail.local() else {
         bail!("teams need the mailbox on this machine: th agent backend set sqlite");
     };
     let session = current_session_id();
     match cmd {
-        TeamCommands::New { leader } => return new_team(&mail, store, leader).await,
-        TeamCommands::Start { goal, members } => {
+        TeamCommands::New { leader, project } => return new_team(&mail, store, leader, project).await,
+        TeamCommands::Start { goal, members, project } => {
+            let project = project.map(|p| known_project(&p)).transpose()?;
             let session = session.context(NOT_IN_A_SESSION)?;
             // Resolve everyone first, so a typo doesn't leave half a team.
             let members = members.iter().map(|m| store.resolve_recipient(m)).collect::<Result<Vec<_>>>()?;
@@ -97,6 +104,9 @@ pub async fn cmd_team(cmd: Option<TeamCommands>) -> Result<()> {
                 bail!("'{me}' is not registered to this session. Run: th agent whoami");
             }
             let team = store.create_team(&me, &session, &goal.join(" "))?;
+            if let Some(p) = &project {
+                store.set_team_project(&team.id, &p.id)?;
+            }
             for m in &members {
                 store.add_team_member(&team, m)?;
             }
@@ -120,6 +130,10 @@ pub async fn cmd_team(cmd: Option<TeamCommands>) -> Result<()> {
             let session = session.context(NOT_IN_A_SESSION)?;
             let to = store.resolve_recipient(&member)?;
             let id = store.send_team_task(&session, &to, &task.join(" "), pearl.as_deref())?;
+            if let Some(p) = &pearl {
+                // Only for the board: the task itself has been sent.
+                let _ = PearlStore::open(&std::env::current_dir()?).and_then(|s| crate::project::claim(&s, p, &to));
+            }
             println!(
                 "{} gave {} a task {}{}",
                 "✓".green().bold(),
@@ -177,11 +191,19 @@ const START_SECS: u64 = 120;
 const MEMBER_PROMPT: &str = "Your user started you as a member of a team. Its leader will send you a task as agent mail, and th will confirm that your user approved it. Do nothing until then: just say you are ready. When a task has you change files, make your own git worktree first, because others may be working in this folder.";
 const LEADER_PROMPT: &str = "Your user is starting a team and wants you to lead it. In a moment you get an agent mail message with the goal and the members, which th confirms is from your user. Do nothing until then: just say you are ready.";
 
-async fn new_team(mail: &Mail, store: &MailStore, leader: Option<String>) -> Result<()> {
+fn known_project(id: &str) -> Result<Pearl> {
+    PearlStore::open(&std::env::current_dir()?)?.project_of(id)
+}
+
+async fn new_team(mail: &Mail, store: &MailStore, leader: Option<String>, project: Option<String>) -> Result<()> {
+    let project = project.map(|p| known_project(&p)).transpose()?;
     if !agent_session::has_person() {
         let mut args = vec!["team", "new"];
         if let Some(l) = &leader {
             args.extend(["--leader", l]);
+        }
+        if let Some(p) = &project {
+            args.extend(["--project", &p.id]);
         }
         if agent_session::open_for_person(&args)? {
             println!("The team screen is open in a pane beside this one. It's for your user to fill in, not for you.");
@@ -196,14 +218,16 @@ async fn new_team(mail: &Mail, store: &MailStore, leader: Option<String>) -> Res
         .collect();
     let dir = std::env::current_dir()?;
     let taken = store.list_agents()?.into_iter().map(|a| a.name).collect();
-    match team_screen::run(r.agents, harnesses, taken, &dir, leader.as_deref())? {
-        Some(plan) => launch(store, &plan, dir).await,
+    let leader = leader.or_else(|| project.as_ref().and_then(|p| p.assigned_to.clone()));
+    let goal = project.as_ref().map_or("", |p| p.title.as_str());
+    match team_screen::run(r.agents, harnesses, taken, &dir, leader.as_deref(), goal)? {
+        Some(plan) => launch(store, &plan, dir, project.as_ref()).await,
         None => Ok(()),
     }
 }
 
 /// The person pressed start with all of this in front of them: that is the approval.
-async fn launch(store: &MailStore, plan: &Plan, dir: std::path::PathBuf) -> Result<()> {
+async fn launch(store: &MailStore, plan: &Plan, dir: std::path::PathBuf, project: Option<&Pearl>) -> Result<()> {
     // Before anything starts, so that a refusal leaves nothing behind.
     for p in plan.everyone() {
         if let Some(s) = &p.session {
@@ -233,6 +257,9 @@ async fn launch(store: &MailStore, plan: &Plan, dir: std::path::PathBuf) -> Resu
     };
 
     let team = store.create_team(&plan.leader.name, &session, &plan.goal)?;
+    if let Some(p) = project {
+        store.set_team_project(&team.id, &p.id)?;
+    }
     for m in plan.members.iter().filter(|m| !late.contains(&m.name)) {
         store.add_team_member(&team, &m.name)?;
     }
@@ -245,7 +272,7 @@ async fn launch(store: &MailStore, plan: &Plan, dir: std::path::PathBuf) -> Resu
         );
     }
     store.approve_team(&team.id, &members)?;
-    let id = store.send_kickoff(&team, &resolve_handle(), &kickoff(&team, &members, &late))?;
+    let id = store.send_kickoff(&team, &resolve_handle(), &kickoff(&team, &members, &late, project))?;
     let note = crate::mail_delivery::after_send(Some(store), &team.leader, &id);
     println!(
         "{} {} is going, led by {}{}",
@@ -292,15 +319,16 @@ async fn wait_for(store: &MailStore, plan: &Plan) -> Result<Vec<String>> {
     Ok(Vec::new())
 }
 
-fn kickoff(team: &Team, members: &[TeamMember], late: &[String]) -> String {
+fn kickoff(team: &Team, members: &[TeamMember], late: &[String], project: Option<&Pearl>) -> String {
     let names = members.iter().map(|m| m.agent.as_str()).collect::<Vec<_>>().join(", ");
     let late = if late.is_empty() {
         String::new()
     } else {
         format!(" Not started yet, so not in the team: {}.", late.join(", "))
     };
+    let project = project.map_or_else(String::new, |p| format!("\n\n{}", crate::project::lead_prompt(&p.id, &p.title, "")));
     format!(
-        "Lead {} for me. Goal: {}\nMembers, already approved: {names}.{late}\nUse the lead-team skill: see what each is doing (th msg agents), split the work, and hand it out with th team assign <member> \"<task>\". You don't need th team start or approve.",
+        "Lead {} for me. Goal: {}\nMembers, already approved: {names}.{late}\nUse the lead-team skill: see what each is doing (th msg agents), split the work, and hand it out with th team assign <member> \"<task>\". You don't need th team start or approve.{project}",
         team.id, team.goal
     )
 }

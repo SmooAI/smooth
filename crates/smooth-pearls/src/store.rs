@@ -270,6 +270,7 @@ impl PearlStore {
              );",
         )
         .context("apply pearl schema")?;
+        conn.execute_batch(crate::project_store::SCHEMA).context("apply project schema")?;
         // SQLite has no `ADD COLUMN IF NOT EXISTS`; columns added after the
         // first release heal here, gated on `column_exists` (a bare ALTER
         // errors "duplicate column" on an already-migrated db).
@@ -753,6 +754,19 @@ impl PearlStore {
                  ORDER BY p.scheduled_at ASC"
             ),
             &[&self.project, &now],
+        )
+    }
+
+    /// Pearls closed at or after `since`, newest first.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn closed_since(&self, since: DateTime<Utc>) -> Result<Vec<Pearl>> {
+        let conn = self.conn();
+        self.query_pearls(
+            &conn,
+            &format!("SELECT {PEARL_COLS} FROM pearls p WHERE p.project = ?1 AND p.status = 'closed' AND p.closed_at >= ?2 ORDER BY p.closed_at DESC"),
+            &[&self.project, &fmt_ts(since)],
         )
     }
 

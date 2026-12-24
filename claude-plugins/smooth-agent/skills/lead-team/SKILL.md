@@ -51,6 +51,16 @@ Results come to you as messages, so don't poll. `th team status` shows who is fr
 - Merging, deploying, publishing, spending, deleting and changing permissions stay with the user, for you and for every member. Collect those decisions and ask once.
 - Never answer a member's permission prompt for the user.
 
+## Work on a project
+
+If the work belongs to a project (`th project list`), start the team with `--project <id>`. A project outlives the team, so leave it readable for whoever comes next:
+
+- Read it first: `th project show <id>` has the goal, tasks, documents and notes.
+- Plan with `th project add <id> "<task>"`, and pass each task's pearl to `th team assign --pearl`.
+- Keep a `plan` and `decisions` document: `th project doc <id> plan` prints one, `th project doc <id> plan --write --rev <version you read>` replaces it from stdin. If someone else changed it, `th` refuses: read it again and merge.
+- Log what others need to know: `th project note <id> "…"`.
+- When only the user can decide, run `th agent status waiting "<question>"`. It goes to the top of their board (`th board`), and their answer comes as a message. Carry on with whatever doesn't depend on it.
+
 ## 5. Finish
 
 Tell the user what was done, by whom, and what is left. Then `th team end`, which ends the approval.

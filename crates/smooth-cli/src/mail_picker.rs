@@ -46,6 +46,8 @@ pub enum Next {
     /// Open this agent's session.
     Open(String),
     StartTeam,
+    /// Start a team for this project.
+    StartTeamFor(String),
 }
 
 /// Run the picker until the person leaves it.

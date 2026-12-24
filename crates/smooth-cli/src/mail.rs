@@ -845,7 +845,7 @@ pub async fn cmd_msg(cmd: Option<MsgCommands>) -> Result<()> {
         use crate::mail_picker::Next;
         return match crate::mail_picker::run(resolve_handle(), session_handle().is_some())? {
             Some(Next::Open(name)) => crate::agent_session::cmd_resume(crate::agent_session::ResumeArgs::named(name)).await,
-            Some(Next::StartTeam) => crate::team::cmd_team(None).await,
+            Some(Next::StartTeam | Next::StartTeamFor(_)) => crate::team::cmd_team(None).await,
             None => Ok(()),
         };
     };

@@ -72,6 +72,8 @@ test('find an agent, open the chat, send, and see it as yours', async ($, on) =>
     expect(ran.some((a) => a.includes('--refresh'))).toBe(true);
     await ui.press({ key: 'team' });
     expect(ran.at(-1)).toEqual(['th', 'team', 'new']);
+    await ui.press({ key: 'board' });
+    expect(ran.at(-1)).toEqual(['th', 'board']);
     await ui.input({ key: 'find', text: 'rust', kind: 'change' } as any);
     expect(await ui.find({ key: 'agent-amy' })).toBe(undefined);
     await ui.press({ key: 'agent-bob' });
