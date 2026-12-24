@@ -502,17 +502,36 @@ fn tmux() -> Command {
     c
 }
 
+/// The tmux session a background agent was started in.
+pub fn terminal_name(session: &str) -> Option<String> {
+    let name = std::fs::read_to_string(session_state_dir().join("tmux").join(session)).ok()?;
+    Some(name.trim().to_string()).filter(|n| !n.is_empty())
+}
+
+/// Become the terminal of a running background agent. Unlike `th resume` this
+/// never starts one: closing the view must not close the agent.
+///
+/// # Errors
+/// Returns an error when the agent has no terminal of its own.
+pub async fn show_terminal(agent: &str) -> Result<()> {
+    let mail = Mail::open().await?;
+    let session = local(&mail)?.session_of(agent)?;
+    let name = session
+        .as_deref()
+        .and_then(terminal_name)
+        .filter(|n| has_tmux(n))
+        .with_context(|| format!("{agent} doesn't run in the background, so it has no terminal to show here"))?;
+    Err(attach(&name))
+}
+
 /// This background session has stopped at a permission question.
 pub fn is_asking(session: &str) -> bool {
-    let Ok(name) = std::fs::read_to_string(session_state_dir().join("tmux").join(session)) else {
+    let Some(name) = terminal_name(session) else {
         return false;
     };
-    tmux()
-        .args(["capture-pane", "-p", "-t", &format!("={}:", name.trim())])
-        .output()
-        .is_ok_and(|o| {
-            o.status.success() && smooth_tmux::detect::detect_state(&String::from_utf8_lossy(&o.stdout)) == smooth_tmux::detect::PaneState::AwaitingApproval
-        })
+    tmux().args(["capture-pane", "-p", "-t", &format!("={name}:")]).output().is_ok_and(|o| {
+        o.status.success() && smooth_tmux::detect::detect_state(&String::from_utf8_lossy(&o.stdout)) == smooth_tmux::detect::PaneState::AwaitingApproval
+    })
 }
 
 fn has_tmux(name: &str) -> bool {
@@ -701,6 +720,8 @@ impl Launch {
         if !out.status.success() {
             bail!("tmux could not start it: {}", String::from_utf8_lossy(&out.stderr).trim());
         }
+        // The page and the pane around it already say whose terminal this is.
+        let _ = tmux().args(["set-option", "-t", &format!("={name}:"), "status", "off"]).output();
         // A harness that can't start is gone right away, and its pane with it.
         std::thread::sleep(std::time::Duration::from_millis(1500));
         if !has_tmux(name) {

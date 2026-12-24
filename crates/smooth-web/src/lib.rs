@@ -39,13 +39,24 @@ pub fn web_router() -> Router {
 pub fn web_router_with_token(token: Option<&str>) -> Router {
     // Precompute the (optionally token-injected) index.html once at build time so
     // the per-request handler is a cheap clone, not a per-request string rewrite.
-    let index = build_index_html(token).map(Arc::new);
+    let pages = Arc::new(Pages {
+        index: build_html("index.html", token),
+        flow: build_html("flow.html", token),
+    });
     // The precomputed (optionally injected) index rides as router state, so the
     // fallback is a plain `Fn` handler axum accepts — not a capturing closure.
-    Router::new().fallback(serve_web).with_state(index)
+    Router::new().fallback(serve_web).with_state(pages)
 }
 
-pub(crate) async fn serve_web(State(index): State<Option<Arc<String>>>, uri: axum::http::Uri) -> Response {
+/// The pages that carry the token, ready to serve.
+#[derive(Default)]
+pub(crate) struct Pages {
+    pub(crate) index: Option<String>,
+    /// SmoothFlow, at `/flow`.
+    pub(crate) flow: Option<String>,
+}
+
+pub(crate) async fn serve_web(State(pages): State<Arc<Pages>>, uri: axum::http::Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
 
     // An API route nothing else matched is a missing route, not a client-side
@@ -53,6 +64,10 @@ pub(crate) async fn serve_web(State(index): State<Option<Arc<String>>>, uri: axu
     // had every new endpoint, and `th code` read that as success (ADR-012).
     if path == "api" || path.starts_with("api/") {
         return api_not_found(uri.path());
+    }
+
+    if matches!(path, "flow" | "flow/" | "flow.html") {
+        return page(pages.flow.as_ref());
     }
 
     // Exact asset match first — but route `index.html` itself through the
@@ -65,10 +80,11 @@ pub(crate) async fn serve_web(State(index): State<Option<Arc<String>>>, uri: axu
     }
 
     // SPA entry / fallback: serve the prebuilt (optionally injected) index.html.
-    match index {
-        Some(html) => Html((*html).clone()).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
+    page(pages.index.as_ref())
+}
+
+fn page(html: Option<&String>) -> Response {
+    html.map_or_else(|| StatusCode::NOT_FOUND.into_response(), |h| Html(h.clone()).into_response())
 }
 
 /// The JSON 404 for an unknown `/api/*` path.
@@ -76,11 +92,11 @@ fn api_not_found(path: &str) -> Response {
     (StatusCode::NOT_FOUND, axum::Json(serde_json::json!({ "error": "not_found", "path": path }))).into_response()
 }
 
-/// Read `index.html` from the embedded assets and, when `token` is `Some`, inject
+/// Read the page `name` from the embedded assets and, when `token` is `Some`, inject
 /// the `window.__SMOOTH_TOKEN__` global into its `<head>`. Returns `None` only
-/// when the bundle has no `index.html` embedded (an unbuilt `web/dist/`).
-fn build_index_html(token: Option<&str>) -> Option<String> {
-    let raw = WebAssets::get("index.html")?;
+/// when the bundle has no such page embedded (an unbuilt `web/dist/`).
+pub(crate) fn build_html(name: &str, token: Option<&str>) -> Option<String> {
+    let raw = WebAssets::get(name)?;
     let html = String::from_utf8_lossy(&raw.data).into_owned();
     Some(match token {
         Some(t) => inject_token(&html, t),
@@ -177,11 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn build_index_html_injects_only_with_token() {
+    fn build_html_injects_only_with_token() {
         // The embedded dist must carry an index.html for these to be Some.
-        let plain = build_index_html(None).expect("dist has index.html");
+        let plain = build_html("index.html", None).expect("dist has index.html");
         assert!(!plain.contains("__SMOOTH_TOKEN__"), "no token global without a token");
-        let injected = build_index_html(Some("zzz")).expect("dist has index.html");
+        let injected = build_html("index.html", Some("zzz")).expect("dist has index.html");
         assert!(injected.contains("window.__SMOOTH_TOKEN__=\"zzz\""), "token injected when supplied");
     }
 
@@ -231,6 +247,28 @@ mod tests {
         // A page whose name merely starts with "api" is still a client route.
         let res = app.oneshot(Request::builder().uri("/apiary").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn smoothflow_is_a_page_of_its_own_with_the_token() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        for path in ["/flow", "/flow.html"] {
+            let app = web_router_with_token(Some("tok-flow"));
+            let res = app.oneshot(Request::builder().uri(path).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            let body = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+            let text = String::from_utf8_lossy(&body);
+            assert!(text.contains("SmoothFlow") && text.contains("tok-flow"), "{path}: {text}");
+        }
+        // `th ci-queue web` has no daemon behind it, so nothing for this page to show.
+        let res = crate::queue::queue_router()
+            .oneshot(Request::builder().uri("/flow").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

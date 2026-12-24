@@ -14,8 +14,10 @@
 | **SmoothFlow for iOS**     | iPhone, iPad   | SwiftUI (`smooai/apps/smoothflow-mobile/ios`)            | libghostty, Metal: live `flow.output` over the relay                      |
 | **SmoothFlow for Android** | Android        | Kotlin/Compose (`smooai/apps/smoothflow-mobile/android`) | libghostty-vt + hardware-accelerated grid (planned; text snapshot today)  |
 
-**Every client renders its terminals on the GPU.** Web and Electron are not
-SmoothFlow clients.
+**Every client renders its terminals on the GPU.** The four clients above follow
+this spec. The [web app](SmoothFlow-Web.md) does not: it is a page the daemon
+serves for projects and their agents, for any browser, and has its own smaller
+set of features ([ADR-019](../Decisions/ADR-019-smoothflow-web-app.md)).
 
 **Parity rule.** A user-visible behavior is described here first, then shipped
 to all four clients in the same epic. The mock flow server gains a fixture for

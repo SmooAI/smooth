@@ -1,0 +1,388 @@
+//! `/api/board`: every repo's projects and agents, for the web app (th-aa788a).
+//!
+//! The board is worked out by `th board`, and smooth-daemon can't link
+//! smooth-cli, so this runs `th` and relays its JSON, as `ci_queue_route` does.
+//! Nothing runs unless someone is looking, and never two overviews at once.
+//!
+//! `GET /api/board/terminal` is a WebSocket on an agent's terminal: binary both
+//! ways for what is shown and typed, and a text frame `{"cols":…,"rows":…}` when
+//! the window changes. Closing it leaves the agent running.
+//!
+//! Every route needs the daemon's token: this can start agents and type into them.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, Request, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use smooth_flow::pty::PtyAttach;
+use tokio::sync::Mutex;
+
+/// An overview this young is served without running `th` again.
+const FRESH: Duration = Duration::from_millis(2500);
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+type Failure = (StatusCode, Json<Value>);
+
+#[derive(Clone)]
+pub struct BoardState {
+    /// `th board`, before what is asked of it. `None` = no `th` found.
+    argv: Option<Vec<OsString>>,
+    token: Option<Arc<str>>,
+    overview: Arc<Mutex<Option<(Instant, Value)>>>,
+}
+
+impl BoardState {
+    #[must_use]
+    pub fn from_th(token: Option<String>) -> Self {
+        Self::with_argv(smooth_tools::th::resolve_th().map(|th| vec![th.into_os_string(), "board".into()]), token)
+    }
+
+    /// Any command that answers like `th board` (tests use `sh -c`).
+    #[must_use]
+    pub fn with_argv(argv: Option<Vec<OsString>>, token: Option<String>) -> Self {
+        Self {
+            argv,
+            token: token.map(Into::into),
+            overview: Arc::default(),
+        }
+    }
+
+    async fn overview(&self) -> Result<Value, Failure> {
+        // Held across the read, so a second viewer waits for the first one's `th`.
+        let mut kept = self.overview.lock().await;
+        if let Some((at, v)) = kept.as_ref() {
+            if at.elapsed() < FRESH {
+                return Ok(v.clone());
+            }
+        }
+        let v = self.run(None, &["all"]).await?;
+        *kept = Some((Instant::now(), v.clone()));
+        Ok(v)
+    }
+
+    /// Only repos the overview lists: a path from the page is not run in as is.
+    async fn repo(&self, root: &str) -> Result<(), Failure> {
+        let known = |v: &Value| v["repos"].as_array().is_some_and(|r| r.iter().any(|r| r["root"] == root));
+        if self.overview.lock().await.as_ref().is_some_and(|(_, v)| known(v)) || known(&self.overview().await?) {
+            return Ok(());
+        }
+        Err(failure(StatusCode::NOT_FOUND, "no such repo on the board"))
+    }
+
+    async fn run(&self, dir: Option<&str>, args: &[&str]) -> Result<Value, Failure> {
+        let Some((bin, first)) = self.argv.as_deref().and_then(<[OsString]>::split_first) else {
+            return Err(failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "No `th` found for this daemon (set SMOOTH_TH_BIN, or install th).",
+            ));
+        };
+        let mut cmd = tokio::process::Command::new(bin);
+        cmd.args(first).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
+        // The person is asking, also when this daemon was started from an agent's shell.
+        for var in [
+            "CLAUDE_CODE_SESSION_ID",
+            "CLAUDECODE",
+            "CODEX_THREAD_ID",
+            "CMUX_SURFACE_ID",
+            "TMUX",
+            "TMUX_PANE",
+        ] {
+            cmd.env_remove(var);
+        }
+        if let Some(dir) = dir {
+            cmd.current_dir(Path::new(dir));
+        }
+        let out = match tokio::time::timeout(TIMEOUT, cmd.output()).await {
+            Err(_) => {
+                return Err(failure(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    &format!("th board took over {}s; the machine may be swamped.", TIMEOUT.as_secs()),
+                ))
+            }
+            Ok(Err(e)) => return Err(failure(StatusCode::BAD_GATEWAY, &format!("could not run th: {e}"))),
+            Ok(Ok(out)) => out,
+        };
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if stderr.contains("unrecognized subcommand") || stderr.contains("unexpected argument") {
+                return Err(failure(StatusCode::SERVICE_UNAVAILABLE, "This th is too old for the board. Update it."));
+            }
+            let said = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("th board failed");
+            return Err(failure(StatusCode::BAD_REQUEST, said.trim_start_matches("Error: ")));
+        }
+        serde_json::from_slice(&out.stdout).map_err(|_| failure(StatusCode::BAD_GATEWAY, "th board did not print JSON"))
+    }
+
+    /// Something changed, so the next look is a new one.
+    async fn act(&self, root: &str, args: &[&str]) -> Result<Json<Value>, Failure> {
+        self.repo(root).await?;
+        let done = self.run(Some(root), args).await?;
+        *self.overview.lock().await = None;
+        Ok(Json(done))
+    }
+}
+
+fn failure(status: StatusCode, said: &str) -> Failure {
+    (status, Json(json!({ "error": said })))
+}
+
+pub fn board_router(state: BoardState) -> Router {
+    Router::new()
+        .route("/api/board", get(overview))
+        .route("/api/board/card", get(card))
+        .route("/api/board/send", post(send))
+        .route("/api/board/start", post(start))
+        .route("/api/board/create", post(create))
+        .route("/api/board/terminal", get(terminal))
+        .route_layer(middleware::from_fn_with_state(state.clone(), gate))
+        .with_state(state)
+}
+
+async fn gate(State(st): State<BoardState>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, req: Request, next: Next) -> Response {
+    if crate::flow_route::authorized(st.token.as_deref(), &headers, &q) {
+        next.run(req).await
+    } else {
+        failure(StatusCode::UNAUTHORIZED, "missing or invalid local token").into_response()
+    }
+}
+
+async fn overview(State(st): State<BoardState>) -> Result<Json<Value>, Failure> {
+    st.overview().await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct CardQuery {
+    root: String,
+    id: String,
+}
+
+async fn card(State(st): State<BoardState>, Query(q): Query<CardQuery>) -> Result<Json<Value>, Failure> {
+    st.repo(&q.root).await?;
+    st.run(Some(&q.root), &["show", "--", &q.id]).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct SendBody {
+    root: String,
+    to: String,
+    body: String,
+    #[serde(default)]
+    about: Option<String>,
+}
+
+async fn send(State(st): State<BoardState>, Json(b): Json<SendBody>) -> Result<Json<Value>, Failure> {
+    let about = b.about.as_deref().map(|id| format!("--about={id}"));
+    let mut args = vec!["send"];
+    args.extend(about.as_deref());
+    // After `--`, a message that starts with a dash is still a message.
+    args.extend(["--", &b.to, &b.body]);
+    st.act(&b.root, &args).await
+}
+
+#[derive(Deserialize)]
+struct StartBody {
+    root: String,
+    id: String,
+    said: String,
+    on: String,
+}
+
+async fn start(State(st): State<BoardState>, Json(b): Json<StartBody>) -> Result<Json<Value>, Failure> {
+    st.act(&b.root, &["start", &format!("--on={}", b.on), "--", &b.id, &b.said]).await
+}
+
+#[derive(Deserialize)]
+struct CreateBody {
+    root: String,
+    title: String,
+    #[serde(default)]
+    about: String,
+}
+
+async fn create(State(st): State<BoardState>, Json(b): Json<CreateBody>) -> Result<Json<Value>, Failure> {
+    st.act(&b.root, &["create", &format!("--about={}", b.about), "--", &b.title]).await
+}
+
+// ── An agent's terminal ───────────────────────────────────────────────
+
+#[derive(Deserialize)]
+struct TerminalQuery {
+    agent: String,
+    #[serde(default = "default_cols")]
+    cols: u16,
+    #[serde(default = "default_rows")]
+    rows: u16,
+}
+
+const fn default_cols() -> u16 {
+    80
+}
+
+const fn default_rows() -> u16 {
+    24
+}
+
+#[derive(Deserialize)]
+struct Size {
+    cols: u16,
+    rows: u16,
+}
+
+async fn terminal(State(st): State<BoardState>, Query(q): Query<TerminalQuery>, ws: WebSocketUpgrade) -> Response {
+    let Some(argv) = &st.argv else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "No `th` found for this daemon.").into_response();
+    };
+    let mut argv: Vec<String> = argv.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    argv.extend(["terminal".into(), "--".into(), q.agent]);
+    ws.on_upgrade(move |socket| show(socket, argv, q.cols, q.rows))
+}
+
+async fn show(mut socket: WebSocket, argv: Vec<String>, cols: u16, rows: u16) {
+    let (tx, mut shown) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+    // Blocking the reader when the browser is slow makes tmux wait, and it then
+    // draws the latest screen instead of queueing every step.
+    let on_output = Arc::new(move |_, bytes| {
+        let _ = tx.blocking_send(bytes);
+    });
+    let pty = match tokio::task::spawn_blocking(move || PtyAttach::spawn(&argv, cols, rows, on_output)).await {
+        Ok(Ok(pty)) => pty,
+        Ok(Err(e)) => {
+            let _ = socket.send(Message::Binary(format!("{e:#}\r\n").into_bytes().into())).await;
+            return;
+        }
+        Err(_) => return,
+    };
+    loop {
+        tokio::select! {
+            bytes = shown.recv() => match bytes {
+                // An empty chunk is the end.
+                Some(b) if !b.is_empty() => {
+                    if socket.send(Message::Binary(b.into())).await.is_err() {
+                        break;
+                    }
+                }
+                _ => break,
+            },
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Binary(typed))) => {
+                    if pty.write(&typed).is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Text(t))) => {
+                    if let Ok(s) = serde_json::from_str::<Size>(&t) {
+                        let _ = pty.resize(s.cols, s.rows);
+                    }
+                }
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+    pty.close();
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used, reason = "unwrap is the idiom for test assertions")]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+    use tower::ServiceExt as _;
+
+    /// Stands in for `th board`: prints the overview, or its arguments.
+    fn app(root: &str) -> Router {
+        let script = format!(
+            r#"case "$1" in
+                all) echo '{{"repos":[{{"root":"{root}"}}]}}' ;;
+                start) echo "Error: bob is on it already" >&2; exit 1 ;;
+                terminal) stty size; cat ;;
+                *) printf '{{"dir":"%s","args":"%s"}}' "$(basename "$PWD")" "$*" ;;
+            esac"#
+        );
+        let argv = ["sh", "-c", &script, "th"].map(OsString::from).to_vec();
+        board_router(BoardState::with_argv(Some(argv), Some("tok".into())))
+    }
+
+    async fn ask(app: Router, method: &str, uri: &str, token: &str, body: Value) -> (StatusCode, Value) {
+        let req = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    #[tokio::test]
+    async fn nothing_answers_without_the_token() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_str().unwrap();
+        for (method, uri) in [
+            ("GET", "/api/board"),
+            ("GET", "/api/board/card?root=x&id=y"),
+            ("GET", "/api/board/terminal?agent=bob"),
+            ("POST", "/api/board/send"),
+            ("POST", "/api/board/start"),
+            ("POST", "/api/board/create"),
+        ] {
+            assert_eq!(ask(app(root), method, uri, "wrong", json!({})).await.0, StatusCode::UNAUTHORIZED, "{uri}");
+        }
+        assert_eq!(ask(app(root), "GET", "/api/board", "tok", json!({})).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_message_reaches_th_whole_and_in_its_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_str().unwrap();
+        let body = json!({ "root": root, "to": "bob", "body": "--help me; $(rm x)", "about": "th-1" });
+        let (status, said) = ask(app(root), "POST", "/api/board/send", "tok", body).await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        assert_eq!(said["args"], "send --about=th-1 -- bob --help me; $(rm x)");
+        assert_eq!(said["dir"], tmp.path().file_name().unwrap().to_str().unwrap());
+    }
+
+    #[tokio::test]
+    async fn only_repos_on_the_board_and_what_th_refused_is_told() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_str().unwrap();
+        let (status, _) = ask(app(root), "GET", "/api/board/card?root=/etc&id=th-1", "tok", json!({})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let body = json!({ "root": root, "id": "th-1", "said": "go", "on": "claude" });
+        let (status, said) = ask(app(root), "POST", "/api/board/start", "tok", body).await;
+        assert_eq!((status, &said["error"]), (StatusCode::BAD_REQUEST, &json!("bob is on it already")));
+    }
+
+    #[tokio::test]
+    async fn a_terminal_shows_types_and_resizes() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app("/x")).await });
+        let url = format!("ws://{addr}/api/board/terminal?agent=bob&cols=91&rows=17&token=tok");
+        let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        ws.send(WsMessage::Text(r#"{"cols":100,"rows":30}"#.into())).await.unwrap();
+        ws.send(WsMessage::Binary(b"hello bob\n".to_vec().into())).await.unwrap();
+        let mut seen = String::new();
+        while !(seen.contains("hello bob") && seen.contains("17 91") | seen.contains("30 100")) {
+            let msg = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.expect(&seen).unwrap().unwrap();
+            seen.push_str(&String::from_utf8_lossy(&msg.into_data()));
+        }
+    }
+}

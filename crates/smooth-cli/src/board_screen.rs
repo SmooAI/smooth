@@ -36,7 +36,7 @@ enum Update {
 }
 
 #[derive(Debug)]
-enum Job {
+pub enum Job {
     Look(Option<String>),
     Send { to: String, body: String },
     Start { card: Box<Card>, harness: &'static str, said: String },
@@ -59,6 +59,14 @@ enum To {
     New(&'static str),
 }
 
+/// Harnesses on this computer that a new agent can run on.
+pub fn usable_harnesses() -> Vec<&'static str> {
+    HARNESSES
+        .into_iter()
+        .filter(|h| crate::agent_session::harness_of(h).and_then(|m| crate::agent_session::installed(&m)).is_ok())
+        .collect()
+}
+
 /// Show the board until the person leaves it.
 ///
 /// # Errors
@@ -68,11 +76,7 @@ pub fn run(me: String, cwd: PathBuf) -> Result<Option<Next>> {
     let (jobs, jobs_rx) = std::sync::mpsc::channel();
     let name = me.clone();
     std::thread::spawn(move || worker(&name, &cwd, &updates_tx, &jobs_rx));
-    let harnesses = HARNESSES
-        .into_iter()
-        .filter(|h| crate::agent_session::harness_of(h).and_then(|m| crate::agent_session::installed(&m)).is_ok())
-        .collect();
-    let mut app = App::new(me, harnesses);
+    let mut app = App::new(me, usable_harnesses());
     let mut terminal = ratatui::init();
     let _ = crossterm::execute!(std::io::stdout(), event::EnableMouseCapture, event::EnableBracketedPaste);
     let result = main_loop(&mut terminal, &mut app, &updates, &jobs);
@@ -171,11 +175,16 @@ fn worker(me: &str, cwd: &std::path::Path, updates: &Sender<Update>, jobs: &Rece
     });
 }
 
-async fn act(mail: &Mail, pearls: &PearlStore, me: &str, cwd: &std::path::Path, job: Job) -> Result<String> {
+/// # Errors
+/// Returns an error if a store or the harness refuses.
+pub async fn act(mail: &Mail, pearls: &PearlStore, me: &str, cwd: &std::path::Path, job: Job) -> Result<String> {
     match job {
         Job::Look(_) => Ok(String::new()),
         Job::Send { to, body } => {
-            let id = mail.send(me, &to, &body, MessageKind::Request, 0, None).await?;
+            let id = match mail.local() {
+                Some(s) => s.send_from_user(me, &to, &body)?,
+                None => mail.send(me, &to, &body, MessageKind::Request, 0, None).await?,
+            };
             // It has its answer, so it is no longer waiting for one.
             if let Some(s) = mail.local() {
                 if s.get_agent(&to)?.is_some_and(|a| a.status == AgentStatus::Waiting) {
@@ -883,7 +892,7 @@ impl App {
                 out.extend(wrap(d.about.trim(), width).into_iter().map(Line::raw));
                 out.push(Line::raw(""));
             }
-            for (at, text) in &d.log {
+            for crate::board::Noted { at, text, .. } in &d.log {
                 let mut lines = wrap(text, width.saturating_sub(10)).into_iter();
                 out.push(Line::from(vec![
                     Span::styled(format!("{at:<9} "), DIM),
@@ -1097,6 +1106,7 @@ mod tests {
                 is_mine: false,
                 body: "On it".into(),
                 at: "2:00 PM".into(),
+                time: Utc::now(),
             }],
         ));
         a
@@ -1211,7 +1221,11 @@ mod tests {
         a.update(Update::Detail(Detail {
             id: "th-login".into(),
             about: "Safari drops the cookie.".into(),
-            log: vec![("Dec 1".into(), "Moved to in progress".into())],
+            log: vec![crate::board::Noted {
+                time: Utc::now(),
+                at: "Dec 1".into(),
+                text: "Moved to in progress".into(),
+            }],
             ..Detail::default()
         }));
         let s = screen(&mut a, 140, 40);
@@ -1255,7 +1269,11 @@ mod tests {
         a.update(Update::Detail(Detail {
             id: "th-proj".into(),
             about: "Under a second.".into(),
-            log: vec![("Dec 1".into(), "lead: measured it".into())],
+            log: vec![crate::board::Noted {
+                time: Utc::now(),
+                at: "Dec 1".into(),
+                text: "lead: measured it".into(),
+            }],
             tasks: vec![task("th-login", "Fix login redirect", false), task("th-gone", "Long finished", true)],
             docs: vec![crate::board::Doc {
                 name: "plan".into(),

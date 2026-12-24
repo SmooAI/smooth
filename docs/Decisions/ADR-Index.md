@@ -38,6 +38,7 @@ Write one when a decision:
 | [[ADR-016-th-cargo-build-cache]]                         | `th cargo`: a machine-wide Rust build cache behind Cargo (rustc wrapper, content-addressed store)       | Accepted              | 2026-11 |
 | [[ADR-017-teams-one-approval]]                           | Teams: one agent leads others after one approval from the person                                        | Accepted              | 2026-12 |
 | [[ADR-018-projects-are-epics]]                           | A project is an epic pearl with shared, versioned documents; one board for people and other front ends  | Accepted              | 2026-12 |
+| [[ADR-019-smoothflow-web-app]]                           | SmoothFlow is `th` with screens on top; the first is a web app the daemon serves                        | Accepted              | 2026-12 |
 
 > [!todo] More to backfill
 > Older decisions worth ADRing once we have time: Dolt over SQLite for pearls (2025; reversed by th-d3e842), microsandbox over Firecracker (2025), single Rust binary over multi-binary CLI (2024), pearls naming over beads/issues (2025), workflow phases as the default agent loop (2026), gRPC + UDS for in-VM cast comms (2026; see `single_process.rs`).

@@ -435,6 +435,9 @@ impl MailStore {
                  read_at    TEXT NOT NULL,
                  PRIMARY KEY (message_id, agent)
              );
+             CREATE TABLE IF NOT EXISTS user_messages (
+                 message_id TEXT PRIMARY KEY
+             );
              CREATE TABLE IF NOT EXISTS agent_aliases (
                  old_name TEXT PRIMARY KEY,
                  new_name TEXT NOT NULL
@@ -704,6 +707,30 @@ impl MailStore {
     }
 
     // ── Mail ───────────────────────────────────────────────────────
+
+    /// Send what the person themself wrote, and keep a record of that. The text
+    /// of a message proves nothing: any agent can write "from your user".
+    ///
+    /// # Errors
+    /// As [`Self::send`].
+    pub fn send_from_user(&self, from: &str, to: &str, body: &str) -> Result<String> {
+        // Together, so that it is never delivered without its mark.
+        let tx = self.conn.unchecked_transaction()?;
+        let id = self.send(from, to, body, MessageKind::Request, 0, None)?;
+        tx.execute("INSERT INTO user_messages (message_id) VALUES (?1)", params![id])?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Did the person write this message, by th's own record?
+    ///
+    /// # Errors
+    /// Returns an error if the store can't be read.
+    pub fn is_from_user(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM user_messages WHERE message_id = ?1)", params![id], |r| r.get(0))?)
+    }
 
     /// Send a message. `to` is a recipient handle or [`BROADCAST`]. Returns the
     /// new message id.

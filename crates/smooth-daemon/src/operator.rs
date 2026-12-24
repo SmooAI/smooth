@@ -1535,7 +1535,10 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
                 // GET /api/ci-queue/status — the Queue tab: `th ci-queue status
                 // --json` relayed, at most one read a second, plus the pressure
                 // samples its sparklines draw (SMOODEV-3371).
-                .merge(crate::ci_queue_route::ci_queue_router(crate::ci_queue_route::CiQueueState::from_th())),
+                .merge(crate::ci_queue_route::ci_queue_router(crate::ci_queue_route::CiQueueState::from_th()))
+                // /api/board: projects and agents of every repo, and their
+                // terminals (th-aa788a). Token-gated: it can type into them.
+                .merge(crate::board_route::board_router(crate::board_route::BoardState::from_th(Some(token.clone())))),
         )
         .spawn()
         .await

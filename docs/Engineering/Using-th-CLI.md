@@ -2133,6 +2133,9 @@ It refreshes every few seconds.
 - In cmux, "◈ Projects and tasks" in Claude Code's Agents panel opens the board
   beside your session. `th board --json` prints the same board for other tools.
 
+The same in a browser, for all repos at once: [SmoothFlow web app](../Architecture/SmoothFlow-Web.md),
+at `http://localhost:4400/flow` while Big Smooth runs.
+
 | Command                        | What it does                                                   |
 | ------------------------------ | -------------------------------------------------------------- |
 | `th project list`, `show <id>` | open projects; one project's goal, tasks, documents, notes     |

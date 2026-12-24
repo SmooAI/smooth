@@ -17,7 +17,7 @@ use std::time::Duration;
 use axum::Router;
 use serde::{Deserialize, Serialize};
 
-use crate::{serve_web, WebAssets};
+use crate::{build_html, serve_web, Pages};
 
 /// Keep one pressure sample per this interval.
 pub const SAMPLE_EVERY: Duration = Duration::from_secs(5);
@@ -99,8 +99,11 @@ impl Samples {
 /// The standalone page: `queue.html` at `/` (and for any unknown path), plus
 /// the bundle's assets. The caller merges its `/api/*` routes in front.
 pub fn queue_router() -> Router {
-    let index = WebAssets::get("queue.html").map(|f| Arc::new(String::from_utf8_lossy(&f.data).into_owned()));
-    Router::new().fallback(serve_web).with_state(index)
+    let pages = Pages {
+        index: build_html("queue.html", None),
+        ..Pages::default()
+    };
+    Router::new().fallback(serve_web).with_state(Arc::new(pages))
 }
 
 #[cfg(test)]

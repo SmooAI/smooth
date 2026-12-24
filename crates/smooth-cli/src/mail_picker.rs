@@ -669,6 +669,7 @@ mod tests {
             is_mine,
             body: body.into(),
             at: "2:00 PM".into(),
+            time: chrono::Utc::now(),
         }
     }
 
