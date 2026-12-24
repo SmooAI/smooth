@@ -155,6 +155,12 @@ mod tests {
         let stale = dir.path().join("2.sock");
         drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
         std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
+        // A process that another test starts at this moment inherits the closed
+        // socket until its exec, which keeps it answering a little longer.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while instances(dir.path()).len() > 1 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         assert_eq!(instances(dir.path()), vec![live]);
         assert!(!stale.exists());
         assert!(instances(&dir.path().join("missing")).is_empty());

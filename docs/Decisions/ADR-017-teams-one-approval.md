@@ -29,6 +29,10 @@ its leader count as the person's own request, within the goal.
 - **Approval belongs to sessions, not names.** Names can be renamed or reused.
 - **Only a person approves**, with `th team approve` at a terminal, outside any
   agent session. Exactly the members shown are approved.
+- **Starting a team from the `th team` screen is the same approval.** The person
+  chose the goal, the leader and the members, so there is nothing left to ask.
+  The leader is told in a message that `th` marks as the person's own, by the same
+  lookup. A leader can't create such a message for itself.
 - **Some things always go back to the person:** merging, deploying, publishing,
   spending, deleting others' work, changing permissions. Each harness keeps its
   own permission prompts.

@@ -620,7 +620,7 @@ pub enum InputKind<'a> {
 pub fn parse_input(input: &str) -> InputKind<'_> {
     let trimmed = input.trim();
     trimmed.strip_prefix('/').map_or_else(
-        || trimmed.strip_prefix('!').map_or_else(|| InputKind::Normal(trimmed), InputKind::BangCommand),
+        || trimmed.strip_prefix('!').map_or(InputKind::Normal(trimmed), InputKind::BangCommand),
         |rest| {
             let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
             InputKind::SlashCommand { name, args }

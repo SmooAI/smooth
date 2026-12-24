@@ -139,7 +139,7 @@ fn round6(v: f64) -> f64 {
 #[must_use]
 #[allow(clippy::cast_precision_loss, reason = "scenario counts are single digits")]
 pub fn cost_per_pass(row: &ModelRow) -> Option<f64> {
-    (row.passed > 0 && row.cost_resolvable).then(|| row.cost_usd / row.passed as f64)
+    (row.passed > 0 && row.cost_resolvable).then_some(row.cost_usd / row.passed as f64)
 }
 
 /// Scenarios no model passed, excluding already-documented gaps. These

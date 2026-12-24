@@ -842,10 +842,12 @@ async fn cmd_backend(cmd: BackendCommands) -> Result<()> {
 /// the operation fails.
 pub async fn cmd_msg(cmd: Option<MsgCommands>) -> Result<()> {
     let Some(cmd) = cmd else {
-        let Some(name) = crate::mail_picker::run(resolve_handle(), session_handle().is_some())? else {
-            return Ok(());
+        use crate::mail_picker::Next;
+        return match crate::mail_picker::run(resolve_handle(), session_handle().is_some())? {
+            Some(Next::Open(name)) => crate::agent_session::cmd_resume(crate::agent_session::ResumeArgs::named(name)).await,
+            Some(Next::StartTeam) => crate::team::cmd_team(None).await,
+            None => Ok(()),
         };
-        return crate::agent_session::cmd_resume(crate::agent_session::ResumeArgs::named(name)).await;
     };
     // Before the store opens: a hook must stay silent when it can't.
     if let MsgCommands::Hook { harness } = &cmd {

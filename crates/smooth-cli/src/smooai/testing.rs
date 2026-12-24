@@ -786,7 +786,7 @@ fn render_coverage_diff(head: &[Value], base: &[Value], branch: &str, base_name:
     fn pct(row: &Value, covered: &str, total: &str) -> Option<f64> {
         let c = row.get(covered)?.as_i64()?;
         let t = row.get(total)?.as_i64()?;
-        (t > 0).then(|| c as f64 / t as f64 * 100.0)
+        (t > 0).then_some(c as f64 / t as f64 * 100.0)
     }
     fn fmt(p: Option<f64>) -> String {
         p.map_or("—".to_string(), |v| format!("{v:.1}%"))

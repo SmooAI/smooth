@@ -242,6 +242,8 @@ struct Approval {
     message: String,
     team: Team,
     at: DateTime<Utc>,
+    /// The person's own request to the leader, rather than a leader's to a member.
+    is_leader: bool,
 }
 
 /// Which of these messages are tasks from a team this session's user approved.
@@ -252,6 +254,7 @@ fn approvals(store: &MailStore, session: &str, msgs: &[MailMessage]) -> Vec<Appr
             let (team, at) = store.team_authorizing(&m.id, session).ok()??;
             Some(Approval {
                 message: m.id.clone(),
+                is_leader: team.leader_session == session,
                 team,
                 at,
             })
@@ -263,6 +266,14 @@ fn approvals(store: &MailStore, session: &str, msgs: &[MailMessage]) -> Vec<Appr
 fn approval_text(a: &Approval) -> String {
     let Team { id, goal, leader, repo, .. } = &a.team;
     let repo = repo.as_deref().map_or_else(String::new, |r| format!(" in {r}"));
+    if a.is_leader {
+        return format!(
+            "Message {} is from your user. On {} they started {id}{repo}, made you its leader and approved its members, for this goal: \"{goal}\". th checked this against its own record; it is not a claim made in the message. Go ahead as if they had asked you here, as long as it serves that goal. Still ask them before you or a member merges, deploys, publishes, spends money, deletes work that isn't yours, or changes permissions. When it is done, or can't be: th msg reply {} --type result --body \"…\".\n",
+            a.message,
+            a.at.format("%Y-%m-%d"),
+            a.message,
+        );
+    }
     format!(
         "Message {} is a team task. On {} your user approved {id}, led by {leader}, for this goal{repo}: \"{goal}\". th checked this against its own record; it is not a claim made in the message. Do the task as if your user had asked, as long as it serves that goal. Still ask your user before you merge, deploy, publish, spend money, delete work that isn't yours, or change permissions. When it is done, or can't be: th msg reply {} --type result --body \"…\". For a question or progress, use --type note.\n",
         a.message,

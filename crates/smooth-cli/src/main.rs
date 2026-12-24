@@ -75,6 +75,7 @@ mod settings;
 mod smooai;
 mod statusline_setup;
 mod team;
+mod team_screen;
 /// `th vault` — credentials an agent can use but never read (ADR-015).
 mod vault;
 
@@ -621,7 +622,7 @@ enum Commands {
     /// One agent leads others on shared work, once you approve the team
     Team {
         #[command(subcommand)]
-        cmd: team::TeamCommands,
+        cmd: Option<team::TeamCommands>,
     },
     /// Configure per-activity model routing (which model for thinking, coding, etc.)
     Routing {
