@@ -23,15 +23,16 @@ th harness enable all            # connect the coding agents you already have
 
 ## How it works
 
-| When you run several agents…            | Smooth gives them                                                                                                           | Command                         |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| Two pick up the same job                | **Pearls**: one task list with dependencies, shared by every agent and every git worktree of a repo                         | `th pearls ready`               |
-| One needs something from another        | **Agent mail**: messages between sessions, even from different vendors                                                      | `th msg`                        |
-| A context window fills up               | **Handoffs**: the state of the work is saved on its pearl, and a fresh session picks it up                                  | `/th-handoff`, `/th-clear`      |
-| Six test suites start at once           | **A build queue**: heavy commands wait for a free slot, and for the machine to have memory and CPU to spare                 | `th ci-queue run -- cargo test` |
-| Every worktree recompiles the same Rust | **A build cache**: dependencies are compiled once and reused across worktrees                                               | `th cargo build`                |
-| A job needs more than one agent         | **Teams**: you approve a goal and its members once, and one agent leads Claude Code, Codex, OpenCode and Antigravity agents | `th team approve`               |
-| An agent says "tests pass"              | **Attested checks**: `th` runs your checks itself and records each result on GitHub against that exact commit               | `th attest --all`               |
+| When you run several agents…               | Smooth gives them                                                                                                           | Command                                        |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Two pick up the same job                   | **Pearls**: one task list with dependencies, shared by every agent and every git worktree of a repo                         | `th pearls ready`                              |
+| One needs something from another           | **Agent mail**: messages between sessions, even from different vendors                                                      | `th msg`                                       |
+| A context window fills up                  | **Handoffs**: the state of the work is saved on its pearl, and a fresh session picks it up                                  | `/th-handoff`, `/th-clear`                     |
+| Six test suites start at once              | **A build queue**: heavy commands wait for a free slot, and for the machine to have memory and CPU to spare                 | `th ci-queue run -- cargo test`                |
+| Every worktree recompiles the same Rust    | **A build cache**: dependencies are compiled once and reused across worktrees                                               | `th cargo build`                               |
+| A job needs more than one agent            | **Teams**: you approve a goal and its members once, and one agent leads Claude Code, Codex, OpenCode and Antigravity agents | `th team approve`                              |
+| You need another agent, or an old one back | **Sessions by name**: start one on any harness, close it, and open it again later with its memory                           | `th spawn tests --on codex`, `th resume tests` |
+| An agent says "tests pass"                 | **Attested checks**: `th` runs your checks itself and records each result on GitHub against that exact commit               | `th attest --all`                              |
 
 Once connected, agents can use all of this themselves, through skills and an MCP server. You can run the same commands:
 

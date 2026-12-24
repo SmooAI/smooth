@@ -1,0 +1,672 @@
+//! `th spawn` and `th resume`: start a named agent on any harness, and open it
+//! again by that name.
+//!
+//! No daemon: a person's terminal becomes the agent, and an agent (which has no
+//! terminal to give) starts it in the background under tmux, where `th resume`
+//! finds it. Claude Code and `OpenCode` accept a session id up front, so their
+//! name is on record before they start. Codex and Antigravity choose their own;
+//! they get a single-use token and claim the name in their first hook.
+
+use std::io::IsTerminal as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anstream::println;
+use anyhow::{bail, Context, Result};
+use owo_colors::OwoColorize;
+use smooth_flow::harness::{render_argv, Manifest, Registry, Vars};
+use smooth_pearls::{MailAgent, MailStore};
+
+use crate::mail::{current_session_id, session_state_dir, SESSION_ID_VARS};
+use crate::mail_backend::Mail;
+use crate::mail_delivery::is_safe_id;
+use crate::mail_roster::{commands, is_harness, with_closed, Dirs};
+
+/// Carries the token to a harness that picks its own session id.
+pub const TOKEN_VAR: &str = "TH_SPAWN_TOKEN";
+/// A tmux server of its own, so nothing here touches the person's sessions.
+const TMUX_SOCKET: &str = "th";
+const REOPENED: &str = "This session was reopened in the background so that other agents can reach it. Say \"ready\" and wait for a message.";
+/// Says which session a process belongs to. A new agent must not inherit it.
+const OUTER_SESSION_VARS: [&str; 15] = [
+    "SMOOTH_AGENT_HANDLE",
+    "SMOOTH_AGENT",
+    "SMOOTH_AGENT_PID",
+    "SMOOTH_SESSION",
+    "SMOOTH_HARNESS",
+    "CLAUDECODE",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_BRIDGE_SESSION_ID",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+];
+
+#[derive(clap::Args)]
+pub struct SpawnArgs {
+    /// The new agent's name: lowercase letters, digits and dashes.
+    name: String,
+    /// claude | codex | opencode | antigravity. Defaults to the harness this
+    /// runs in, else claude.
+    #[arg(long, short = 'o')]
+    on: Option<String>,
+    /// Where it works. Defaults to this folder.
+    #[arg(long, short = 'C')]
+    dir: Option<PathBuf>,
+    /// Start it in the background instead of in this terminal. Always the case
+    /// when an agent runs this.
+    #[arg(long, short = 'b')]
+    background: bool,
+    /// What it should start on.
+    prompt: Vec<String>,
+}
+
+#[derive(clap::Args)]
+pub struct ResumeArgs {
+    /// The agent's name. Leave it out to list the ones you can open.
+    name: Option<String>,
+    /// Bring it back in the background instead of in this terminal. Always the
+    /// case when an agent runs this.
+    #[arg(long, short = 'b')]
+    background: bool,
+}
+
+impl ResumeArgs {
+    pub fn named(name: String) -> Self {
+        Self {
+            name: Some(name),
+            background: false,
+        }
+    }
+}
+
+pub async fn cmd_spawn(args: SpawnArgs) -> Result<()> {
+    let mail = Mail::open().await?;
+    let store = local(&mail)?;
+    let name = args.name.trim();
+    check_name(name)?;
+    if store.get_agent(name)?.is_some() || starting(&session_state_dir(), name).is_some() {
+        bail!("there is already an agent called '{name}'. Open it with: th resume {name}");
+    }
+    let harness = harness_of(&args.on.unwrap_or_else(own_harness))?;
+    let program = installed(&harness)?;
+    let dir = args.dir.unwrap_or_else(|| PathBuf::from("."));
+    let dir = dir.canonicalize().with_context(|| format!("no folder {}", dir.display()))?;
+    // A leading dash would read as an option.
+    let prompt = args.prompt.join(" ");
+    let prompt = if prompt.trim_start().starts_with('-') {
+        format!("Task: {prompt}")
+    } else {
+        prompt
+    };
+
+    let in_background = args.background || !has_person();
+    let tmux = in_background.then(|| tmux_name(name));
+    let session = own_session_id(&harness.name);
+    let mut argv = render_argv(
+        &harness.launch.argv,
+        &Vars {
+            prompt: Some(&prompt),
+            session_id: session.as_deref(),
+            ..Vars::default()
+        },
+    );
+    let state = session_state_dir();
+    let mut token = None;
+    if let Some(id) = &session {
+        if harness.name == "opencode" {
+            argv.splice(0..0, ["--session".to_string(), id.clone()]);
+        }
+        store.register(name, registered_as(&harness.name), None, &dir)?;
+        store.set_session(name, id)?;
+        std::fs::create_dir_all(&state)?;
+        std::fs::write(state.join(id), name)?;
+        // It has its name, so the "pick a better one" reminder is not for it.
+        std::fs::write(state.join(format!("{id}.nudged")), "")?;
+        remember_tmux(&state, id, tmux.as_deref())?;
+    } else {
+        token = Some(leave_name(&state, name, tmux.as_deref())?);
+    }
+
+    let launch = Launch { dir, program, argv, token };
+    let Some(tmux) = tmux else { return Err(launch.here()) };
+    if let Err(e) = launch.in_tmux(&tmux) {
+        // Nothing runs under this name, so don't leave it taken.
+        if let Some(id) = &session {
+            let _ = store.remove_agent(name);
+            let _ = std::fs::remove_file(state.join(id));
+        }
+        return Err(e);
+    }
+    println!(
+        "{} started {} on {} in the background",
+        "✓".green().bold(),
+        name.green().bold(),
+        label(&harness)
+    );
+    println!("  open it      th resume {name}");
+    println!("  message it   th msg send {name} \"…\"");
+    if session.is_none() {
+        println!("  {}", "It answers to its name once it has started, which can take a few seconds.".dimmed());
+    }
+    println!(
+        "  {}",
+        "It can't ask you anything until you open it, so look in if it goes quiet: it may be waiting for permission.".dimmed()
+    );
+    Ok(())
+}
+
+pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
+    let mail = Mail::open().await?;
+    let store = local(&mail)?;
+    let Some(name) = args.name else {
+        return list(&mail).await;
+    };
+    // It may still be asking its first question, before it could take its name.
+    if let Some(tmux) = starting(&session_state_dir(), name.trim()) {
+        if has_person() && !args.background {
+            return Err(attach(&tmux));
+        }
+        println!("{name} is still starting. It may be waiting for your user to answer a question: th resume {name}");
+        return Ok(());
+    }
+    let name = store.resolve_recipient(&name)?;
+    let agent = store.get_agent(&name)?.with_context(|| format!("no agent called '{name}'"))?;
+    let dirs = Dirs::real();
+    let session = store
+        .session_of(&name)?
+        .filter(|s| is_safe_id(s))
+        .with_context(|| format!("'{name}' has no recorded session to open. th resume lists the ones that do"))?;
+    let harness = harness_of(&agent.harness)?;
+    let person = has_person() && !args.background;
+
+    match running(&dirs.sessions, &agent, &session) {
+        Running::Background(tmux) if person => return Err(attach(&tmux)),
+        Running::Background(_) => {
+            println!("{name} is already running in the background. Message it: th msg send {name} \"…\"");
+            return Ok(());
+        }
+        Running::Elsewhere(pid) => bail!(
+            "{name} is already open{}. Two copies of one session would overwrite each other, so use it there or close it first",
+            terminal_of(pid).map_or_else(String::new, |t| format!(" in another terminal ({t}, process {pid})"))
+        ),
+        Running::No => {}
+    }
+
+    let dir = folder(&dirs, &agent, &session)?;
+    let mut launch = Launch {
+        dir,
+        program: installed(&harness)?,
+        argv: render_argv(
+            &harness.resume.argv,
+            &Vars {
+                session_id: Some(&session),
+                ..Vars::default()
+            },
+        ),
+        token: None,
+    };
+    if person {
+        return Err(launch.here());
+    }
+    if harness.name == "antigravity" {
+        // It listens for mail from its first turn on, so it needs one.
+        launch.argv.extend(["-i".to_string(), REOPENED.to_string()]);
+    }
+    let tmux = tmux_name(&name);
+    launch.in_tmux(&tmux)?;
+    // Until its hooks run again the list would call it closed.
+    store.register(&name, &agent.harness, pane_pid(&tmux), &launch.dir)?;
+    remember_tmux(&dirs.sessions, &session, Some(&tmux))?;
+    println!(
+        "{} {} is back, in the background on {}",
+        "✓".green().bold(),
+        name.green().bold(),
+        label(&harness)
+    );
+    println!("  open it      th resume {name}");
+    println!("  message it   th msg send {name} \"…\"");
+    Ok(())
+}
+
+async fn list(mail: &Mail) -> Result<()> {
+    let r = with_closed(mail, &crate::mail::resolve_handle(), &Dirs::real()).await?;
+    let known: Vec<_> = r.agents.iter().filter(|a| a.session.is_some()).take(20).collect();
+    if known.is_empty() {
+        println!("No agents to open yet. Start one: th spawn <name>");
+        return Ok(());
+    }
+    for a in known {
+        let state = if a.is_closed { " · closed" } else { "" };
+        println!(
+            "{}  {}",
+            a.name.green().bold(),
+            format!("{} · {}{state} · {}", a.harness, a.place, a.ago).dimmed()
+        );
+        if let Some(l) = [&a.title, &a.summary].into_iter().find(|l| !l.is_empty()) {
+            println!("    {l}");
+        }
+    }
+    println!("\nOpen one: th resume <name>");
+    Ok(())
+}
+
+fn local(mail: &Mail) -> Result<&MailStore> {
+    mail.local()
+        .context("sessions live on this machine, so this needs the local mailbox: th agent backend set sqlite")
+}
+
+/// Is there a person at this terminal, rather than an agent running a command?
+fn has_person() -> bool {
+    current_session_id().is_none() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
+fn check_name(name: &str) -> Result<()> {
+    let is_plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if name.is_empty() || name.len() > 60 || name.starts_with('-') || !name.chars().all(is_plain) || name == smooth_pearls::mail_store::BROADCAST {
+        bail!("'{name}' can't be a name. Use lowercase letters, digits and dashes, for example: fix-login");
+    }
+    Ok(())
+}
+
+fn own_harness() -> String {
+    match crate::mail::default_harness() {
+        h if h == "unknown" => "claude".to_string(),
+        h => h,
+    }
+}
+
+/// The harness people and the agent list mean by `name`.
+fn harness_of(name: &str) -> Result<Manifest> {
+    let kind = match name.trim().to_lowercase().as_str() {
+        "claude" | "claude-code" => "claude",
+        "codex" => "codex",
+        "opencode" => "opencode",
+        // Google replaced Gemini CLI with Antigravity.
+        "antigravity" | "agy" | "gemini" => "antigravity",
+        other => bail!("can't start or open '{other}' sessions. Choose claude, codex, opencode or antigravity"),
+    };
+    Registry::builtin().get(kind).cloned().with_context(|| format!("{kind} is not built in"))
+}
+
+/// What the harness's own hooks register it as.
+fn registered_as(kind: &str) -> &str {
+    if kind == "claude" {
+        "claude-code"
+    } else {
+        kind
+    }
+}
+
+fn label(harness: &Manifest) -> &str {
+    if harness.display_name.is_empty() {
+        &harness.name
+    } else {
+        &harness.display_name
+    }
+}
+
+fn installed(harness: &Manifest) -> Result<PathBuf> {
+    let home = dirs_next::home_dir().unwrap_or_default();
+    harness
+        .resolve_binary_in(&home, &std::env::var_os("PATH").unwrap_or_default())
+        .with_context(|| format!("{} is not installed", label(harness)))
+}
+
+/// An id for harnesses that let the caller choose it.
+fn own_session_id(kind: &str) -> Option<String> {
+    let id = uuid::Uuid::new_v4();
+    match kind {
+        "claude" => Some(id.to_string()),
+        "opencode" => Some(format!("ses_{}", &id.simple().to_string()[..26])),
+        _ => None,
+    }
+}
+
+// ── Handing a name to a session that picks its own id ─────────────────
+
+fn leave_name(state: &Path, name: &str, tmux: Option<&str>) -> Result<String> {
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let dir = state.join("spawned");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(&token), format!("{name}\n{}", tmux.unwrap_or_default()))?;
+    Ok(token)
+}
+
+/// The tmux session of an agent that runs but has not taken its name yet.
+fn starting(state: &Path, name: &str) -> Option<String> {
+    waiting_names(state).into_iter().find(|(n, t)| n == name && has_tmux(t)).map(|(_, t)| t)
+}
+
+fn waiting_names(state: &Path) -> Vec<(String, String)> {
+    std::fs::read_dir(state.join("spawned"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|note| note.split_once('\n').map(|(n, t)| (n.to_string(), t.to_string())))
+        .filter(|(_, t)| !t.is_empty())
+        .collect()
+}
+
+/// The name this session was started under. Works once: anything started from
+/// inside the session inherits the variable, and must not take the name.
+pub fn claim_name(state: &Path, session: &str, store: &MailStore) -> Option<String> {
+    let token = std::env::var(TOKEN_VAR).ok()?;
+    claim_name_with(&token, state, session, store)
+}
+
+fn claim_name_with(token: &str, state: &Path, session: &str, store: &MailStore) -> Option<String> {
+    if !is_safe_id(token) {
+        return None;
+    }
+    // Renaming first means that only one of two racing hooks gets it.
+    let taken = state.join("spawned").join(format!("{token}-{session}"));
+    std::fs::rename(state.join("spawned").join(token), &taken).ok()?;
+    let note = std::fs::read_to_string(&taken).ok()?;
+    let _ = std::fs::remove_file(&taken);
+    let (name, tmux) = note.split_once('\n')?;
+    let _ = remember_tmux(state, session, Some(tmux).filter(|t| !t.is_empty()));
+    // Someone may have taken the name while it was starting.
+    let is_free = store.get_agent(name).ok()?.is_none();
+    is_free.then(|| name.to_string())
+}
+
+// ── Where a session runs ──────────────────────────────────────────────
+
+#[derive(Debug, PartialEq, Eq)]
+enum Running {
+    /// Started by th; the tmux session it is in.
+    Background(String),
+    Elsewhere(i64),
+    No,
+}
+
+fn running(state: &Path, agent: &MailAgent, session: &str) -> Running {
+    let tmux = std::fs::read_to_string(state.join("tmux").join(session)).unwrap_or_default();
+    let tmux = tmux.trim();
+    if !tmux.is_empty() && has_tmux(tmux) {
+        return Running::Background(tmux.to_string());
+    }
+    // OpenCode sessions live in its shared server, so any number can look on.
+    if agent.harness == "opencode" {
+        return Running::No;
+    }
+    let all = commands();
+    if let Some(p) = agent.pid.filter(|p| all.get(p).is_some_and(|c| is_harness(c))) {
+        return Running::Elsewhere(p);
+    }
+    // Codex records no process, but a resumed one names its session.
+    all.iter()
+        .find(|(_, c)| is_codex_in(c, session))
+        .map_or(Running::No, |(p, _)| Running::Elsewhere(*p))
+}
+
+/// `command` starts with the process name. The tmux server that started a
+/// session quotes its id too, so the name has to be Codex's own.
+fn is_codex_in(command: &str, session: &str) -> bool {
+    command.starts_with("codex") && command.contains(session)
+}
+
+fn terminal_of(pid: i64) -> Option<String> {
+    let out = Command::new("ps").args(["-o", "tty=", "-p", &pid.to_string()]).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|t| !t.is_empty() && !t.starts_with('?'))
+}
+
+/// Claude Code only finds a session from the folder it was started in, which can
+/// be below the repo root that the agent list records.
+fn folder(dirs: &Dirs, agent: &MailAgent, session: &str) -> Result<PathBuf> {
+    let recorded = agent.worktree.clone().map(PathBuf::from);
+    let started = if agent.harness == "claude-code" {
+        crate::mail_roster::claude_folder(&dirs.home, session)
+    } else {
+        None
+    };
+    let dir = started
+        .or(recorded)
+        .with_context(|| format!("no record of where '{}' was working", agent.name))?;
+    if !dir.is_dir() {
+        bail!(
+            "'{}' worked in {}, which no longer exists. Put the folder (or worktree) back to open it",
+            agent.name,
+            dir.display()
+        );
+    }
+    Ok(dir)
+}
+
+fn tmux_name(name: &str) -> String {
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
+    format!("{safe}-{}", &uuid::Uuid::new_v4().simple().to_string()[..4])
+}
+
+fn remember_tmux(state: &Path, session: &str, tmux: Option<&str>) -> Result<()> {
+    let file = state.join("tmux").join(session);
+    match tmux {
+        Some(t) => {
+            std::fs::create_dir_all(state.join("tmux"))?;
+            std::fs::write(file, t)?;
+        }
+        None => {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+    Ok(())
+}
+
+fn tmux() -> Command {
+    let mut c = Command::new("tmux");
+    c.args(["-L", TMUX_SOCKET]);
+    c
+}
+
+fn has_tmux(name: &str) -> bool {
+    tmux()
+        .args(["has-session", "-t", &format!("={name}")])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+fn pane_pid(name: &str) -> Option<i64> {
+    let out = tmux().args(["list-panes", "-t", &format!("={name}"), "-F", "#{pane_pid}"]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().next()?.trim().parse().ok()
+}
+
+/// Returns only when it fails.
+fn attach(name: &str) -> anyhow::Error {
+    let mut c = tmux();
+    // tmux refuses to open inside another tmux unless told it's fine.
+    c.env_remove("TMUX").args(["attach-session", "-t", &format!("={name}")]);
+    become_command(c)
+}
+
+/// Turn this process into `c`, so the terminal is the agent's alone.
+fn become_command(mut c: Command) -> anyhow::Error {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        let e = c.exec();
+        anyhow::Error::new(e).context(format!("start {}", c.get_program().to_string_lossy()))
+    }
+    #[cfg(not(unix))]
+    match c.status() {
+        Ok(s) => std::process::exit(s.code().unwrap_or(1)),
+        Err(e) => anyhow::Error::new(e).context("start the agent"),
+    }
+}
+
+struct Launch {
+    dir: PathBuf,
+    program: PathBuf,
+    argv: Vec<String>,
+    token: Option<String>,
+}
+
+impl Launch {
+    fn cleared() -> impl Iterator<Item = &'static str> {
+        OUTER_SESSION_VARS.into_iter().chain(SESSION_ID_VARS).chain([TOKEN_VAR])
+    }
+
+    /// Returns only when it fails.
+    fn here(&self) -> anyhow::Error {
+        let mut c = Command::new(&self.program);
+        c.args(&self.argv).current_dir(&self.dir);
+        for v in Self::cleared() {
+            c.env_remove(v);
+        }
+        if let Some(t) = &self.token {
+            c.env(TOKEN_VAR, t);
+        }
+        become_command(c)
+    }
+
+    /// The command for a tmux pane. A tmux server keeps the environment of
+    /// whoever started it, so what matters is set here each time.
+    fn pane_command(&self) -> Vec<String> {
+        let mut out = vec!["env".to_string()];
+        for v in Self::cleared() {
+            out.extend(["-u".to_string(), v.to_string()]);
+        }
+        for v in ["PATH", "SMOOTH_MAIL_DB", "SMOOTH_AGENT_SESSIONS_DIR"] {
+            if let Ok(value) = std::env::var(v) {
+                out.push(format!("{v}={value}"));
+            }
+        }
+        if let Some(t) = &self.token {
+            out.push(format!("{TOKEN_VAR}={t}"));
+        }
+        out.push(self.program.to_string_lossy().into_owned());
+        out.extend(self.argv.iter().cloned());
+        out
+    }
+
+    fn in_tmux(&self, name: &str) -> Result<()> {
+        let out = tmux()
+            .args(["new-session", "-d", "-x", "200", "-y", "50", "-s", name, "-c"])
+            .arg(&self.dir)
+            .arg("--")
+            .args(self.pane_command())
+            .output()
+            .context("starting an agent in the background needs tmux (brew install tmux)")?;
+        if !out.status.success() {
+            bail!("tmux could not start it: {}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        // A harness that can't start is gone right away, and its pane with it.
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        if !has_tmux(name) {
+            bail!("{} stopped right after it started. Try it in a terminal to see why", self.program.display());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, MailStore) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let s = MailStore::open(&tmp.path().join("mail.db")).unwrap();
+        (tmp, s)
+    }
+
+    #[test]
+    fn names_that_would_confuse_mail_or_tmux_are_refused() {
+        assert!(check_name("fix-login2").is_ok());
+        for bad in ["", "-x", "Fix", "a b", "a.b", "a:b", "../x", "all", &"x".repeat(61)] {
+            assert!(check_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(tmux_name("cc.smoo:x@y").starts_with("cc-smoo-x-y-"));
+    }
+
+    #[test]
+    fn every_harness_people_name_can_start_and_resume() {
+        for (said, kind) in [
+            ("claude-code", "claude"),
+            ("Claude", "claude"),
+            ("codex", "codex"),
+            ("opencode", "opencode"),
+            ("agy", "antigravity"),
+            ("gemini", "antigravity"),
+        ] {
+            let m = harness_of(said).unwrap();
+            assert_eq!(m.name, kind);
+            let argv = render_argv(
+                &m.resume.argv,
+                &Vars {
+                    session_id: Some("abc"),
+                    ..Vars::default()
+                },
+            );
+            assert_eq!(argv.last().unwrap(), "abc", "{kind}");
+        }
+        assert!(harness_of("unknown").is_err());
+        assert!(own_session_id("opencode").unwrap().starts_with("ses_"));
+        assert!(own_session_id("codex").is_none() && own_session_id("antigravity").is_none());
+    }
+
+    #[test]
+    fn a_name_is_handed_over_once() {
+        let (tmp, s) = store();
+        let dir = tmp.path();
+        let token = leave_name(dir, "tests", Some("tests-ab12")).unwrap();
+        assert_eq!(waiting_names(dir), [("tests".to_string(), "tests-ab12".to_string())]);
+        assert_eq!(claim_name_with(&token, dir, "s1", &s).as_deref(), Some("tests"));
+        assert_eq!(std::fs::read_to_string(dir.join("tmux/s1")).unwrap(), "tests-ab12");
+        assert!(claim_name_with(&token, dir, "s2", &s).is_none(), "a child of the session inherits the variable");
+        assert!(waiting_names(dir).is_empty());
+        assert!(claim_name_with("../../etc/passwd", dir, "s3", &s).is_none());
+
+        s.register("late", "codex", None, dir).unwrap();
+        let token = leave_name(dir, "late", None).unwrap();
+        assert!(claim_name_with(&token, dir, "s4", &s).is_none(), "taken while it was starting");
+    }
+
+    #[test]
+    fn a_new_agent_does_not_think_it_is_the_one_that_started_it() {
+        let l = Launch {
+            dir: ".".into(),
+            program: "/bin/agy".into(),
+            argv: vec!["-i".into(), "do it".into()],
+            token: Some("t1".into()),
+        };
+        let c = l.pane_command();
+        for v in [
+            "CLAUDE_CODE_SESSION_ID",
+            "CODEX_THREAD_ID",
+            "SMOOTH_AGENT_HANDLE",
+            "CLAUDE_CODE_MESSAGING_TOKEN",
+        ] {
+            assert!(c.windows(2).any(|w| w[0] == "-u" && w[1] == v), "{v}");
+        }
+        assert_eq!(&c[c.len() - 4..], ["TH_SPAWN_TOKEN=t1", "/bin/agy", "-i", "do it"]);
+    }
+
+    #[test]
+    fn the_tmux_server_is_not_mistaken_for_the_session() {
+        assert!(is_codex_in("codex /bin/codex codex resume abc", "abc"));
+        assert!(!is_codex_in("tmux tmux -L th new-session -- env codex resume abc", "abc"));
+        assert!(!is_codex_in("codex /bin/codex codex", "abc"));
+    }
+
+    #[test]
+    fn a_missing_folder_is_explained() {
+        let (tmp, s) = store();
+        let gone = tmp.path().join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        s.register("ann", "codex", None, &gone).unwrap();
+        let mut a = s.get_agent("ann").unwrap().unwrap();
+        a.worktree = Some(gone.to_string_lossy().into_owned());
+        let dirs = Dirs {
+            home: tmp.path().into(),
+            sessions: tmp.path().into(),
+        };
+        assert_eq!(folder(&dirs, &a, "s").unwrap(), gone);
+        std::fs::remove_dir(&gone).unwrap();
+        assert!(folder(&dirs, &a, "s").unwrap_err().to_string().contains("no longer exists"));
+    }
+}

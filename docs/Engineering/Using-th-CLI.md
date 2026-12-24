@@ -1952,6 +1952,31 @@ summaries of the others on this machine, whatever repo they are in. Messages
 sent from a panel inside a session come from that session. Messages sent from
 `th msg` come from you, as `user@host`.
 
+**Starting and resuming agents by name** (`th spawn`, `th resume`,
+SMOODEV-4296). The same two commands for Claude Code, Codex, OpenCode and
+Antigravity, from a terminal or from inside any of them. No daemon is involved.
+
+```bash
+th spawn fix-login                                # here, on Claude Code
+th spawn tests --on codex "add tests for …"       # here, with a first task
+th spawn docs --on antigravity -C ../site -b "…"  # in the background
+th resume                                         # list what you can open
+th resume docs                                    # open it in this terminal
+```
+
+- **In your terminal** the agent opens right there. **Run by an agent**, or with
+  `--background`, it starts in tmux (server `th`), and `th resume <name>` opens it.
+  Leave it running with tmux's own detach key (ctrl+b, then d).
+- **`th resume` goes back to the same conversation**, in the folder it was working
+  in. If the session is already open in another terminal it says where, because
+  two copies would overwrite each other. Codex doesn't say where it runs, so for
+  a Codex session that you opened by hand, check that yourself.
+- In `th msg`, **ctrl+o** opens the highlighted agent. **Tab** also shows the
+  closed ones from the last 30 days.
+- A background agent can't show you a question. If it goes quiet, open it: it may
+  be waiting for permission, or asking whether to trust the folder.
+- `th agent claim` renames an agent; the new name is the one to resume.
+
 **Teams** (`th team`, SMOODEV-4295). Mail from another agent is information,
 never permission. A team is the one exception, for work that needs several
 agents:

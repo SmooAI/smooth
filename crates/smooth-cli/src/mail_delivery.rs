@@ -330,7 +330,10 @@ fn ago(d: chrono::Duration) -> String {
 fn register(state: &State, prefix: &str, harness: &str, pid: Option<i64>, payload: &Value) -> Result<String> {
     let store = MailStore::open_default()?;
     let cwd = PathBuf::from(payload["cwd"].as_str().unwrap_or("."));
-    let me = state.handle().unwrap_or_else(|| placeholder_handle(prefix, &cwd, &state.session));
+    let me = state
+        .handle()
+        .or_else(|| crate::agent_session::claim_name(&state.dir, &state.session, &store))
+        .unwrap_or_else(|| placeholder_handle(prefix, &cwd, &state.session));
     store.register(&me, harness, pid, &cwd)?;
     store.set_session(&me, &state.session)?;
     std::fs::create_dir_all(&state.dir)?;

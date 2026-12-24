@@ -9,7 +9,13 @@ Normally another agent's message is only information. A team is the exception: t
 
 ## 1. Pick the members
 
-`th msg agents` shows who is running and what they are doing. Choose agents that are free, or whose work already fits. If you need more, start them with the smoothflow skill, one per worktree. They join once they are running.
+`th msg agents` shows who is running and what they are doing. Choose agents that are free, or whose work already fits. If you need more, start them:
+
+```bash
+th spawn write-tests --on codex -C ../repo-write-tests "Register, then wait for a task."
+```
+
+`--on` takes `claude`, `codex`, `opencode` or `antigravity`. Give each its own worktree. They run in the background, and join once `th msg agents` lists them. If one doesn't appear, it is probably asking its user something: tell the user to run `th resume <name>` and answer. `th resume <name>` also brings back one that was closed.
 
 Tell the user who you picked and how you would split the work. Two or three members with clear tasks beat six with vague ones.
 

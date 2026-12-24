@@ -36,6 +36,8 @@ const WORKING: Duration = Duration::from_secs(15);
 const OPEN_TURN: Duration = Duration::from_secs(900);
 /// Nothing said for this long: kept, but listed apart.
 const QUIET_SECS: i64 = 86_400;
+/// Closed sessions older than this are left out.
+const CLOSED_SECS: i64 = 30 * 86_400;
 /// A summary this much older than the last reply is out of date.
 const STALE_SECS: i64 = 300;
 /// Model calls per run. Each one is a cent-fraction, but there can be 40 sessions.
@@ -56,6 +58,8 @@ pub struct Entry {
     pub ago: String,
     pub is_working: bool,
     pub is_quiet: bool,
+    /// Not running, but `th resume` can open it.
+    pub is_closed: bool,
     /// The summary is missing or older than the agent's latest words.
     pub needs_summary: bool,
     #[serde(skip)]
@@ -132,6 +136,16 @@ struct Cached {
 /// Returns an error if the mail store can't be read. A harness file that can't be
 /// read only leaves that agent without a title.
 pub async fn roster(store: &Mail, me: &str, dirs: &Dirs) -> Result<Roster> {
+    let mut r = with_closed(store, me, dirs).await?;
+    r.agents.retain(|a| !a.is_closed);
+    Ok(r)
+}
+
+/// [`roster`], plus the closed sessions that can be opened again.
+///
+/// # Errors
+/// As for [`roster`].
+pub async fn with_closed(store: &Mail, me: &str, dirs: &Dirs) -> Result<Roster> {
     let messages = conversation(store, me).await?;
     let agents = agents(store.list_agents().await?, me, dirs, |name| {
         store.local().and_then(|s| s.session_of(name).ok().flatten())
@@ -181,13 +195,15 @@ fn agents(all: Vec<MailAgent>, me: &str, dirs: &Dirs, session_of: impl Fn(&str) 
     let now = Utc::now();
     let mut all = all;
     all.sort_by_key(|a| std::cmp::Reverse(a.last_seen));
+    // A pid can be reused, so it must still belong to a coding agent.
+    let is_running = |a: &MailAgent| a.status != AgentStatus::Offline && a.pid.is_none_or(|p| commands.get(&p).is_some_and(|c| is_harness(c)));
+    // Whoever is running a session now comes before those that had it earlier.
+    all.sort_by_key(|a| !is_running(a));
     let mut seen_pids = HashSet::new();
     let mut seen_sessions = HashSet::new();
     let mut out: Vec<Entry> = all
         .into_iter()
-        .filter(|a| a.name != me && a.status != AgentStatus::Offline)
-        // A pid can be reused, so it must still belong to a coding agent.
-        .filter(|a| a.pid.is_none_or(|p| commands.get(&p).is_some_and(|c| is_harness(c))))
+        .filter(|a| a.name != me)
         .filter_map(|a| {
             let ids: Vec<String> = session_of(&a.name)
                 .into_iter()
@@ -195,6 +211,26 @@ fn agents(all: Vec<MailAgent>, me: &str, dirs: &Dirs, session_of: impl Fn(&str) 
                 .filter(|s| crate::mail_delivery::is_safe_id(s))
                 .collect();
             let (session, said) = read_session(dirs, &a.harness, &ids);
+            if !is_running(&a) {
+                // Without a reply there is nothing to go back to.
+                let session = session.filter(|_| said.replied_at.is_some())?;
+                if !seen_sessions.insert(session.clone()) {
+                    return None;
+                }
+                let e = entry(a, Some(session), said, dirs, now);
+                return (e.idle_secs < CLOSED_SECS).then_some(Entry {
+                    is_closed: true,
+                    is_working: false,
+                    is_quiet: true,
+                    needs_summary: false,
+                    ..e
+                });
+            }
+            if let Some(s) = &session {
+                if !matches!(a.harness.as_str(), "opencode" | "antigravity") && a.pid.is_some() {
+                    seen_sessions.insert(s.clone());
+                }
+            }
             // One Claude Code process is one session, whatever names it went by.
             // One OpenCode or Antigravity process can hold several.
             let is_new = match (&session, a.pid) {
@@ -247,6 +283,7 @@ fn entry(a: MailAgent, session: Option<String>, said: Session, dirs: &Dirs, now:
         ago: ago(idle_secs),
         is_working: said.is_working || a.status == AgentStatus::Working && idle_secs < 600,
         is_quiet: idle_secs > QUIET_SECS,
+        is_closed: false,
         needs_summary,
         idle_secs,
         session,
@@ -276,11 +313,11 @@ fn ago(secs: i64) -> String {
     }
 }
 
-fn is_harness(command: &str) -> bool {
+pub fn is_harness(command: &str) -> bool {
     ["claude", "codex", "opencode", "antigravity", "agy"].iter().any(|h| command.contains(h))
 }
 
-fn commands() -> HashMap<i64, String> {
+pub fn commands() -> HashMap<i64, String> {
     let mut sys = sysinfo::System::new();
     sys.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
@@ -370,13 +407,16 @@ fn text_of(content: &Value) -> String {
     }
 }
 
-fn claude(home: &Path, id: &str) -> Option<Session> {
-    let path = std::fs::read_dir(home.join(".claude/projects"))
+fn claude_transcript(home: &Path, id: &str) -> Option<PathBuf> {
+    std::fs::read_dir(home.join(".claude/projects"))
         .ok()?
         .flatten()
         .map(|d| d.path().join(format!("{id}.jsonl")))
-        .find(|p| p.is_file())?;
-    let (lines, age) = tail(&path)?;
+        .find(|p| p.is_file())
+}
+
+fn claude(home: &Path, id: &str) -> Option<Session> {
+    let (lines, age) = tail(&claude_transcript(home, id)?)?;
     let mut s = Session::default();
     let mut is_open = false;
     for l in &lines {
@@ -406,6 +446,17 @@ fn claude(home: &Path, id: &str) -> Option<Session> {
     }
     s.is_working = is_mid_turn(age, is_open);
     Some(s)
+}
+
+/// The folder a Claude Code session was started in.
+pub fn claude_folder(home: &Path, id: &str) -> Option<PathBuf> {
+    use std::io::BufRead as _;
+    let f = std::fs::File::open(claude_transcript(home, id)?).ok()?;
+    std::io::BufReader::new(f)
+        .lines()
+        .take(200)
+        .map_while(std::result::Result::ok)
+        .find_map(|l| serde_json::from_str::<Value>(&l).ok()?["cwd"].as_str().map(PathBuf::from))
 }
 
 /// Read-only, and never creating the `-shm` file a plain read-only open needs
@@ -813,6 +864,21 @@ mod tests {
         let (_t, d) = dirs();
         let gone = agent("gone", "claude-code", Some(i64::from(i32::MAX)));
         assert!(agents(vec![gone, agent("shell", "unknown", None)], "me", &d, |_| None).is_empty());
+    }
+
+    #[test]
+    fn a_closed_session_with_a_reply_is_kept_apart() {
+        let (_t, d) = dirs();
+        let mut intro = said("user", "fix it", 9);
+        intro["cwd"] = "/w/smooth/web".into();
+        write_claude(&d, "s1", &[intro, said("assistant", "Fixed", 8)]);
+        let gone = || agent("gone", "claude-code", Some(i64::from(i32::MAX)));
+        let list = agents(vec![gone()], "me", &d, |_| Some("s1".into()));
+        assert!(list.len() == 1 && list[0].is_closed && list[0].is_quiet && !list[0].is_working);
+        // The same session running again under another name is not closed.
+        let list = agents(vec![gone(), agent("back", "claude-code", None)], "me", &d, |_| Some("s1".into()));
+        assert_eq!(list.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["back"]);
+        assert_eq!(claude_folder(&d.home, "s1").unwrap(), Path::new("/w/smooth/web"));
     }
 
     #[test]

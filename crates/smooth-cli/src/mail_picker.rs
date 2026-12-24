@@ -18,7 +18,7 @@ use ratatui::Frame;
 use smooth_pearls::MessageKind;
 
 use crate::mail_backend::Mail;
-use crate::mail_roster::{roster, summarize, Dirs, Entry, Roster};
+use crate::mail_roster::{roster, summarize, with_closed, Dirs, Entry, Roster};
 
 const TEAL: Color = Color::Rgb(0x00, 0xa6, 0xa6);
 /// Only for something that wants the reader: a reply they haven't seen.
@@ -40,11 +40,12 @@ struct Outgoing {
     body: String,
 }
 
-/// Run the picker until the person leaves it.
+/// Run the picker until the person leaves it. Returns the agent whose session
+/// they chose to open, if any.
 ///
 /// # Errors
 /// Returns an error when there is no terminal to draw on.
-pub fn run(me: String, is_agent: bool) -> Result<()> {
+pub fn run(me: String, is_agent: bool) -> Result<Option<String>> {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         bail!("`th msg` on its own opens a list you can click, so it needs a terminal. For scripts: th msg agents --json, th msg send <name> \"…\"");
     }
@@ -61,7 +62,7 @@ pub fn run(me: String, is_agent: bool) -> Result<()> {
     let result = main_loop(&mut terminal, &mut app, &updates, &outbox);
     let _ = crossterm::execute!(std::io::stdout(), event::DisableMouseCapture, event::DisableBracketedPaste);
     ratatui::restore();
-    result
+    result.map(|()| app.resume)
 }
 
 fn main_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, updates: &Receiver<Update>, outbox: &Sender<Outgoing>) -> Result<()> {
@@ -112,7 +113,7 @@ fn worker(me: &str, is_agent: bool, updates: &Sender<Update>, outgoing: &Receive
             }
         };
         loop {
-            let update = roster(&store, me, &dirs)
+            let update = with_closed(&store, me, &dirs)
                 .await
                 .map_or_else(|e| Update::Failed(format!("{e:#}")), Update::Roster);
             // A person reading their own mail here has read it. An agent's mail
@@ -176,6 +177,8 @@ struct App {
     rows: HashMap<u16, String>,
     first: usize,
     is_done: bool,
+    /// Leave, and open this agent's session.
+    resume: Option<String>,
 }
 
 impl App {
@@ -194,6 +197,7 @@ impl App {
             rows: HashMap::new(),
             first: 0,
             is_done: false,
+            resume: None,
         }
     }
 
@@ -305,6 +309,12 @@ impl App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match k.code {
             KeyCode::Char('c' | 'd') if ctrl => self.is_done = true,
+            KeyCode::Char('o') if ctrl => {
+                let shown = self.shown();
+                let pick = self.peer.clone().or_else(|| shown.get(self.position(&shown)).map(|a| a.name.clone()));
+                self.is_done = pick.is_some();
+                self.resume = pick;
+            }
             KeyCode::Char('u') if ctrl => self.field().clear(),
             KeyCode::Char('n') if ctrl => self.scroll(1),
             KeyCode::Char('p') if ctrl => self.scroll(-1),
@@ -376,7 +386,7 @@ impl App {
             if self.roster.is_none() {
                 "looking…".into()
             } else {
-                format!("{working} working · {} open", shown.len())
+                format!("{working} working · {} open", shown.iter().filter(|a| !a.is_closed).count())
             },
             DIM,
         ));
@@ -425,9 +435,9 @@ impl App {
             };
             put(f, area, LIST_TOP, Line::styled(text, DIM));
         }
-        let mut foot = String::from("click or ⏎ open · ↑↓ move · esc close");
+        let mut foot = String::from("⏎ message · ^O open session · esc close");
         if quiet > 0 && self.search.is_empty() {
-            foot = format!("{foot} · tab {} {quiet} quiet for over a day", if self.show_quiet { "hide" } else { "show" });
+            foot = format!("{foot} · tab {} {quiet} older", if self.show_quiet { "hide" } else { "show" });
         }
         let foot = match &self.notice {
             Some((n, true)) => Line::styled(n.clone(), Style::new().fg(AMBER)),
@@ -538,6 +548,8 @@ fn harness(h: &str) -> &str {
 fn state(a: &Entry) -> Span<'static> {
     if a.is_working {
         Span::styled("● working", Style::new().fg(TEAL))
+    } else if a.is_closed {
+        Span::styled(format!("○ closed {}", a.ago), DIM)
     } else {
         Span::styled(format!("○ idle {}", a.ago), DIM)
     }
@@ -556,6 +568,8 @@ fn card(a: &Entry, width: usize, is_selected: bool, is_unseen: bool) -> Vec<Line
         "replied".to_string()
     } else if a.is_working {
         "working".into()
+    } else if a.is_closed {
+        format!("closed {}", a.ago)
     } else {
         a.ago.clone()
     };
@@ -675,10 +689,30 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_o_leaves_to_open_the_highlighted_agent() {
+        let ctrl_o = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL);
+        let mut a = app(vec![]);
+        press(&mut a, KeyCode::Down);
+        a.key(ctrl_o);
+        assert!(a.is_done && a.resume.as_deref() == Some("al"));
+        let mut a = app(vec![]);
+        type_text(&mut a, "nobody at all");
+        a.key(ctrl_o);
+        assert!(!a.is_done && a.resume.is_none());
+    }
+
+    #[test]
     fn the_list_says_what_each_agent_is_doing() {
         let mut a = app(vec![]);
         let s = screen(&mut a);
-        for want in ["Fix login", "Two tests still fail.", "bob · smooth · Codex", "Write docs", "tab show 1 quiet"] {
+        for want in [
+            "Fix login",
+            "Two tests still fail.",
+            "bob · smooth · Codex",
+            "Write docs",
+            "^O open session",
+            "tab show 1 older",
+        ] {
             assert!(s.contains(want), "missing {want:?} in\n{s}");
         }
         assert!(!s.contains("Ancient work"));

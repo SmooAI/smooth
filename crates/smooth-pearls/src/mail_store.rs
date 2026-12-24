@@ -472,6 +472,8 @@ impl MailStore {
             bail!("agent name must not be empty");
         }
         let (repo, worktree, branch) = git_context(cwd);
+        // Outside a repo the folder itself is what a resumed session needs.
+        let worktree = worktree.or_else(|| std::path::absolute(cwd).ok().map(|p| p.to_string_lossy().into_owned()));
         let ts = now();
         self.conn
             .execute(
@@ -667,6 +669,17 @@ impl MailStore {
     pub fn get_agent(&self, name: &str) -> Result<Option<MailAgent>> {
         let mut stmt = self.conn.prepare(&format!("SELECT {AGENT_COLS} FROM agents WHERE name = ?1"))?;
         Ok(stmt.query_row(params![name.trim()], row_to_agent).optional()?)
+    }
+
+    /// Forget an agent that never got going. Its mail, if any, stays.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn remove_agent(&self, name: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM agents WHERE name = ?1", params![name.trim()])
+            .context("remove agent")?;
+        Ok(())
     }
 
     /// Mark agents with dead pids offline. Returns how many were reaped.

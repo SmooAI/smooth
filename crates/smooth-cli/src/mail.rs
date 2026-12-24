@@ -354,7 +354,7 @@ pub(crate) fn session_state_dir() -> PathBuf {
 /// Codex exports `CODEX_THREAD_ID` to the commands it runs, and `OpenCode` 2
 /// `OPENCODE_SESSION_ID`. Antigravity's `ANTIGRAVITY_CONVERSATION_ID` comes first
 /// because it is set per command, so it is never left over from an outer session.
-const SESSION_ID_VARS: [&str; 5] = [
+pub const SESSION_ID_VARS: [&str; 5] = [
     "ANTIGRAVITY_CONVERSATION_ID",
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_SESSION_ID",
@@ -418,7 +418,7 @@ fn supervised_pid() -> Option<i64> {
     env_handle("SMOOTH_AGENT_PID").and_then(|v| v.parse().ok())
 }
 
-fn default_harness() -> String {
+pub fn default_harness() -> String {
     env_handle("SMOOTH_HARNESS").unwrap_or_else(|| {
         if env_handle("ANTIGRAVITY_CONVERSATION_ID").is_some() {
             "antigravity"
@@ -842,7 +842,10 @@ async fn cmd_backend(cmd: BackendCommands) -> Result<()> {
 /// the operation fails.
 pub async fn cmd_msg(cmd: Option<MsgCommands>) -> Result<()> {
     let Some(cmd) = cmd else {
-        return crate::mail_picker::run(resolve_handle(), session_handle().is_some());
+        let Some(name) = crate::mail_picker::run(resolve_handle(), session_handle().is_some())? else {
+            return Ok(());
+        };
+        return crate::agent_session::cmd_resume(crate::agent_session::ResumeArgs::named(name)).await;
     };
     // Before the store opens: a hook must stay silent when it can't.
     if let MsgCommands::Hook { harness } = &cmd {
