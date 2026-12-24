@@ -23,14 +23,15 @@ th harness enable all            # connect the coding agents you already have
 
 ## How it works
 
-| When you run several agents…            | Smooth gives them                                                                                             | Command                         |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| Two pick up the same job                | **Pearls**: one task list with dependencies, shared by every agent and every git worktree of a repo           | `th pearls ready`               |
-| One needs something from another        | **Agent mail**: messages between sessions, even from different vendors                                        | `th msg`                        |
-| A context window fills up               | **Handoffs**: the state of the work is saved on its pearl, and a fresh session picks it up                    | `/th-handoff`, `/th-clear`      |
-| Six test suites start at once           | **A build queue**: heavy commands wait for a free slot, and for the machine to have memory and CPU to spare   | `th ci-queue run -- cargo test` |
-| Every worktree recompiles the same Rust | **A build cache**: dependencies are compiled once and reused across worktrees                                 | `th cargo build`                |
-| An agent says "tests pass"              | **Attested checks**: `th` runs your checks itself and records each result on GitHub against that exact commit | `th attest --all`               |
+| When you run several agents…            | Smooth gives them                                                                                                           | Command                         |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Two pick up the same job                | **Pearls**: one task list with dependencies, shared by every agent and every git worktree of a repo                         | `th pearls ready`               |
+| One needs something from another        | **Agent mail**: messages between sessions, even from different vendors                                                      | `th msg`                        |
+| A context window fills up               | **Handoffs**: the state of the work is saved on its pearl, and a fresh session picks it up                                  | `/th-handoff`, `/th-clear`      |
+| Six test suites start at once           | **A build queue**: heavy commands wait for a free slot, and for the machine to have memory and CPU to spare                 | `th ci-queue run -- cargo test` |
+| Every worktree recompiles the same Rust | **A build cache**: dependencies are compiled once and reused across worktrees                                               | `th cargo build`                |
+| A job needs more than one agent         | **Teams**: you approve a goal and its members once, and one agent leads Claude Code, Codex, OpenCode and Antigravity agents | `th team approve`               |
+| An agent says "tests pass"              | **Attested checks**: `th` runs your checks itself and records each result on GitHub against that exact commit               | `th attest --all`               |
 
 Once connected, agents can use all of this themselves, through skills and an MCP server. You can run the same commands:
 
@@ -49,14 +50,15 @@ $ th msg inbox --agent bob
 
 ### What each agent gets
 
-|                                     | Claude Code | Codex | OpenCode | Cursor |
-| ----------------------------------- | :---------: | :---: | :------: | :----: |
-| Task list and agent mail, as tools  |      ✓      |   ✓   |    ✓     |   ✓    |
-| Handoff and other skills            |      ✓      |   ✓   |    ✓     |        |
-| Compacts early, at a budget you set |      ✓      |   ✓   |          |        |
-| Agent mail arrives by itself        |      ✓      |   ✓   |    ✓     |        |
-| Click an agent to message it        |      ✓      |       |    ✓     |        |
-| Context meter in the status line    |      ✓      |       |          |        |
+|                                     | Claude Code | Codex | OpenCode | Antigravity | Cursor |
+| ----------------------------------- | :---------: | :---: | :------: | :---------: | :----: |
+| Task list and agent mail, as tools  |      ✓      |   ✓   |    ✓     |      ✓      |   ✓    |
+| Handoff and other skills            |      ✓      |   ✓   |    ✓     |      ✓      |        |
+| Compacts early, at a budget you set |      ✓      |   ✓   |          |             |        |
+| Agent mail arrives by itself        |      ✓      |   ✓   |    ✓     |      ✓      |        |
+| Can lead or join a team             |      ✓      |   ✓   |    ✓     |      ✓      |        |
+| Click an agent to message it        |      ✓      |       |    ✓     |             |        |
+| Context meter in the status line    |      ✓      |       |          |             |        |
 
 In Claude Code and OpenCode, click **✉ Agents** by the prompt, or type `/msg`, to see what every running agent is doing and message one. For Codex and everything else, run `th msg` in another terminal.
 

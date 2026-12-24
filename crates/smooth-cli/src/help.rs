@@ -75,6 +75,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("agent", "register / claim this session's handle"),
             ("msg", "send and read agent-to-agent mail"),
+            ("team", "one agent leads others, once you approve"),
         ],
     ),
     (
@@ -208,6 +209,15 @@ const EXAMPLES: &[(&str, &[&str])] = &[
         ],
     ),
     ("msg", &["th msg send <agent|all> \"body\"", "th msg inbox", "th msg watch --once --json"]),
+    (
+        "team",
+        &[
+            "th team start \"<goal>\" --member <agent>",
+            "th team approve",
+            "th team assign <agent> \"<task>\"",
+            "th team status",
+        ],
+    ),
     ("agent", &["th agent whoami", "th agent claim my-task-name", "th agent list"]),
     ("attest", &["th attest --all", "th attest rust --remote smoo-hub", "th attest --status"]),
     ("cargo", &["th cargo build", "th cargo test -p smooth-policy", "th cargo cache explain"]),

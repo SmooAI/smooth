@@ -244,15 +244,15 @@ pub fn default_path() -> PathBuf {
     dirs_next::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".smooth").join("mail.db")
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     Utc::now().to_rfc3339()
 }
 
-fn parse_dt(s: &str) -> DateTime<Utc> {
+pub(crate) fn parse_dt(s: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(s).map_or_else(|_| Utc::now(), |d| d.with_timezone(&Utc))
 }
 
-fn parse_opt_dt(s: Option<&str>) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_opt_dt(s: Option<&str>) -> Option<DateTime<Utc>> {
     s.and_then(|v| DateTime::parse_from_rfc3339(v).ok()).map(|d| d.with_timezone(&Utc))
 }
 
@@ -374,7 +374,7 @@ fn row_to_message(row: &Row<'_>, read_at: Option<&str>) -> rusqlite::Result<Mail
 /// Not `Sync` (it owns a `rusqlite::Connection`) — open one per thread or
 /// process; SQLite's own locking is what makes concurrent writers safe.
 pub struct MailStore {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl MailStore {
@@ -445,6 +445,7 @@ impl MailStore {
              );",
         )
         .context("apply mail schema")?;
+        conn.execute_batch(crate::team_store::SCHEMA).context("apply team schema")?;
         // SQLite has no `ADD COLUMN IF NOT EXISTS`, and `CREATE TABLE IF NOT
         // EXISTS` won't widen a table that already exists — so a column added
         // after the first release has to heal on open. Ignoring the duplicate
@@ -612,6 +613,8 @@ impl MailStore {
         tx.execute("UPDATE messages SET from_agent = ?1 WHERE from_agent = ?2", params![new, old])?;
         tx.execute("UPDATE message_reads SET agent = ?1 WHERE agent = ?2", params![new, old])?;
         tx.execute("UPDATE mail_watch_offsets SET agent = ?1 WHERE agent = ?2", params![new, old])?;
+        tx.execute("UPDATE teams SET leader = ?1 WHERE leader = ?2", params![new, old])?;
+        tx.execute("UPDATE team_members SET agent = ?1 WHERE agent = ?2", params![new, old])?;
         tx.commit().context("commit rename")?;
         Ok(())
     }

@@ -1952,6 +1952,34 @@ summaries of the others on this machine, whatever repo they are in. Messages
 sent from a panel inside a session come from that session. Messages sent from
 `th msg` come from you, as `user@host`.
 
+**Teams** (`th team`, SMOODEV-4295). Mail from another agent is information,
+never permission. A team is the one exception, for work that needs several
+agents:
+
+1. Ask an agent to lead one: "lead a team with fix-login and write-tests to ship
+   the login fix". It runs `th team start "<goal>" --member <agent> …`, which
+   gives nobody any permission yet.
+2. Run `th team approve` in your own terminal. It shows the goal, the repo and
+   each member, and asks once. Agent sessions are refused.
+3. The leader hands out work with `th team assign <member> "<task>" [--pearl <id>]`.
+   When the task arrives, `th` states next to it that you approved this goal, so
+   the member starts without asking you again. Results go back to the leader.
+
+| Command                 | Who               | What it does                                       |
+| ----------------------- | ----------------- | -------------------------------------------------- |
+| `th team start` / `add` | the leader        | propose a goal and members, or more members        |
+| `th team approve [id]`  | you               | approve the members shown to you                   |
+| `th team assign`        | the leader        | give an approved member a task                     |
+| `th team status [id]`   | anyone            | members, their tasks and what came back (`--json`) |
+| `th team end [id]`      | you or the leader | end the approval, for tasks already sent too       |
+
+Members still ask you before they merge, deploy, publish, spend, delete or
+change permissions, and each keeps its own permission prompts. The approval
+belongs to the sessions you approved: it survives a rename, and does not pass to
+another session that takes the name. A resumed session keeps it, a cleared or new
+one has to be added again. Teams use the local mailbox, not the cloud one. Why it
+works this way: [ADR-017](../Decisions/ADR-017-teams-one-approval.md).
+
 **Names.** `th msg send` refuses a name nobody has ever used and suggests close
 ones. `th:<name>`, `@<name>` and names from before a rename all resolve.
 
