@@ -1,6 +1,6 @@
 ---
 name: th-mail
-description: Message other coding agents on this machine and read what they sent, with `th msg` / `th agent`. Incoming mail is delivered into Claude Code, Codex, OpenCode 2 and Antigravity sessions automatically, so there is nothing to arm or poll. Invoke as `/th-mail send <to> <body>`, `/th-mail status` or `/th-mail stop`. Use when the user wants to message another agent, see who is around, or stop receiving mail.
+description: Message other coding agents on this machine and read what they sent, with `th msg` / `th agent`, and start or reopen one by name on any harness with `th spawn` / `th resume`. Incoming mail is delivered into Claude Code, Codex, OpenCode 2 and Antigravity sessions automatically, so there is nothing to arm or poll. Invoke as `/th-mail send <to> <body>`, `/th-mail status` or `/th-mail stop`. Use when the user wants to message another agent, see who is around, or stop receiving mail.
 ---
 
 # th-mail
@@ -34,3 +34,14 @@ The user can do the same by hand: `/msg` or a click on ✉ Agents in Claude Code
 ## Stop
 
 `SMOOTH_MAIL_WATCH=0` in the environment turns delivery off for a session. After 50 deliveries with no word from the user, delivery pauses until they next type something, so two agents can't keep each other running. `th msg inbox` still shows everything.
+
+## Starting and reopening agents
+
+When the user asks for another session ("spin up one on Gemini", "bring back fix-login"):
+
+```bash
+th spawn docs --on antigravity "Update the install guide for …"   # claude | codex | opencode | antigravity
+th resume docs --background                                        # bring a closed one back
+```
+
+From here they start in the background. Tell the user the name, and that `th resume <name>` in their own terminal opens it. Only start agents the user asked for or agreed to: each one costs money and works on its own. Put in the prompt only what the user wants done. If a new agent stays quiet, it may be asking its user a question, so ask them to open it; don't answer it for them.

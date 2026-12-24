@@ -36,6 +36,7 @@ mod imessage_setup;
 /// SMOODEV-3915: `th install-prompt` — the agent install prompt from the docs.
 mod install_prompt;
 use smooth_tools::mcp_config;
+mod agent_session;
 /// th-19dac1: `th harness` — per-provider toolbox setup (EPIC th-1945b9).
 mod harness;
 mod harness_agentic;
@@ -607,6 +608,16 @@ enum Commands {
         #[command(subcommand)]
         cmd: Option<mail::MsgCommands>,
     },
+    /// Start a named agent on any harness: `th spawn fix-login --on codex "…"`
+    ///
+    /// In your terminal it opens right there. Run by an agent, or with
+    /// `--background`, it starts under tmux; `th resume <name>` opens it.
+    Spawn(agent_session::SpawnArgs),
+    /// Open an agent's session again by name, whatever harness it is on
+    ///
+    /// Works for closed sessions and for ones running in the background. With no
+    /// name it lists them.
+    Resume(agent_session::ResumeArgs),
     /// One agent leads others on shared work, once you approve the team
     Team {
         #[command(subcommand)]
@@ -2324,6 +2335,8 @@ async fn run_main() -> Result<()> {
         Some(Commands::Pearls { cmd }) => cmd_pearls(cmd).await,
         Some(Commands::Agent { cmd }) => mail::cmd_agent(cmd).await,
         Some(Commands::Msg { cmd }) => mail::cmd_msg(cmd).await,
+        Some(Commands::Spawn(args)) => agent_session::cmd_spawn(args).await,
+        Some(Commands::Resume(args)) => agent_session::cmd_resume(args).await,
         Some(Commands::Team { cmd }) => team::cmd_team(cmd).await,
         Some(Commands::Audit { cmd }) => cmd_audit(cmd),
         Some(Commands::Web) => {
@@ -7778,7 +7791,7 @@ mod org_cli_tests {
             Some(Commands::Org { .. })
         ));
         // Removed: they called daemon routes that no longer exist (th-0001bb).
-        for dead in ["operatives", "operative", "pause", "resume", "steer", "cancel", "approve", "access"] {
+        for dead in ["operatives", "operative", "pause", "steer", "cancel", "approve", "access"] {
             assert!(Cli::try_parse_from(["th", dead, "x"]).is_err(), "`th {dead}` should be gone");
         }
         // api: `th api agents` ⇄ `th api agent`, `th api keys` ⇄ `th api key`

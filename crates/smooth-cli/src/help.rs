@@ -75,6 +75,8 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("agent", "register / claim this session's handle"),
             ("msg", "send and read agent-to-agent mail"),
+            ("spawn", "start a named agent on any harness"),
+            ("resume", "open an agent's session again by name"),
             ("team", "one agent leads others, once you approve"),
         ],
     ),
@@ -209,6 +211,15 @@ const EXAMPLES: &[(&str, &[&str])] = &[
         ],
     ),
     ("msg", &["th msg send <agent|all> \"body\"", "th msg inbox", "th msg watch --once --json"]),
+    (
+        "spawn",
+        &[
+            "th spawn fix-login",
+            "th spawn tests --on codex \"add tests for …\"",
+            "th spawn docs --on antigravity --background \"…\"",
+        ],
+    ),
+    ("resume", &["th resume", "th resume fix-login", "th resume fix-login --background"]),
     (
         "team",
         &[
