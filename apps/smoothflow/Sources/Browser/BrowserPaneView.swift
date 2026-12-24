@@ -325,6 +325,9 @@ final class BrowserPaneView: NSView, NSTextFieldDelegate, WKNavigationDelegate, 
     }
 
     private func build() {
+        wantsLayer = true
+        layer?.backgroundColor = Theme.cgColor(Theme.ground, for: self)
+
         style(backButton, symbol: "chevron.left", label: "Back", id: "browser.back", action: #selector(backClicked))
         style(forwardButton, symbol: "chevron.right", label: "Forward", id: "browser.forward", action: #selector(forwardClicked))
         style(reloadButton, symbol: "arrow.clockwise", label: "Reload", id: "browser.reload", action: #selector(reloadClicked))
@@ -332,7 +335,8 @@ final class BrowserPaneView: NSView, NSTextFieldDelegate, WKNavigationDelegate, 
         forwardButton.isEnabled = false
 
         location.placeholderString = "URL"
-        location.font = Theme.monoNSFont(size: 11)
+        location.font = Theme.monoNSFont(size: 11.5)
+        location.textColor = Theme.ink
         location.delegate = self
         location.lineBreakMode = .byTruncatingMiddle
         location.cell?.isScrollable = true
@@ -341,16 +345,31 @@ final class BrowserPaneView: NSView, NSTextFieldDelegate, WKNavigationDelegate, 
 
         let bar = NSStackView(views: [backButton, forwardButton, reloadButton, location])
         bar.orientation = .horizontal
-        bar.spacing = 4
-        bar.edgeInsets = NSEdgeInsets(top: 3, left: 6, bottom: 3, right: 6)
+        bar.spacing = Theme.Space.xs
+        bar.edgeInsets = NSEdgeInsets(top: Theme.Space.xxs, left: Theme.Space.sm, bottom: Theme.Space.xxs, right: Theme.Space.sm)
+        bar.translatesAutoresizingMaskIntoConstraints = false
 
-        message.font = .systemFont(ofSize: 11)
+        let barShell = ThemedView(fill: Theme.panelGround)
+        barShell.translatesAutoresizingMaskIntoConstraints = false
+        let barHairline = ThemedView(fill: Theme.border)
+        barHairline.translatesAutoresizingMaskIntoConstraints = false
+        barShell.addSubview(bar)
+        barShell.addSubview(barHairline)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: barShell.leadingAnchor), bar.trailingAnchor.constraint(equalTo: barShell.trailingAnchor),
+            bar.topAnchor.constraint(equalTo: barShell.topAnchor), bar.bottomAnchor.constraint(equalTo: barShell.bottomAnchor),
+            barShell.heightAnchor.constraint(greaterThanOrEqualToConstant: Theme.Chrome.paneHeaderHeight),
+            barHairline.leadingAnchor.constraint(equalTo: barShell.leadingAnchor), barHairline.trailingAnchor.constraint(equalTo: barShell.trailingAnchor),
+            barHairline.bottomAnchor.constraint(equalTo: barShell.bottomAnchor), barHairline.heightAnchor.constraint(equalToConstant: 1),
+        ])
+
+        message.font = Theme.NSFontStyle.uiSmall
         message.textColor = Theme.muted
         message.lineBreakMode = .byTruncatingTail
         message.isHidden = true
         message.setAccessibilityIdentifier("browser.message")
 
-        let content = NSView()
+        let content = ThemedView(fill: Theme.ground)
         content.translatesAutoresizingMaskIntoConstraints = false
         content.setContentHuggingPriority(.defaultLow, for: .vertical)
         webView.navigationDelegate = self
@@ -359,26 +378,31 @@ final class BrowserPaneView: NSView, NSTextFieldDelegate, WKNavigationDelegate, 
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.setAccessibilityIdentifier("browser.page")
         content.addSubview(webView)
-        blankHint.font = .systemFont(ofSize: 12)
+        blankHint.font = Theme.NSFontStyle.uiBody
         blankHint.textColor = Theme.faint
         blankHint.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(blankHint)
 
-        let column = NSStackView(views: [bar, message, content])
+        let column = NSStackView(views: [barShell, message, content])
         column.orientation = .vertical
         column.alignment = .leading
-        column.spacing = 2
+        column.spacing = 0
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
         setAccessibilityIdentifier("browser.pane")
         NSLayoutConstraint.activate([
             column.leadingAnchor.constraint(equalTo: leadingAnchor), column.trailingAnchor.constraint(equalTo: trailingAnchor),
             column.topAnchor.constraint(equalTo: topAnchor), column.bottomAnchor.constraint(equalTo: bottomAnchor),
-            bar.widthAnchor.constraint(equalTo: column.widthAnchor),
+            barShell.widthAnchor.constraint(equalTo: column.widthAnchor),
             content.widthAnchor.constraint(equalTo: column.widthAnchor),
             webView.leadingAnchor.constraint(equalTo: content.leadingAnchor), webView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             webView.topAnchor.constraint(equalTo: content.topAnchor), webView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             blankHint.centerXAnchor.constraint(equalTo: content.centerXAnchor), blankHint.centerYAnchor.constraint(equalTo: content.centerYAnchor),
         ])
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = Theme.cgColor(Theme.ground, for: self)
     }
 }

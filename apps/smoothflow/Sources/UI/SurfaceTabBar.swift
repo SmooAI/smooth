@@ -1,9 +1,8 @@
 import AppKit
 
 /// The tab strip above the pane area. Quiet by design — Presence spends color
-/// on state, so a tab is text, and the only mark is the thin teal underline on
-/// the active one. Hidden entirely while there is a single tab: an app that
-/// shows a one-tab tab bar is an app charging you chrome for nothing.
+/// on state, so an active tab lifts softly on the warm ground instead of wearing
+/// accent chrome. Hidden entirely while there is a single tab.
 @MainActor
 final class SurfaceTabBar: NSView {
     var onSelect: ((Int) -> Void)?
@@ -11,20 +10,28 @@ final class SurfaceTabBar: NSView {
     var onNew: (() -> Void)?
 
     private let row = NSStackView()
+    private let hairline = NSView()
 
     init() {
         super.init(frame: .zero)
+        wantsLayer = true
         row.orientation = .horizontal
-        row.spacing = 2
+        row.spacing = Theme.Space.xs
         row.alignment = .centerY
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+        row.edgeInsets = NSEdgeInsets(top: 0, left: Theme.Space.md, bottom: 0, right: Theme.Space.md)
         row.translatesAutoresizingMaskIntoConstraints = false
+        hairline.wantsLayer = true
+        hairline.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
+        addSubview(hairline)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(equalToConstant: 26),
+            hairline.leadingAnchor.constraint(equalTo: leadingAnchor), hairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hairline.bottomAnchor.constraint(equalTo: bottomAnchor), hairline.heightAnchor.constraint(equalToConstant: 1),
+            heightAnchor.constraint(equalToConstant: Theme.Chrome.tabBarHeight),
         ])
+        applyAppearance()
         // A plain NSView is not an accessibility element by default, so without
         // this the strip has an identifier nothing can look up.
         setAccessibilityElement(true)
@@ -35,11 +42,16 @@ final class SurfaceTabBar: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
     /// One tab's views, kept so an update can restyle instead of rebuild.
     private struct Cell {
         let view: NSView
         let button: NSButton
-        let underline: NSView
+        let close: NSButton
     }
 
     private var cells: [Cell] = []
@@ -79,10 +91,19 @@ final class SurfaceTabBar: NSView {
             row.addArrangedSubview(c.view)
         }
         let plus = NSButton(title: "+", target: self, action: #selector(newTab))
-        plus.bezelStyle = .accessoryBarAction
-        plus.controlSize = .small
+        if let sym = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Tab") {
+            plus.image = sym
+            plus.imagePosition = .imageOnly
+        }
+        plus.isBordered = false
+        plus.contentTintColor = Theme.muted
         plus.setAccessibilityIdentifier("center.tab.new")
         plus.toolTip = "New Tab"
+        plus.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            plus.widthAnchor.constraint(equalToConstant: 24),
+            plus.heightAnchor.constraint(equalToConstant: 24),
+        ])
         row.addArrangedSubview(plus)
     }
 
@@ -92,17 +113,26 @@ final class SurfaceTabBar: NSView {
         return cells[index].view
     }
 
+    private func applyAppearance() {
+        layer?.backgroundColor = Theme.cgColor(Theme.ground, for: self)
+        hairline.layer?.backgroundColor = Theme.cgColor(Theme.border, for: self)
+        for (i, c) in cells.enumerated() {
+            style(c, title: c.button.title, active: i == shown.active)
+        }
+    }
+
     private func style(_ c: Cell, title: String, active: Bool) {
         if c.button.title != title { c.button.title = title }
-        c.button.font = .systemFont(ofSize: 11, weight: active ? .semibold : .regular)
-        c.button.contentTintColor = active ? nil : Theme.muted
-        c.underline.layer?.backgroundColor = active ? Theme.teal.cgColor : NSColor.clear.cgColor
+        c.button.font = active ? Theme.NSFontStyle.uiSmallSemibold : Theme.NSFontStyle.uiSmall
+        c.button.contentTintColor = active ? Theme.ink : Theme.muted
+        c.close.contentTintColor = active ? Theme.muted : Theme.faint
+        c.view.layer?.backgroundColor = active ? Theme.cgColor(Theme.surface, for: self) : NSColor.clear.cgColor
+        c.view.layer?.borderColor = active ? Theme.cgColor(Theme.borderStrong, for: self) : NSColor.clear.cgColor
     }
 
     private func tab(_ title: String, index: Int, active: Bool) -> Cell {
         let button = NSButton(title: title, target: self, action: #selector(select(_:)))
         button.tag = index
-        button.bezelStyle = .accessoryBarAction
         button.isBordered = false
         button.controlSize = .small
         button.setAccessibilityIdentifier("center.tab.\(index)")
@@ -111,22 +141,29 @@ final class SurfaceTabBar: NSView {
         close.tag = index
         close.isBordered = false
         close.controlSize = .small
-        close.contentTintColor = Theme.faint
+        close.font = Theme.NSFontStyle.uiSmall
         close.setAccessibilityIdentifier("center.tab.close.\(index)")
         close.toolTip = "Close Tab"
 
-        let underline = NSView()
-        underline.wantsLayer = true
-        underline.translatesAutoresizingMaskIntoConstraints = false
-
         let labels = NSStackView(views: [button, close])
         labels.orientation = .horizontal
-        labels.spacing = 0
-        let cell = NSStackView(views: [labels, underline])
-        cell.orientation = .vertical
-        cell.spacing = 2
-        NSLayoutConstraint.activate([underline.heightAnchor.constraint(equalToConstant: 2), underline.widthAnchor.constraint(equalTo: labels.widthAnchor)])
-        let c = Cell(view: cell, button: button, underline: underline)
+        labels.alignment = .centerY
+        labels.spacing = Theme.Space.xxs
+        labels.translatesAutoresizingMaskIntoConstraints = false
+
+        let pill = NSView()
+        pill.wantsLayer = true
+        pill.layer?.cornerRadius = Theme.Radius.sm
+        pill.layer?.borderWidth = 1
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        pill.addSubview(labels)
+        NSLayoutConstraint.activate([
+            labels.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: Theme.Space.sm + 2),
+            labels.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -Theme.Space.xs),
+            labels.topAnchor.constraint(equalTo: pill.topAnchor, constant: Theme.Space.xxs),
+            labels.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -Theme.Space.xxs),
+        ])
+        let c = Cell(view: pill, button: button, close: close)
         style(c, title: title, active: active)
         return c
     }

@@ -51,9 +51,8 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     init(app: AppController) {
         self.app = app
         super.init(frame: .zero)
-        appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
-        layer?.backgroundColor = DiffPalette.base.cgColor
+        layer?.backgroundColor = Theme.cgColor(DiffPalette.base, for: self)
         // A plain NSView is no accessibility element, so its identifier
         // (`center.diff`) is invisible to VoiceOver and XCUITest; a group is,
         // and still exposes the toolbar, tree and table inside it.
@@ -61,6 +60,14 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         setAccessibilityRole(.group)
         setAccessibilityLabel("Diff")
         build()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = Theme.cgColor(DiffPalette.base, for: self)
+        styled = [:]
+        mainTable.reloadData()
+        treeTable.reloadData()
     }
 
     @available(*, unavailable)
@@ -100,8 +107,21 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
         let bar = NSStackView(views: [baseControl, modeControl, summary, status, NSView(), reviewButton, refreshButton])
         bar.orientation = .horizontal
-        bar.spacing = 10
-        bar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        bar.spacing = Theme.Space.sm + 2
+        bar.edgeInsets = NSEdgeInsets(top: Theme.Space.sm, left: Theme.Space.md, bottom: Theme.Space.sm, right: Theme.Space.md)
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        let barShell = ThemedView(fill: Theme.panelGround)
+        barShell.translatesAutoresizingMaskIntoConstraints = false
+        let barHairline = ThemedView(fill: Theme.border)
+        barHairline.translatesAutoresizingMaskIntoConstraints = false
+        barShell.addSubview(bar)
+        barShell.addSubview(barHairline)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: barShell.leadingAnchor), bar.trailingAnchor.constraint(equalTo: barShell.trailingAnchor),
+            bar.topAnchor.constraint(equalTo: barShell.topAnchor), bar.bottomAnchor.constraint(equalTo: barShell.bottomAnchor),
+            barHairline.leadingAnchor.constraint(equalTo: barShell.leadingAnchor), barHairline.trailingAnchor.constraint(equalTo: barShell.trailingAnchor),
+            barHairline.bottomAnchor.constraint(equalTo: barShell.bottomAnchor), barHairline.heightAnchor.constraint(equalToConstant: 1),
+        ])
 
         // File tree.
         let treeCol = NSTableColumn(identifier: .init("tree"))
@@ -152,7 +172,7 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         treeWidth.isActive = true
         splitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
 
-        let column = NSStackView(views: [bar, splitView])
+        let column = NSStackView(views: [barShell, splitView])
         column.orientation = .vertical
         column.spacing = 0
         column.translatesAutoresizingMaskIntoConstraints = false
@@ -160,7 +180,7 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         NSLayoutConstraint.activate([
             column.leadingAnchor.constraint(equalTo: leadingAnchor), column.trailingAnchor.constraint(equalTo: trailingAnchor),
             column.topAnchor.constraint(equalTo: topAnchor), column.bottomAnchor.constraint(equalTo: bottomAnchor),
-            bar.widthAnchor.constraint(equalTo: column.widthAnchor), splitView.widthAnchor.constraint(equalTo: column.widthAnchor),
+            barShell.widthAnchor.constraint(equalTo: column.widthAnchor), splitView.widthAnchor.constraint(equalTo: column.widthAnchor),
         ])
         syncBaseControl()
     }
@@ -812,7 +832,7 @@ final class DiffLineCell: NSView {
         case .cursor:
             DiffPalette.cursor.setFill()
             bounds.fill(using: .sourceOver)
-            DiffPalette.blue.setFill()
+            Theme.borderFocused.setFill()
             NSRect(x: 0, y: 0, width: 2, height: bounds.height).fill()
         case .selected:
             DiffPalette.selected.setFill()
@@ -862,10 +882,18 @@ final class FileHeaderCell: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    private var isCursor = false
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = Theme.cgColor(isCursor ? DiffPalette.surface1 : DiffPalette.surface0, for: self)
+    }
+
     func configure(_ f: DiffFile, collapsed: Bool, viewed: Bool, cursor: Bool, onToggle: @escaping () -> Void, onViewed: @escaping () -> Void) {
         self.onToggle = onToggle
         self.onViewed = onViewed
-        layer?.backgroundColor = (cursor ? DiffPalette.surface1 : DiffPalette.surface0).cgColor
+        isCursor = cursor
+        layer?.backgroundColor = Theme.cgColor(cursor ? DiffPalette.surface1 : DiffPalette.surface0, for: self)
         chevron.title = collapsed ? "▸" : "▾"
         badge.stringValue = f.badge
         badge.textColor = DiffPalette.badgeColor(f.status)
@@ -925,10 +953,18 @@ final class HunkHeaderCell: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    private var isCursor = false
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = Theme.cgColor(isCursor ? DiffPalette.surface0 : DiffPalette.mantle, for: self)
+    }
+
     func configure(_ h: DiffHunk, canStage: Bool, cursor: Bool, onStage: @escaping () -> Void, onRevert: @escaping () -> Void) {
         self.onStage = onStage
         self.onRevert = onRevert
-        layer?.backgroundColor = (cursor ? DiffPalette.surface0 : DiffPalette.mantle).cgColor
+        isCursor = cursor
+        layer?.backgroundColor = Theme.cgColor(cursor ? DiffPalette.surface0 : DiffPalette.mantle, for: self)
         header.stringValue = h.header
         staged.isHidden = !h.staged
         stage.isHidden = !canStage
@@ -991,8 +1027,8 @@ final class CommentCell: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = DiffPalette.surface0.cgColor
-        label.font = .systemFont(ofSize: 12)
+        layer?.backgroundColor = Theme.cgColor(DiffPalette.surface0, for: self)
+        label.font = Theme.NSFontStyle.uiSmall
         label.textColor = DiffPalette.text
         remove.bezelStyle = .rounded
         remove.controlSize = .mini
@@ -1012,6 +1048,11 @@ final class CommentCell: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = Theme.cgColor(DiffPalette.surface0, for: self)
+    }
 
     func configure(_ c: DiffComment, onRemove: @escaping () -> Void) {
         self.onRemove = onRemove
@@ -1042,9 +1083,17 @@ final class TreeCell: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    private var isCurrent = false
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = isCurrent ? Theme.cgColor(DiffPalette.surface0, for: self) : NSColor.clear.cgColor
+    }
+
     func configure(name: String, depth: Int, file: DiffFile?, viewed: Bool, current: Bool) {
+        isCurrent = current
         leading.constant = 8 + CGFloat(depth) * 12
-        layer?.backgroundColor = (current ? DiffPalette.surface0 : .clear).cgColor
+        layer?.backgroundColor = current ? Theme.cgColor(DiffPalette.surface0, for: self) : NSColor.clear.cgColor
         let s = NSMutableAttributedString()
         let small = Theme.monoNSFont(size: 11)
         if let f = file {

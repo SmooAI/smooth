@@ -32,26 +32,26 @@ final class TabRenamePopover: NSObject, NSTextFieldDelegate, NSPopoverDelegate {
     override init() {
         super.init()
         field.placeholderString = "Automatic name"
-        field.font = .systemFont(ofSize: 12)
+        field.font = Theme.NSFontStyle.uiSmallMedium
         field.focusRingType = .none
         field.delegate = self
         field.setAccessibilityIdentifier("tab.rename.field")
         field.translatesAutoresizingMaskIntoConstraints = false
         let hint = NSTextField(labelWithString: "Empty goes back to the automatic name")
-        hint.font = .systemFont(ofSize: 10)
+        hint.font = Theme.NSFontStyle.uiMicro
         hint.textColor = Theme.muted
         hint.translatesAutoresizingMaskIntoConstraints = false
-        let box = NSView()
+        let box = ThemedView(fill: Theme.panelGround)
         box.addSubview(field)
         box.addSubview(hint)
         NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
-            field.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -10),
-            field.topAnchor.constraint(equalTo: box.topAnchor, constant: 10),
-            field.widthAnchor.constraint(equalToConstant: 240),
+            field.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: Theme.Space.md),
+            field.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -Theme.Space.md),
+            field.topAnchor.constraint(equalTo: box.topAnchor, constant: Theme.Space.md),
+            field.widthAnchor.constraint(equalToConstant: 248),
             hint.leadingAnchor.constraint(equalTo: field.leadingAnchor),
-            hint.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 4),
-            hint.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
+            hint.topAnchor.constraint(equalTo: field.bottomAnchor, constant: Theme.Space.xs),
+            hint.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -Theme.Space.sm - 2),
         ])
         let vc = NSViewController()
         vc.view = box

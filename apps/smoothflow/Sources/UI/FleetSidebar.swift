@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Left rail: every session grouped by project, state dot + unread badge.
+/// Left rail: projects and sessions on a warm Presence ground, with shape + colour
+/// state indicators and breathing room for longer names.
 struct FleetSidebar: View {
     @ObservedObject var store: FlowStore
     @ObservedObject var app: AppController
@@ -10,20 +11,38 @@ struct FleetSidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            List(selection: Binding(get: { app.shown == .session ? store.focusedId : nil }, set: { if let id = $0 { app.focus(id) } })) {
-                BoardSidebar(store: app.board, app: app) { typed = $0.name; renaming = $0 }
-                ForEach(store.grouped, id: \.project) { group in
-                    Section(group.project) {
+            PresenceDivider()
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    BoardSidebar(store: app.board, app: app) { typed = $0.name; renaming = $0 }
+                    ForEach(store.grouped, id: \.project) { group in
+                        Text(group.project.uppercased())
+                            .font(Theme.TextStyle.sectionHeader)
+                            .tracking(0.7)
+                            .foregroundStyle(Color(Theme.faint))
+                            .padding(.horizontal, Theme.Space.sm)
+                            .padding(.top, Theme.Space.lg)
+                            .padding(.bottom, Theme.Space.xxs)
                         ForEach(group.sessions) { s in
-                            row(s).tag(s.id)
+                            FleetSessionRow(session: s,
+                                            isSelected: app.shown == .session && store.focusedId == s.id,
+                                            store: store,
+                                            app: app,
+                                            onRename: { title in
+                                                typed = title
+                                                renaming = Renaming(name: typed, hint: "Leave it empty for the automatic name.") { app.rename(s.id, to: $0) }
+                                            })
                         }
                     }
                 }
+                .padding(.horizontal, Theme.Space.sm)
+                .padding(.vertical, Theme.Space.sm)
             }
-            .listStyle(.sidebar)
+            PresenceDivider()
             footer
         }
-        .frame(minWidth: 220)
+        .frame(minWidth: Theme.Chrome.sidebarMinWidth)
+        .background(Color(Theme.sidebarGround))
         .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { r in
             TextField("Name", text: $typed).accessibilityIdentifier("sidebar.rename.field")
             Button("Rename") { r.commit(TabRename.requested(typed)) }
@@ -34,21 +53,32 @@ struct FleetSidebar: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("FLEET · \(store.order.count) sessions").font(.caption).foregroundStyle(Color(Theme.muted)).accessibilityIdentifier("sidebar.header")
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            HStack(spacing: Theme.Space.xs) {
+                Text("FLEET · \(store.order.count) sessions")
+                    .font(Theme.TextStyle.sectionHeader)
+                    .tracking(0.6)
+                    .foregroundStyle(Color(Theme.faint))
+                    .accessibilityIdentifier("sidebar.header")
                 Spacer()
                 if store.counts.needsYou > 0 {
                     Button { app.toggleInbox() } label: {
-                        Text("Needs you · \(store.counts.needsYou)").font(.caption.bold())
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Color(Theme.amberWash)).foregroundStyle(Color(Theme.amber)).clipShape(Capsule())
-                    }.buttonStyle(.plain).accessibilityIdentifier("sidebar.needsYou")
+                        Text("Needs you · \(store.counts.needsYou)")
+                            .font(Theme.TextStyle.micro.weight(.semibold))
+                            .foregroundStyle(Color(Theme.amber))
+                            .padding(.horizontal, Theme.Space.sm)
+                            .padding(.vertical, 3)
+                            .background(Color(Theme.amberWash), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color(Theme.amberBorder), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sidebar.needsYou")
                 }
             }
             newMenu.controlSize(.small)
         }
-        .padding(12)
+        .padding(.horizontal, Theme.Space.md)
+        .padding(.vertical, Theme.Space.md)
     }
 
     /// The + split button (SMOODEV-4111): a click is a plain shell, like ⌘N;
@@ -73,47 +103,130 @@ struct FleetSidebar: View {
         .accessibilityIdentifier("sidebar.new")
     }
 
-    private func row(_ s: Session) -> some View {
-        HStack(spacing: 8) {
+    private var footer: some View {
+        let c = store.counts
+        return VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            HStack(spacing: Theme.Space.xs) {
+                Circle().fill(Color(connectionDotColor)).frame(width: 7, height: 7)
+                Text(connectionText)
+                    .font(Theme.TextStyle.caption.weight(.medium))
+                    .foregroundStyle(Color(Theme.ink))
+                    .lineLimit(1)
+                    .accessibilityIdentifier("sidebar.connection")
+            }
+            Text("\(c.working) working · \(c.needsYou) need you · \(c.done) done · \(c.idle) idle")
+                .font(Theme.TextStyle.micro)
+                .monospacedDigit()
+                .foregroundStyle(Color(Theme.faint))
+        }
+        .padding(.horizontal, Theme.Space.md)
+        .padding(.vertical, Theme.Space.sm + 2)
+    }
+
+    private var connectionDotColor: NSColor {
+        switch store.connection {
+        case .connected: Theme.online
+        case .connecting: Theme.faint
+        case .disconnected: Theme.danger
+        }
+    }
+
+    private var connectionText: String {
+        switch store.connection {
+        case .connected(let d): "daemon connected · \(d.machineLabel.isEmpty ? d.version : d.machineLabel)"
+        case .connecting: "connecting…"
+        case .disconnected(let r): "disconnected" + (r.map { " · \($0)" } ?? "")
+        }
+    }
+}
+
+private struct FleetSessionRow: View {
+    let session: Session
+    let isSelected: Bool
+    @ObservedObject var store: FlowStore
+    @ObservedObject var app: AppController
+    let onRename: (String) -> Void
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let s = session
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        HStack(alignment: .top, spacing: Theme.Space.sm) {
             StateDot(session: s)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(s.tabTitle(home: store.home)).lineLimit(1).help(s.title).accessibilityIdentifier("sidebar.title.\(s.id)")
-                HStack(spacing: 6) {
+                .padding(.top, 3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.tabTitle(home: store.home))
+                    .font(Theme.TextStyle.body.weight(isSelected || s.needsYou ? .medium : .regular))
+                    .foregroundStyle(Color(Theme.ink))
+                    .lineLimit(1)
+                    .help(s.title)
+                    .accessibilityIdentifier("sidebar.title.\(s.id)")
+                HStack(spacing: Theme.Space.xs) {
                     Text(Theme.stateLabel(s) + (s.state == .done && app.handoffs[s.id]?.pr?.number != nil ? " · PR #\(app.handoffs[s.id]!.pr!.number!)" : ""))
-                        .font(.caption).foregroundStyle(s.needsYou ? Color(Theme.amber) : Color(Theme.muted))
+                        .font(Theme.TextStyle.micro.weight(s.needsYou ? .semibold : .regular))
+                        .foregroundStyle(s.needsYou ? Color(Theme.amber) : Color(Theme.muted))
                         .fixedSize()
                         .accessibilityIdentifier("sidebar.state.\(s.id)")
                     if !s.reference.isEmpty {
-                        Text(s.reference).font(Theme.mono(.caption2)).foregroundStyle(Color(Theme.faint)).lineLimit(1).truncationMode(.middle)
+                        Text(s.reference)
+                            .font(Theme.mono(.caption2))
+                            .foregroundStyle(Color(Theme.faint))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                             .accessibilityIdentifier("sidebar.branch.\(s.id)")
                     }
                 }
                 if s.state == .needsYou, let since = s.attention?.since {
                     TimelineView(.periodic(from: .now, by: 30)) { context in
                         Text(Theme.waited(since, now: context.date))
-                            .font(.caption2).foregroundStyle(Color(Theme.faint))
+                            .font(Theme.TextStyle.micro)
+                            .foregroundStyle(Color(Theme.faint))
                             .accessibilityIdentifier("sidebar.waited.\(s.id)")
                     }
                 }
                 if let note = s.sidebarNote {
-                    Text(note).font(.caption2).foregroundStyle(Color(Theme.muted)).lineLimit(1).truncationMode(.tail)
+                    Text(note)
+                        .font(Theme.TextStyle.micro)
+                        .foregroundStyle(Color(Theme.muted))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .help(note)
                         .accessibilityIdentifier("sidebar.note.\(s.id)")
                 }
             }
-            Spacer()
+            Spacer(minLength: Theme.Space.xxs)
             if let remote = s.remote {
                 Label(remote.host, systemImage: "network")
                     .labelStyle(.titleAndIcon)
-                    .font(.caption2)
+                    .font(Theme.TextStyle.micro)
                     .foregroundStyle(Color(Theme.muted))
                     .lineLimit(1)
                     .help("Over ssh to \(remote.label). \(RemoteTarget.survivalNote)")
                     .accessibilityIdentifier("sidebar.remote.\(s.id)")
             }
-            if s.unread { UnreadBadge() }
+            if s.unread {
+                UnreadBadge()
+                    .padding(.top, 5)
+            }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, Theme.Space.sm + 2)
+        .padding(.vertical, Theme.Space.xs + 1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .background(isSelected ? Color(Theme.selection) : isHovered ? Color(Theme.hover) : .clear, in: shape)
+        .overlay(shape.strokeBorder(isSelected ? Color(Theme.border) : .clear, lineWidth: 1))
+        .overlay(alignment: .leading) {
+            if s.needsYou && !isSelected {
+                Capsule()
+                    .fill(Color(Theme.amber))
+                    .frame(width: 2.5)
+                    .padding(.vertical, Theme.Space.xs)
+            }
+        }
+        .onHover { isHovered = $0 }
+        .animation(Theme.transition(reduceMotion: reduceMotion), value: isHovered)
+        .onTapGesture { app.focus(s.id) }
         // th-f958f2: middle-click closes the row's session out — the same
         // Close Out sheet as ⌘⌥W and the menu below, never a silent close.
         .background(FleetRowMouse { action in
@@ -125,8 +238,7 @@ struct FleetSidebar: View {
         .contextMenu {
             Button("Open") { app.focus(s.id) }
             Button("Rename…") {
-                typed = s.tabTitle(home: store.home)
-                renaming = Renaming(name: typed, hint: "Leave it empty for the automatic name.") { app.rename(s.id, to: $0) }
+                onRename(s.tabTitle(home: store.home))
             }.accessibilityIdentifier("sidebar.rename.\(s.id)")
             if s.isLive {
                 Button(s.remote == nil ? "Kill & Resume" : "Reconnect") { app.kill(s, resume: true) }
@@ -140,25 +252,5 @@ struct FleetSidebar: View {
         }
         // No identifier on the row itself: SwiftUI would stamp it onto both Texts,
         // hiding sidebar.title.* / sidebar.state.* from XCUITest.
-    }
-
-    private var footer: some View {
-        let c = store.counts
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Circle().fill(store.connection.isConnected ? Color(Theme.teal) : Color(.systemRed)).frame(width: 7, height: 7)
-                Text(connectionText).font(.caption).accessibilityIdentifier("sidebar.connection")
-            }
-            Text("\(c.working) working · \(c.needsYou) need you · \(c.done) done · \(c.idle) idle").font(.caption2).foregroundStyle(Color(Theme.muted))
-        }
-        .padding(12)
-    }
-
-    private var connectionText: String {
-        switch store.connection {
-        case .connected(let d): "daemon connected · \(d.machineLabel.isEmpty ? d.version : d.machineLabel)"
-        case .connecting: "connecting…"
-        case .disconnected(let r): "disconnected" + (r.map { " · \($0)" } ?? "")
-        }
     }
 }

@@ -59,7 +59,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
-        let root = NSView()
+        let root = ThemedView(fill: Theme.ground)
         root.translatesAutoresizingMaskIntoConstraints = false
 
         tabs.selectedSegment = 0
@@ -70,13 +70,26 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         steerField.setAccessibilityIdentifier("steer.field")
         tabs.target = self
         tabs.action = #selector(tabChanged)
-        pathLabel.font = Theme.monoNSFont(size: 11)
+        pathLabel.font = Theme.monoNSFont(size: 11.5)
         pathLabel.textColor = Theme.muted
         pathLabel.lineBreakMode = .byTruncatingMiddle
         let top = NSStackView(views: [tabs, pathLabel])
         top.orientation = .horizontal
-        top.spacing = 12
-        top.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        top.spacing = Theme.Space.md
+        top.edgeInsets = NSEdgeInsets(top: Theme.Space.sm, left: Theme.Space.md, bottom: Theme.Space.sm, right: Theme.Space.md)
+        let topBar = ThemedView(fill: Theme.panelGround)
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        top.translatesAutoresizingMaskIntoConstraints = false
+        let topHairline = ThemedView(fill: Theme.border)
+        topHairline.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(top)
+        topBar.addSubview(topHairline)
+        NSLayoutConstraint.activate([
+            top.leadingAnchor.constraint(equalTo: topBar.leadingAnchor), top.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
+            top.topAnchor.constraint(equalTo: topBar.topAnchor), top.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
+            topHairline.leadingAnchor.constraint(equalTo: topBar.leadingAnchor), topHairline.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
+            topHairline.bottomAnchor.constraint(equalTo: topBar.bottomAnchor), topHairline.heightAnchor.constraint(equalToConstant: 1),
+        ])
 
         content.translatesAutoresizingMaskIntoConstraints = false
         buildSurfaceArea()
@@ -84,21 +97,35 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
 
         steerField.placeholderString = "Steer the focused session…"
         steerField.delegate = self
-        steerField.font = .systemFont(ofSize: 13)
+        steerField.font = Theme.NSFontStyle.uiBody
         // The hint names whatever the keymap currently says, or it becomes the
         // one place in the app still advertising the old ⌘⇧↩.
         let focusedChord = app.keymap.chord(for: .steerFocused)?.display ?? "↵"
         let allChord = app.keymap.chord(for: .steerAll)?.display
         steerHint.stringValue = "\(focusedChord) send" + (allChord.map { " · \($0) send to all working" } ?? "")
-        steerHint.font = .systemFont(ofSize: 10)
+        steerHint.font = Theme.NSFontStyle.uiMicro
         steerHint.textColor = Theme.faint
         let steer = NSStackView(views: [steerField, steerHint])
         steer.orientation = .horizontal
-        steer.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 8, right: 10)
+        steer.spacing = Theme.Space.sm
+        steer.edgeInsets = NSEdgeInsets(top: Theme.Space.sm, left: Theme.Space.md, bottom: Theme.Space.sm, right: Theme.Space.md)
         steerField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let steerBar = ThemedView(fill: Theme.panelGround)
+        steerBar.translatesAutoresizingMaskIntoConstraints = false
+        steer.translatesAutoresizingMaskIntoConstraints = false
+        let steerHairline = ThemedView(fill: Theme.border)
+        steerHairline.translatesAutoresizingMaskIntoConstraints = false
+        steerBar.addSubview(steer)
+        steerBar.addSubview(steerHairline)
+        NSLayoutConstraint.activate([
+            steer.leadingAnchor.constraint(equalTo: steerBar.leadingAnchor), steer.trailingAnchor.constraint(equalTo: steerBar.trailingAnchor),
+            steer.topAnchor.constraint(equalTo: steerBar.topAnchor), steer.bottomAnchor.constraint(equalTo: steerBar.bottomAnchor),
+            steerHairline.leadingAnchor.constraint(equalTo: steerBar.leadingAnchor), steerHairline.trailingAnchor.constraint(equalTo: steerBar.trailingAnchor),
+            steerHairline.topAnchor.constraint(equalTo: steerBar.topAnchor), steerHairline.heightAnchor.constraint(equalToConstant: 1),
+        ])
 
-        sessionRows = [top, steer]
-        let column = NSStackView(views: [top, content, steer])
+        sessionRows = [topBar, steerBar]
+        let column = NSStackView(views: [topBar, content, steerBar])
         column.orientation = .vertical
         // The default leaves the content its own height once the other rows hide.
         column.distribution = .fill
@@ -110,6 +137,8 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
             column.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             column.topAnchor.constraint(equalTo: root.topAnchor),
             column.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            topBar.widthAnchor.constraint(equalTo: column.widthAnchor),
+            steerBar.widthAnchor.constraint(equalTo: column.widthAnchor),
             content.widthAnchor.constraint(equalTo: column.widthAnchor),
         ])
         content.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -890,6 +919,83 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     }
 }
 
+/// Static vector state glyph for AppKit pane headers, matching `StateIndicator`.
+@MainActor
+private final class PaneIndicatorView: NSView {
+    private let shape = CAShapeLayer()
+    var kind: Theme.Indicator = .quiet { didSet { redraw() } }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        shape.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        layer?.addSublayer(shape)
+        redraw()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        redraw()
+    }
+
+    override func layout() {
+        super.layout()
+        shape.frame = bounds
+        redraw()
+    }
+
+    private func redraw() {
+        let tint = Theme.cgColor(Theme.indicatorColor(kind), for: self)
+        shape.lineCap = .round
+        shape.lineJoin = .round
+        switch kind {
+        case .ask:
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: 6, y: 1.5))
+            p.addLine(to: CGPoint(x: 10.5, y: 6))
+            p.addLine(to: CGPoint(x: 6, y: 10.5))
+            p.addLine(to: CGPoint(x: 1.5, y: 6))
+            p.closeSubpath()
+            shape.path = p
+            shape.fillColor = tint
+            shape.strokeColor = nil
+            shape.lineWidth = 0
+        case .on:
+            shape.path = CGPath(ellipseIn: CGRect(x: 2.25, y: 2.25, width: 7.5, height: 7.5), transform: nil)
+            shape.fillColor = tint
+            shape.strokeColor = nil
+            shape.lineWidth = 0
+        case .quiet:
+            shape.path = CGPath(ellipseIn: CGRect(x: 2.5, y: 2.5, width: 7, height: 7), transform: nil)
+            shape.fillColor = nil
+            shape.strokeColor = tint
+            shape.lineWidth = 1.5
+        case .done:
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: 2.5, y: 6.2))
+            p.addLine(to: CGPoint(x: 5.0, y: 3.5))
+            p.addLine(to: CGPoint(x: 9.8, y: 8.5))
+            shape.path = p
+            shape.fillColor = nil
+            shape.strokeColor = tint
+            shape.lineWidth = 1.6
+        case .dead:
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: 3, y: 3))
+            p.addLine(to: CGPoint(x: 9, y: 9))
+            p.move(to: CGPoint(x: 9, y: 3))
+            p.addLine(to: CGPoint(x: 3, y: 9))
+            shape.path = p
+            shape.fillColor = nil
+            shape.strokeColor = tint
+            shape.lineWidth = 1.5
+        }
+    }
+}
+
 /// One split pane: a header line + the hosted terminal surface, or a browser.
 /// The browser lives and dies with its pane, which `PaneTreeView` keeps across
 /// a relayout, so a split or a zoom never reloads the page.
@@ -897,58 +1003,115 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
 final class SessionPane: NSView {
     private(set) var sessionId: String?
     var onActivate: (() -> Void)?
+    private let headerBar = NSView()
+    private let headerHairline = NSView()
     private let header = NSTextField(labelWithString: "")
     /// Where ⌘⇧R's popover points when the tab strip is hidden.
     var headerView: NSView { header }
-    private let dot = NSView()
+    private let indicator = PaneIndicatorView()
     private var hosted: NSView?
     private(set) var browser: BrowserPaneView?
     /// "Only this" or "Show all", on an agent's pane that has company.
     var onOnly: (() -> Void)?
+    private let onlyPill = NSView()
     private let onlyButton = NSButton(title: "", target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: "")
+    private var isFocusedPane = false
 
     init() {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.clear.cgColor
-        header.font = .systemFont(ofSize: 11)
+        headerBar.wantsLayer = true
+        headerBar.translatesAutoresizingMaskIntoConstraints = false
+        headerHairline.wantsLayer = true
+        headerHairline.translatesAutoresizingMaskIntoConstraints = false
+
+        header.font = Theme.NSFontStyle.uiSmallMedium
         header.setAccessibilityIdentifier("pane.header")
         header.textColor = Theme.muted
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 4
-        dot.translatesAutoresizingMaskIntoConstraints = false
+        header.lineBreakMode = .byTruncatingTail
+        header.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         header.translatesAutoresizingMaskIntoConstraints = false
+
+        indicator.translatesAutoresizingMaskIntoConstraints = false
+
+        onlyPill.wantsLayer = true
+        onlyPill.layer?.cornerRadius = Theme.Radius.sm
+        onlyPill.layer?.borderWidth = 1
+        onlyPill.isHidden = true
+        onlyPill.translatesAutoresizingMaskIntoConstraints = false
+
         onlyButton.isBordered = false
-        onlyButton.font = .systemFont(ofSize: 11)
-        onlyButton.contentTintColor = Theme.teal
+        onlyButton.font = Theme.NSFontStyle.uiMicro
+        onlyButton.contentTintColor = Theme.muted
         onlyButton.target = self
         onlyButton.action = #selector(only)
-        onlyButton.isHidden = true
         onlyButton.setAccessibilityIdentifier("pane.only")
         onlyButton.translatesAutoresizingMaskIntoConstraints = false
+        onlyPill.addSubview(onlyButton)
+
+        note.font = Theme.NSFontStyle.uiBody
         note.textColor = Theme.muted
         note.alignment = .center
         note.isHidden = true
         note.setAccessibilityIdentifier("pane.note")
         note.translatesAutoresizingMaskIntoConstraints = false
-        header.lineBreakMode = .byTruncatingTail
-        header.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        [dot, header, onlyButton, note].forEach(addSubview)
+
+        [indicator, header, onlyPill, headerHairline].forEach(headerBar.addSubview)
+        [headerBar, note].forEach(addSubview)
         NSLayoutConstraint.activate([
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), dot.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 8),
-            header.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 6), header.centerYAnchor.constraint(equalTo: dot.centerYAnchor),
-            header.trailingAnchor.constraint(lessThanOrEqualTo: onlyButton.leadingAnchor, constant: -8),
-            onlyButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), onlyButton.centerYAnchor.constraint(equalTo: dot.centerYAnchor),
+            headerBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            headerBar.topAnchor.constraint(equalTo: topAnchor),
+            headerBar.heightAnchor.constraint(equalToConstant: Theme.Chrome.paneHeaderHeight),
+
+            headerHairline.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            headerHairline.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
+            headerHairline.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
+            headerHairline.heightAnchor.constraint(equalToConstant: 1),
+
+            indicator.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: Theme.Space.md),
+            indicator.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            indicator.widthAnchor.constraint(equalToConstant: 12),
+            indicator.heightAnchor.constraint(equalToConstant: 12),
+
+            header.leadingAnchor.constraint(equalTo: indicator.trailingAnchor, constant: Theme.Space.xs),
+            header.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: onlyPill.leadingAnchor, constant: -Theme.Space.sm),
+
+            onlyPill.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -Theme.Space.md),
+            onlyPill.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            onlyPill.heightAnchor.constraint(equalToConstant: 20),
+
+            onlyButton.leadingAnchor.constraint(equalTo: onlyPill.leadingAnchor, constant: Theme.Space.sm),
+            onlyButton.trailingAnchor.constraint(equalTo: onlyPill.trailingAnchor, constant: -Theme.Space.sm),
+            onlyButton.centerYAnchor.constraint(equalTo: onlyPill.centerYAnchor),
+
             note.centerXAnchor.constraint(equalTo: centerXAnchor), note.centerYAnchor.constraint(equalTo: centerYAnchor),
             note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -40), note.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
         ])
+        applyAppearance()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    private func applyAppearance() {
+        layer?.backgroundColor = Theme.cgColor(Theme.ground, for: self)
+        layer?.borderColor = Theme.cgColor(isFocusedPane ? Theme.borderFocused : Theme.border, for: self)
+        headerBar.layer?.backgroundColor = Theme.cgColor(isFocusedPane ? Theme.surface : Theme.panelGround, for: self)
+        headerHairline.layer?.backgroundColor = Theme.cgColor(Theme.border, for: self)
+        header.textColor = isFocusedPane ? Theme.ink : Theme.muted
+        onlyPill.layer?.backgroundColor = Theme.cgColor(Theme.surfaceElevated, for: self)
+        onlyPill.layer?.borderColor = Theme.cgColor(Theme.border, for: self)
+        onlyButton.contentTintColor = isFocusedPane ? Theme.ink : Theme.muted
+    }
 
     func host(_ view: TerminalSurfaceView, id: String) {
         // A session shown in two tabs has one surface: the other tab's pane
@@ -963,7 +1126,7 @@ final class SessionPane: NSView {
         addSubview(view)
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: leadingAnchor), view.trailingAnchor.constraint(equalTo: trailingAnchor),
-            view.topAnchor.constraint(equalTo: topAnchor, constant: 24), view.bottomAnchor.constraint(equalTo: bottomAnchor),
+            view.topAnchor.constraint(equalTo: headerBar.bottomAnchor), view.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         view.onHostFocus = { [weak self] in self?.onActivate?() }
     }
@@ -977,8 +1140,7 @@ final class SessionPane: NSView {
         if let old = hosted, old.superview === self { old.removeFromSuperview() }
         hosted = nil
         sessionId = nil
-        header.isHidden = true
-        dot.isHidden = true
+        headerBar.isHidden = true
         let view = BrowserPaneView(url: url)
         view.onActivate = { [weak self] in self?.onActivate?() }
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -995,8 +1157,8 @@ final class SessionPane: NSView {
 
     func setHeader(_ a: Agent, isOnly: Bool?) {
         header.stringValue = "\(a.name) · \(a.harnessName) · \(a.doing)"
-        dot.layer?.backgroundColor = (a.needsYou ? Theme.amber : a.isWorking ? Theme.teal : Theme.faint).cgColor
-        onlyButton.isHidden = isOnly == nil
+        indicator.kind = a.needsYou ? .ask : a.isWorking ? .on : .quiet
+        onlyPill.isHidden = isOnly == nil
         onlyButton.title = isOnly == true ? "Show all" : "Only this"
     }
 
@@ -1004,7 +1166,7 @@ final class SessionPane: NSView {
     func show(note text: String, header title: String) {
         showEmpty()
         header.stringValue = title
-        onlyButton.isHidden = true
+        onlyPill.isHidden = true
         note.stringValue = text
         note.isHidden = false
     }
@@ -1012,13 +1174,12 @@ final class SessionPane: NSView {
     private func dropBrowser() {
         browser?.removeFromSuperview()
         browser = nil
-        header.isHidden = false
-        dot.isHidden = false
+        headerBar.isHidden = false
     }
 
     func setHeader(_ s: Session, kindLabel: String) {
         header.stringValue = [s.tabTitle, kindLabel, Theme.stateLabel(s), s.pearlId ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        dot.layer?.backgroundColor = NSColor(Theme.dot(for: s)).cgColor
+        indicator.kind = Theme.indicator(for: s)
     }
 
     /// A pane with nothing in it yet: a shell on its way (`launching`), or
@@ -1027,17 +1188,17 @@ final class SessionPane: NSView {
         dropBrowser()
         note.isHidden = true
         header.stringValue = launching ? "starting shell…" : "empty · pick a session in the sidebar"
-        dot.layer?.backgroundColor = Theme.faint.cgColor
+        indicator.kind = .quiet
         guard sessionId != nil || hosted != nil else { return }
         sessionId = nil
         if hosted?.superview === self { hosted?.removeFromSuperview() }
         hosted = nil
     }
 
-    /// Which pane the keyboard is in. A one-pixel teal edge, and only when the
-    /// tab is actually split — a lone pane needs no telling.
+    /// Which pane the keyboard is in: warm lifted header and subtle stone border.
     func setFocused(_ focused: Bool) {
-        layer?.borderColor = (focused ? Theme.teal.withAlphaComponent(0.7) : .clear).cgColor
+        isFocusedPane = focused
+        applyAppearance()
         setAccessibilityIdentifier(focused ? "pane.focused" : "pane")
     }
 }
@@ -1068,8 +1229,9 @@ struct PRView: View {
             }
             Spacer()
         }
-        .padding(20)
+        .padding(Theme.Space.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(Theme.ground))
         .task(id: store.focusedId) { if let id = store.focusedId { await app.loadHandoff(for: id) } }
     }
 }
@@ -1110,6 +1272,7 @@ struct ActivityView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(Theme.ground))
     }
 
     private func row(_ e: FlowEvent) -> some View {

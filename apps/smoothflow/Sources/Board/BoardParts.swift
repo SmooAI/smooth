@@ -10,11 +10,16 @@ struct StateGlyph: View {
     init(_ who: Agent?) { state = who.map { !$0.isLive ? .quiet : $0.needsYou ? .ask : .on } ?? .quiet }
 
     var body: some View {
-        Text(["◆", "●", "○", "✓"][state.rawValue])
-            .font(.system(size: 10))
-            .foregroundStyle(Color(state == .ask ? Theme.amber : state == .on ? Theme.teal : Theme.faint))
-            .frame(width: 12)
-            .accessibilityHidden(true)
+        StateIndicator(kind: indicator)
+    }
+
+    private var indicator: Theme.Indicator {
+        switch state {
+        case .ask: .ask
+        case .on: .on
+        case .quiet: .quiet
+        case .done: .done
+        }
     }
 }
 
@@ -69,17 +74,36 @@ struct NoticeBar: View {
 
     var body: some View {
         if let n = actions.notice {
-            HStack(alignment: .firstTextBaseline) {
-                Text(n.text.prefix(1).uppercased() + n.text.dropFirst()).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                Spacer(minLength: 8)
-                Button { actions.tell(nil) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).accessibilityLabel("Close this message")
+            let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                Image(systemName: n.isBad ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(n.isBad ? Theme.danger : Theme.online))
+                    .accessibilityHidden(true)
+                Text(n.text.prefix(1).uppercased() + n.text.dropFirst())
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.ink))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Spacer(minLength: Theme.Space.sm)
+                Button { actions.tell(nil) } label: {
+                    Image(systemName: "xmark")
+                        .font(Theme.TextStyle.micro.weight(.semibold))
+                        .foregroundStyle(Color(Theme.muted))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close this message")
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(n.isBad ? Color.red.opacity(0.2) : .clear)
-            .background(.regularMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
-            .padding(8)
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.vertical, Theme.Space.sm + 2)
+            .background {
+                ZStack {
+                    shape.fill(Color(Theme.surfaceElevated))
+                    if n.isBad { shape.fill(Color(Theme.dangerWash)) }
+                }
+            }
+            .overlay(shape.strokeBorder(n.isBad ? Color(Theme.danger).opacity(0.45) : Color(Theme.borderStrong), lineWidth: 1))
+            .padding(Theme.Space.sm)
             .accessibilityIdentifier("panel.notice")
         }
     }
@@ -91,7 +115,9 @@ struct PrimaryButton: View {
     var action: () -> Void
 
     var body: some View {
-        Button(title, action: action).buttonStyle(.borderedProminent).tint(Color(Theme.coral)).disabled(!isEnabled)
+        Button(title, action: action)
+            .buttonStyle(PresencePrimaryButtonStyle())
+            .disabled(!isEnabled)
     }
 }
 
@@ -102,14 +128,20 @@ struct WritingField: View {
     @Binding var text: String
     var lines: ClosedRange<Int> = 1 ... 8
     let send: () -> Void
+    @FocusState private var isFocused: Bool
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         TextField(hint, text: $text, axis: .vertical)
             .textFieldStyle(.plain)
+            .font(Theme.TextStyle.body)
+            .foregroundStyle(Color(Theme.ink))
+            .focused($isFocused)
             .lineLimit(lines)
-            .padding(8)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(.quaternary))
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.vertical, Theme.Space.sm)
+            .background(Color(Theme.fieldGround), in: shape)
+            .overlay(shape.strokeBorder(Color(isFocused ? Theme.borderFocused : Theme.borderStrong), lineWidth: 1))
             .onSubmit(send)
             .onKeyPress(keys: [.return]) { press in
                 guard press.modifiers.contains(.shift) else { return .ignored }
@@ -142,32 +174,53 @@ struct QuestionCard: View {
     var body: some View {
         let who = ask.who
         let draft = actions.store.draft("answer:\(who.name)")
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            HStack(spacing: Theme.Space.xs) {
                 StateGlyph(.ask)
                 Text((isListed ? (ask.project ?? ask.card).map { WorkName.of($0.title) + " · " } ?? "" : "") + "\(who.name) asks")
-                    .font(.caption.bold()).foregroundStyle(Color(Theme.amber))
+                    .font(Theme.TextStyle.label.weight(.semibold))
+                    .foregroundStyle(Color(Theme.amber))
             }
             if let question = who.question {
                 Prose(question)
-                WritingField(hint: "Your answer", text: draft) { answer(draft) }.accessibilityIdentifier("question.answer.\(who.name)")
-                HStack {
+                WritingField(hint: "Your answer", text: draft) { answer(draft) }
+                    .accessibilityIdentifier("question.answer.\(who.name)")
+                HStack(spacing: Theme.Space.sm) {
                     PrimaryButton(title: isBusy ? "Sending…" : "Answer", isEnabled: !isBusy && !draft.wrappedValue.trimmed.isEmpty) { answer(draft) }
                     if isListed { openButton }
                 }
             } else {
                 Text(who.hasTerminal ? "It wants your permission to do something. Its terminal shows what."
                     : "It wants your permission to do something. It runs in a window of its own; look there.")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+                    .fixedSize(horizontal: false, vertical: true)
                 if isListed { openButton }
             }
         }
-        .padding(12)
+        .padding(isListed ? Theme.Space.lg : Theme.Space.md)
+        .padding(.leading, Theme.Space.xxs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(Theme.amber).opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(Theme.amber).opacity(0.5)))
+        .background {
+            ZStack {
+                shape.fill(Color(Theme.surface))
+                shape.fill(Color(Theme.amberWash))
+            }
+        }
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(Color(Theme.amber))
+                .frame(width: 3)
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color(Theme.amberBorder), lineWidth: 1))
     }
 
-    private var openButton: some View { Button("Open \(ask.who.name)") { actions.open(.agent(ask.who.name)) } }
+    private var openButton: some View {
+        Button("Open \(ask.who.name)") { actions.open(.agent(ask.who.name)) }
+            .buttonStyle(PresenceSecondaryButtonStyle())
+    }
 
     private func answer(_ draft: Binding<String>) {
         let said = draft.wrappedValue.trimmed
@@ -199,18 +252,34 @@ struct Composer: View {
     var body: some View {
         let target = crew.first { $0.name == to } ?? crew.first
         let draft = actions.store.draft(draftId)
-        VStack(alignment: .leading, spacing: 8) {
-            WritingField(hint: target.map { "Message \($0.name)" } ?? start, text: draft, lines: 2 ... 10) { go(target, draft) }
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            WritingField(hint: target.map { "Message \($0.name)" } ?? start, text: draft, lines: 2 ... 8) { go(target, draft) }
                 .accessibilityIdentifier("composer.text")
-            HStack {
+            HStack(spacing: Theme.Space.sm) {
                 if crew.count > 1 {
-                    Picker("To", selection: Binding { target?.name ?? "" } set: { to = $0 }) { ForEach(crew) { Text($0.name).tag($0.name) } }.fixedSize()
+                    HStack(spacing: Theme.Space.xs) {
+                        Text("To")
+                            .font(Theme.TextStyle.caption)
+                            .foregroundStyle(Color(Theme.muted))
+                        Picker("To", selection: Binding { target?.name ?? "" } set: { to = $0 }) {
+                            ForEach(crew) { Text($0.name).tag($0.name) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
                 } else if target == nil {
                     let harnesses = actions.store.board?.harnesses ?? []
-                    Picker("On", selection: Binding { on.isEmpty && own == nil ? harnesses.first ?? "" : on } set: { on = $0 }) {
-                        if let own { Text(own).tag("") }
-                        ForEach(harnesses, id: \.self) { Text(harnessTitle($0)).tag($0) }
-                    }.fixedSize()
+                    HStack(spacing: Theme.Space.xs) {
+                        Text("On")
+                            .font(Theme.TextStyle.caption)
+                            .foregroundStyle(Color(Theme.muted))
+                        Picker("On", selection: Binding { on.isEmpty && own == nil ? harnesses.first ?? "" : on } set: { on = $0 }) {
+                            if let own { Text(own).tag("") }
+                            ForEach(harnesses, id: \.self) { Text(harnessTitle($0)).tag($0) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
                 }
                 Spacer()
                 PrimaryButton(title: target == nil ? (isBusy ? "Starting…" : "Start an agent") : isBusy ? "Sending…" : "Send",
@@ -242,35 +311,75 @@ struct StoryLog<Tail: View>: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                if lines == nil { Text("Reading…").foregroundStyle(.secondary) }
-                if !about.trimmed.isEmpty { bubble(isMine: false) { Prose(about) } }
+            LazyVStack(alignment: .leading, spacing: Theme.Space.md) {
+                if lines == nil {
+                    Text("Reading…")
+                        .font(Theme.TextStyle.callout)
+                        .foregroundStyle(Color(Theme.muted))
+                }
+                if !about.trimmed.isEmpty {
+                    briefCard(about)
+                }
                 ForEach(lines ?? []) { l in
                     if let said = l.said {
                         bubble(isMine: said.isMine) {
-                            Text("\(said.isMine ? "to \(said.by)" : said.by) · \(l.at)").font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: Theme.Space.xs) {
+                                Text(said.isMine ? "to \(said.by)" : said.by)
+                                    .font(Theme.TextStyle.label)
+                                    .foregroundStyle(Color(said.isMine ? Theme.muted : Theme.ink))
+                                Text("· \(l.at)")
+                                    .font(Theme.TextStyle.micro)
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color(Theme.faint))
+                            }
                             Prose(l.text)
                         }
                     } else {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(l.at).font(.caption).monospacedDigit().foregroundStyle(.tertiary)
-                            Prose(l.text).foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                            Circle()
+                                .fill(Color(Theme.borderStrong))
+                                .frame(width: 4.5, height: 4.5)
+                                .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 3 }
+                            Text(l.at)
+                                .font(Theme.TextStyle.micro)
+                                .monospacedDigit()
+                                .foregroundStyle(Color(Theme.faint))
+                            Prose(l.text)
+                                .foregroundStyle(Color(Theme.muted))
                         }
+                        .padding(.horizontal, Theme.Space.xxs)
                     }
                 }
                 tail
             }
-            .padding(12)
+            .padding(Theme.Space.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .defaultScrollAnchor(.bottom)
     }
 
+    private func briefCard(_ text: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        return Prose(text)
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.vertical, Theme.Space.sm + 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(Theme.surface), in: shape)
+            .overlay(alignment: .leading) {
+                Rectangle().fill(Color(Theme.borderStrong)).frame(width: 2.5)
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color(Theme.border), lineWidth: 1))
+    }
+
     private func bubble(isMine: Bool, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 4, content: content)
-            .padding(10)
-            .background(isMine ? Color(Theme.coral).opacity(0.12) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+        return VStack(alignment: .leading, spacing: Theme.Space.xs, content: content)
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.vertical, Theme.Space.sm + 2)
+            .background(Color(isMine ? Theme.surfaceElevated : Theme.surface), in: shape)
+            .overlay(shape.strokeBorder(Color(isMine ? Theme.borderStrong : Theme.border), lineWidth: 1))
             .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
-            .padding(isMine ? .leading : .trailing, 24)
+            .padding(isMine ? .leading : .trailing, Theme.Space.xl)
     }
 }

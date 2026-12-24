@@ -18,15 +18,20 @@ struct BoardPage: View {
                     if let board = store.board {
                         if shown.page == .new { NewProjectPage(form: form, board: board, actions: actions) } else { HomePage(board: board, actions: actions) }
                     } else {
-                        Text(store.problem ?? "Reading your projects…").foregroundStyle(.secondary)
+                        Text(store.problem ?? "Reading your projects…")
+                            .font(Theme.TextStyle.callout)
+                            .foregroundStyle(Color(Theme.muted))
                     }
                 }
-                .padding(28).frame(maxWidth: 980, alignment: .leading).frame(maxWidth: .infinity)
+                .padding(.horizontal, Theme.Space.xxl)
+                .padding(.vertical, Theme.Space.xl + Theme.Space.xxs)
+                .frame(maxWidth: Theme.Chrome.pageMaxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { if shown.page == .new, store.board != nil { StartBar(form: form, actions: actions) } }
         .overlay(alignment: .top) { NoticeBar(actions: actions).frame(maxWidth: 560) }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color(Theme.ground))
     }
 }
 
@@ -34,7 +39,7 @@ struct HomePage: View {
     let board: Board
     let actions: BoardActions
 
-    private let columns = [GridItem(.adaptive(minimum: 260), spacing: 14, alignment: .top)]
+    private let columns = [GridItem(.adaptive(minimum: 270, maximum: 420), spacing: Theme.Space.md, alignment: .top)]
 
     var body: some View {
         let asks = board.asks
@@ -42,35 +47,118 @@ struct HomePage: View {
         let open = all.filter { !$0.card.isDone }
         let busy = open.filter { !$0.crew.isEmpty }
         let finished = all.filter(\.card.isDone)
-        VStack(alignment: .leading, spacing: 14) {
-            Text(asks.isEmpty ? "Nothing needs you" : "\(counted(asks.count, "question")) \(asks.count == 1 ? "needs" : "need") you").font(.largeTitle.bold())
-                .accessibilityIdentifier("home.title")
-            Text(asks.isEmpty ? "When an agent has a question, it shows up here." : "Everything else is running on its own.").foregroundStyle(.secondary)
-            ForEach(asks) { QuestionCard(ask: $0, actions: actions, isListed: true) }
+        let shownProjects = busy.isEmpty ? Array(open.prefix(6)) : busy
+        let workingAgents = board.agents.filter(\.isWorking).count
 
-            Text(busy.isEmpty ? "Projects" : "Projects in progress").font(.title2.bold()).padding(.top, 10)
-            if all.isEmpty { Text("A project is a goal that agents plan, split up and work on together.").foregroundStyle(.secondary) }
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                ForEach(busy.isEmpty ? Array(open.prefix(6)) : busy) { p in
-                    card(id: p.card.id) { actions.open(p.place) } content: {
-                        Text(p.title).font(.headline)
-                        if p.card.total > 0 { ProgressView(value: Double(p.card.done), total: Double(p.card.total)).tint(Color(Theme.teal)).accessibilityHidden(true) }
-                        Text("\(p.card.tasksDone) · \(p.repo)").font(.caption).foregroundStyle(.secondary)
-                        Text(p.crew.isEmpty ? "Nobody is on it" : p.crew.map { "\($0.name) on \($0.harnessName)" }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Theme.Space.xl) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.md) {
+                    Text(asks.isEmpty ? "Nothing needs you" : "\(counted(asks.count, "question")) \(asks.count == 1 ? "needs" : "need") you")
+                        .font(Theme.TextStyle.pageTitle)
+                        .foregroundStyle(Color(Theme.ink))
+                        .accessibilityIdentifier("home.title")
+                    Spacer()
+                    if workingAgents > 0 {
+                        HStack(spacing: Theme.Space.xs) {
+                            StateIndicator(kind: .on)
+                            Text("\(counted(workingAgents, "agent")) working")
+                                .font(Theme.TextStyle.caption.weight(.medium))
+                                .foregroundStyle(Color(Theme.muted))
+                                .monospacedDigit()
+                        }
+                        .padding(.horizontal, Theme.Space.md)
+                        .padding(.vertical, Theme.Space.xs)
+                        .background(Color(Theme.surface), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color(Theme.border), lineWidth: 1))
                     }
                 }
-                card(id: "new", action: actions.showNew) {
-                    Text("+ New project").font(.headline)
-                    Text("Say what you want. An agent plans it and gets going.").font(.caption).foregroundStyle(.secondary)
+                Text(asks.isEmpty ? "When an agent has a question, it shows up here." : "Everything else is running on its own.")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+            }
+
+            if !asks.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Space.md) {
+                    ForEach(asks) { QuestionCard(ask: $0, actions: actions, isListed: true) }
+                }
+                .frame(maxWidth: Theme.Chrome.formMaxWidth, alignment: .leading)
+            }
+
+            VStack(alignment: .leading, spacing: Theme.Space.md) {
+                sectionHeading(busy.isEmpty ? "Projects" : "Projects in progress", count: shownProjects.count)
+                if all.isEmpty {
+                    Text("A project is a goal that agents plan, split up and work on together.")
+                        .font(Theme.TextStyle.callout)
+                        .foregroundStyle(Color(Theme.muted))
+                }
+                LazyVGrid(columns: columns, alignment: .leading, spacing: Theme.Space.md) {
+                    ForEach(shownProjects) { p in
+                        card(id: p.card.id, accentAmber: p.needsYou) { actions.open(p.place) } content: {
+                            HStack(alignment: .top, spacing: Theme.Space.sm) {
+                                StateGlyph(p.needsYou ? .ask : p.isWorking ? .on : .quiet)
+                                    .padding(.top, 3)
+                                Text(p.title)
+                                    .font(Theme.TextStyle.cardTitle)
+                                    .foregroundStyle(Color(Theme.ink))
+                                    .lineLimit(2)
+                                Spacer(minLength: Theme.Space.xs)
+                                Text(p.repo)
+                                    .font(Theme.TextStyle.micro)
+                                    .foregroundStyle(Color(Theme.muted))
+                                    .padding(.horizontal, Theme.Space.sm)
+                                    .padding(.vertical, 2)
+                                    .background(Color(Theme.surfaceElevated), in: Capsule())
+                            }
+                            if p.card.total > 0 {
+                                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                                    ProgressBar(done: p.card.done, total: p.card.total, isAsking: p.needsYou)
+                                    Text(p.card.tasksDone)
+                                        .font(Theme.TextStyle.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(Color(Theme.muted))
+                                }
+                            } else {
+                                Text(p.card.tasksDone)
+                                    .font(Theme.TextStyle.caption)
+                                    .foregroundStyle(Color(Theme.muted))
+                            }
+                            Spacer(minLength: Theme.Space.xxs)
+                            Text(p.crew.isEmpty ? "Nobody is on it" : p.crew.map { "\($0.name) on \($0.harnessName)" }.joined(separator: " · "))
+                                .font(Theme.TextStyle.caption)
+                                .foregroundStyle(Color(Theme.faint))
+                                .lineLimit(2)
+                        }
+                    }
+                    NewProjectCard(action: actions.showNew)
                 }
             }
+
             if !finished.isEmpty {
-                Text("Finished this week").font(.title2.bold()).padding(.top, 10)
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                    ForEach(finished) { p in
-                        card(id: p.card.id) { actions.open(p.place) } content: {
-                            HStack(alignment: .firstTextBaseline, spacing: 4) { StateGlyph(.done); Text(p.title).font(.headline) }
-                            Text("\(p.card.ago) ago · \(p.repo)").font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: Theme.Space.md) {
+                    sectionHeading("Finished this week", count: finished.count)
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: Theme.Space.md) {
+                        ForEach(finished) { p in
+                            card(id: p.card.id) { actions.open(p.place) } content: {
+                                HStack(alignment: .top, spacing: Theme.Space.sm) {
+                                    StateGlyph(.done)
+                                        .padding(.top, 3)
+                                    Text(p.title)
+                                        .font(Theme.TextStyle.cardTitle)
+                                        .foregroundStyle(Color(Theme.ink))
+                                        .lineLimit(2)
+                                    Spacer(minLength: Theme.Space.xs)
+                                    Text(p.repo)
+                                        .font(Theme.TextStyle.micro)
+                                        .foregroundStyle(Color(Theme.faint))
+                                        .padding(.horizontal, Theme.Space.sm)
+                                        .padding(.vertical, 2)
+                                        .background(Color(Theme.surfaceElevated), in: Capsule())
+                                }
+                                Spacer(minLength: Theme.Space.xs)
+                                Text("\(p.card.ago) ago")
+                                    .font(Theme.TextStyle.caption)
+                                    .foregroundStyle(Color(Theme.faint))
+                            }
                         }
                     }
                 }
@@ -78,11 +166,92 @@ struct HomePage: View {
         }
     }
 
-    private func card(id: String, action: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8, content: content).multilineTextAlignment(.leading).modifier(CardLook())
+    private func sectionHeading(_ title: String, count: Int) -> some View {
+        HStack(spacing: Theme.Space.sm) {
+            Text(title)
+                .font(Theme.TextStyle.sectionTitle)
+                .foregroundStyle(Color(Theme.ink))
+            if count > 0 {
+                Text("\(count)")
+                    .font(Theme.TextStyle.micro.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(Theme.muted))
+                    .padding(.horizontal, Theme.Space.sm)
+                    .padding(.vertical, 2)
+                    .background(Color(Theme.surfaceElevated), in: Capsule())
+            }
         }
-        .buttonStyle(.plain).accessibilityIdentifier("home.card.\(id)")
+    }
+
+    private func card(id: String, accentAmber: Bool = false, action: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: Theme.Space.sm, content: content)
+                .multilineTextAlignment(.leading)
+                .frame(minHeight: Theme.Chrome.cardMinHeight, alignment: .topLeading)
+                .modifier(CardLook(accentAmber: accentAmber))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.card.\(id)")
+    }
+}
+
+private struct ProgressBar: View {
+    let done: Int
+    let total: Int
+    var isAsking = false
+
+    var body: some View {
+        let ratio = total > 0 ? min(1, max(0, CGFloat(done) / CGFloat(total))) : 0
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color(Theme.selection))
+                if ratio > 0 {
+                    Capsule()
+                        .fill(Color(isAsking ? Theme.amber : Theme.online))
+                        .frame(width: max(4, geo.size.width * ratio))
+                }
+            }
+        }
+        .frame(height: 4)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct NewProjectCard: View {
+    let action: () -> Void
+    @State private var isOver = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                HStack(spacing: Theme.Space.sm) {
+                    Image(systemName: "plus")
+                        .font(Theme.TextStyle.caption.weight(.semibold))
+                        .foregroundStyle(Color(Theme.ink))
+                        .frame(width: 22, height: 22)
+                        .background(Color(Theme.surfaceElevated), in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+                    Text("New project")
+                        .font(Theme.TextStyle.cardTitle)
+                        .foregroundStyle(Color(Theme.ink))
+                }
+                Text("Say what you want. An agent plans it and gets going.")
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.muted))
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(Theme.Space.lg)
+            .frame(maxWidth: .infinity, minHeight: Theme.Chrome.cardMinHeight, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(isOver ? Theme.surface : Theme.panelGround), in: shape)
+            .overlay(shape.strokeBorder(Color(isOver ? Theme.borderFocused : Theme.borderStrong), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+            .contentShape(shape)
+            .onHover { isOver = $0 }
+            .animation(Theme.transition(reduceMotion: reduceMotion), value: isOver)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.card.new")
     }
 }
 
@@ -153,18 +322,29 @@ struct StartBar: View {
     let actions: BoardActions
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Theme.Space.md) {
             PrimaryButton(title: form.isBusy ? "Starting…" : "Start", isEnabled: form.canStart) { Task { await form.start(actions) } }
-                .controlSize(.large).keyboardShortcut(.return, modifiers: .command).accessibilityIdentifier("new.start")
+                .controlSize(.large)
+                .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityIdentifier("new.start")
             if let problem = form.problem {
-                Text(problem).foregroundStyle(.red).textSelection(.enabled).lineLimit(3)
+                Text(problem)
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.danger))
+                    .textSelection(.enabled)
+                    .lineLimit(3)
             } else {
-                Text(form.title.trimmed.isEmpty ? "Give it a name first." : "⌘↩").foregroundStyle(.secondary)
+                Text(form.title.trimmed.isEmpty ? "Give it a name first." : "⌘↩")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
             }
         }
-        .padding(.horizontal, 28).padding(.vertical, 12).frame(maxWidth: 980, alignment: .leading).frame(maxWidth: .infinity)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .padding(.horizontal, Theme.Space.xxl)
+        .padding(.vertical, Theme.Space.md)
+        .frame(maxWidth: Theme.Chrome.pageMaxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .background(Color(Theme.panelGround))
+        .overlay(alignment: .top) { PresenceDivider() }
     }
 }
 
@@ -173,38 +353,112 @@ struct NewProjectPage: View {
     let board: Board
     let actions: BoardActions
     @FocusState private var isNaming: Bool
+    @FocusState private var isWritingGoal: Bool
     @State private var isChoosing = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("New project").font(.largeTitle.bold()).accessibilityIdentifier("new.title")
-            Text("An agent plans it, splits it into tasks, gets others to help, and asks you when it needs a decision.").foregroundStyle(.secondary)
+        let fieldShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        VStack(alignment: .leading, spacing: Theme.Space.xl) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                Text("New project")
+                    .font(Theme.TextStyle.pageTitle)
+                    .foregroundStyle(Color(Theme.ink))
+                    .accessibilityIdentifier("new.title")
+                Text("An agent plans it, splits it into tasks, gets others to help, and asks you when it needs a decision.")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+            }
 
-            Text("Project name").font(.headline)
-            TextField("Project name", text: $form.title, prompt: Text("")).focused($isNaming).disabled(form.isMade).accessibilityIdentifier("new.name")
-            Text("What should it achieve?").font(.headline)
-            TextEditor(text: $form.goal).font(.body).frame(height: 110).scrollContentBackground(.hidden).padding(6)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(.quaternary))
-                .accessibilityIdentifier("new.goal")
-            Text("Where").font(.headline)
-            FolderFields(dir: $form.dir, trust: $form.trust, known: board.repos.map(\.root), isFixed: form.isMade)
-
-            Text("Who works on it").font(.title2.bold()).padding(.top, 10)
-            Text("The leader gives helpers work when it needs them. Picking them here is your permission for that; a helper costs nothing until then.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if let teams = form.teams {
-                TemplateGrid(teams: teams, picked: form.chosen) { form.team = $0 }
-                DisclosureGroup(isExpanded: $isChoosing) {
-                    TeamFields(team: Binding { form.chosen } set: { form.team = $0 }, teams: teams).padding(.top, 8).frame(maxWidth: 460, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
-                } label: {
-                    Button("Choose the harness and model of each agent") { isChoosing.toggle() }.buttonStyle(.plain).accessibilityIdentifier("new.choose")
+            VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Text("Project name")
+                        .font(Theme.TextStyle.label.weight(.semibold))
+                        .foregroundStyle(Color(Theme.ink))
+                    TextField("Project name", text: $form.title, prompt: Text("e.g. Faster login").foregroundStyle(Color(Theme.faint)))
+                        .textFieldStyle(.plain)
+                        .font(Theme.TextStyle.body)
+                        .foregroundStyle(Color(Theme.ink))
+                        .padding(.horizontal, Theme.Space.md)
+                        .padding(.vertical, Theme.Space.sm + 1)
+                        .background(Color(Theme.fieldGround), in: fieldShape)
+                        .overlay(fieldShape.strokeBorder(Color(isNaming ? Theme.borderFocused : Theme.borderStrong), lineWidth: 1))
+                        .focused($isNaming)
+                        .disabled(form.isMade)
+                        .accessibilityIdentifier("new.name")
                 }
-            } else if form.problem == nil {
-                Text("Asking which models there are…").foregroundStyle(.secondary)
+
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Text("What should it achieve?")
+                        .font(Theme.TextStyle.label.weight(.semibold))
+                        .foregroundStyle(Color(Theme.ink))
+                    ZStack(alignment: .topLeading) {
+                        if form.goal.isEmpty {
+                            Text("Describe the outcome, constraints, or what done looks like…")
+                                .font(Theme.TextStyle.body)
+                                .foregroundStyle(Color(Theme.faint))
+                                .padding(.horizontal, Theme.Space.md + 3)
+                                .padding(.vertical, Theme.Space.sm + 2)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $form.goal)
+                            .font(Theme.TextStyle.body)
+                            .foregroundStyle(Color(Theme.ink))
+                            .focused($isWritingGoal)
+                            .scrollContentBackground(.hidden)
+                            .padding(.horizontal, Theme.Space.sm)
+                            .padding(.vertical, Theme.Space.xs)
+                            .accessibilityIdentifier("new.goal")
+                    }
+                    .frame(height: 116)
+                    .background(Color(Theme.fieldGround), in: fieldShape)
+                    .overlay(fieldShape.strokeBorder(Color(isWritingGoal ? Theme.borderFocused : Theme.borderStrong), lineWidth: 1))
+                }
+
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Text("Where")
+                        .font(Theme.TextStyle.label.weight(.semibold))
+                        .foregroundStyle(Color(Theme.ink))
+                    FolderFields(dir: $form.dir, trust: $form.trust, known: board.repos.map(\.root), isFixed: form.isMade)
+                }
+            }
+            .padding(Theme.Space.lg)
+            .background(Color(Theme.surface), in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous).strokeBorder(Color(Theme.border), lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: Theme.Space.md) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text("Who works on it")
+                        .font(Theme.TextStyle.sectionTitle)
+                        .foregroundStyle(Color(Theme.ink))
+                    Text("The leader gives helpers work when it needs them. Picking them here is your permission for that; a helper costs nothing until then.")
+                        .font(Theme.TextStyle.callout)
+                        .foregroundStyle(Color(Theme.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let teams = form.teams {
+                    TemplateGrid(teams: teams, picked: form.chosen) { form.team = $0 }
+                    DisclosureGroup(isExpanded: $isChoosing) {
+                        TeamFields(team: Binding { form.chosen } set: { form.team = $0 }, teams: teams)
+                            .padding(.top, Theme.Space.md)
+                            .frame(maxWidth: 500, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } label: {
+                        Button("Choose the harness and model of each agent") { isChoosing.toggle() }
+                            .buttonStyle(.plain)
+                            .font(Theme.TextStyle.label)
+                            .foregroundStyle(Color(Theme.muted))
+                            .accessibilityIdentifier("new.choose")
+                    }
+                    .padding(.top, Theme.Space.xxs)
+                } else if form.problem == nil {
+                    Text("Asking which models there are…")
+                        .font(Theme.TextStyle.callout)
+                        .foregroundStyle(Color(Theme.muted))
+                }
             }
         }
-        .frame(maxWidth: 760, alignment: .leading)
+        .frame(maxWidth: Theme.Chrome.formMaxWidth, alignment: .leading)
         .onAppear { isNaming = true }
         .task { await form.prepare(actions.store) }
     }

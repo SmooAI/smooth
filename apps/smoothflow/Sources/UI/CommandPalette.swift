@@ -22,7 +22,8 @@ struct PaletteItem: Identifiable, Equatable {
         switch target {
         case let .action(a): "action.\(a.rawValue)"
         case let .session(s): "session.\(s)"
-        case let .board(p): "board.\(p.hash)"
+        case let .board(.project(root, id)): "board.project.\(root).\(id)"
+        case let .board(.agent(name)): "board.agent.\(name)"
         }
     }
 }
@@ -140,16 +141,18 @@ private struct CommandPaletteList: View {
 
     var body: some View {
         if model.results.isEmpty {
-            Text("No matches").font(.callout).foregroundStyle(Color(Theme.muted))
+            Text("No matches")
+                .font(Theme.TextStyle.callout)
+                .foregroundStyle(Color(Theme.muted))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("palette.empty")
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    LazyVStack(spacing: 2) {
                         ForEach(model.results) { item in row(item).id(item.id) }
                     }
-                    .padding(6)
+                    .padding(Theme.Space.sm)
                 }
                 .onChange(of: model.selected) { _, _ in
                     if let id = model.current?.id { proxy.scrollTo(id) }
@@ -160,26 +163,66 @@ private struct CommandPaletteList: View {
 
     private func row(_ item: PaletteItem) -> some View {
         let isSelected = model.current == item
-        return HStack(spacing: 8) {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        return HStack(spacing: Theme.Space.sm) {
             Group {
                 if let s = item.session { StateDot(session: s) } else if let g = item.glyph { StateGlyph(g) } else { Color.clear }
             }
-            .frame(width: 9, height: 9)
-            Text(item.title).lineLimit(1).fontWeight(isSelected ? .semibold : .regular)
-            Text(item.detail).font(.caption).foregroundStyle(Color(Theme.muted)).lineLimit(1)
-            Spacer(minLength: 8)
+            .frame(width: 14, height: 14)
+            Text(item.title)
+                .font(Theme.TextStyle.body.weight(isSelected ? .semibold : .regular))
+                .foregroundStyle(Color(Theme.ink))
+                .lineLimit(1)
+            Text(item.detail)
+                .font(Theme.TextStyle.caption)
+                .foregroundStyle(Color(Theme.muted))
+                .lineLimit(1)
+            Spacer(minLength: Theme.Space.sm)
             if let chord = item.chord {
-                Text(chord).font(Theme.mono(.caption)).foregroundStyle(Color(Theme.muted))
+                Text(chord)
+                    .font(Theme.mono(.caption2))
+                    .foregroundStyle(Color(Theme.muted))
+                    .padding(.horizontal, Theme.Space.xs + 1)
+                    .padding(.vertical, 2)
+                    .background(Color(Theme.surfaceElevated), in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous).strokeBorder(Color(Theme.border), lineWidth: 1))
             }
         }
-        .padding(.horizontal, 8)
-        .frame(height: 28)
-        .background(isSelected ? Color.primary.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, Theme.Space.sm + 2)
+        .frame(height: 34)
+        .background(isSelected ? Color(Theme.selection) : Color.clear, in: shape)
+        .overlay(shape.strokeBorder(isSelected ? Color(Theme.border) : Color.clear, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture { choose(item) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("palette.row.\(item.id)")
+    }
+}
+
+/// Bordered warm surface container for the floating palette that tracks light/dark switches.
+@MainActor
+private final class PaletteShellView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.borderWidth = 1
+        layer?.cornerRadius = Theme.Radius.xl
+        layer?.masksToBounds = true
+        applyAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    private func applyAppearance() {
+        layer?.backgroundColor = Theme.cgColor(Theme.panelGround, for: self)
+        layer?.borderColor = Theme.cgColor(Theme.borderStrong, for: self)
     }
 }
 
@@ -215,9 +258,15 @@ final class CommandPaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
         self.model = model
         self.run = run
 
+        let icon = NSImageView()
+        icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        icon.contentTintColor = Theme.faint
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
         let field = NSTextField()
         field.placeholderString = "Search projects, agents, sessions and actions"
         field.font = .systemFont(ofSize: 15)
+        field.textColor = Theme.ink
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -227,27 +276,25 @@ final class CommandPaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
         field.translatesAutoresizingMaskIntoConstraints = false
         self.field = field
 
-        let rule = NSBox()
-        rule.boxType = .separator
+        let rule = ThemedView(fill: Theme.border)
         rule.translatesAutoresizingMaskIntoConstraints = false
         let list = NSHostingView(rootView: CommandPaletteList(model: model) { [weak self] in self?.choose($0) })
         list.translatesAutoresizingMaskIntoConstraints = false
 
-        let content = NSView(frame: NSRect(origin: .zero, size: Self.size))
-        content.wantsLayer = true
-        content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        content.layer?.borderColor = NSColor.separatorColor.cgColor
-        content.layer?.borderWidth = 1
-        content.layer?.cornerRadius = 10
-        content.layer?.masksToBounds = true
-        [field, rule, list].forEach(content.addSubview)
+        let content = PaletteShellView(frame: NSRect(origin: .zero, size: Self.size))
+        [icon, field, rule, list].forEach(content.addSubview)
         NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            field.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            field.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
+            icon.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Theme.Space.lg),
+            icon.centerYAnchor.constraint(equalTo: field.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 15),
+            icon.heightAnchor.constraint(equalToConstant: 15),
+            field.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: Theme.Space.sm),
+            field.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Theme.Space.lg),
+            field.topAnchor.constraint(equalTo: content.topAnchor, constant: Theme.Space.md + 2),
             rule.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             rule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            rule.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 10),
+            rule.topAnchor.constraint(equalTo: field.bottomAnchor, constant: Theme.Space.md),
+            rule.heightAnchor.constraint(equalToConstant: 1),
             list.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             list.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             list.topAnchor.constraint(equalTo: rule.bottomAnchor),
