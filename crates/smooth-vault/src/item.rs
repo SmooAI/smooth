@@ -448,8 +448,10 @@ pub(crate) mod tests {
         if let Body::Login(l) = &mut login.body {
             l.totp = Some(Totp::parse("JBSWY3DPEHPK3PXP").unwrap());
         }
-        let card = card();
-        for item in [&login, &card] {
+        let mut card = card();
+        for item in [&mut login, &mut card] {
+            // A random id or the time can contain "123" by chance.
+            (item.id, item.updated_at) = (Uuid::nil(), 0);
             let shown = format!("{:?}\n{:?}\n{}", item, item.summary(), serde_json::to_string(&item.summary()).unwrap());
             for secret in ["hunter2-PASSWORD", "JBSWY3DPEHPK3PXP", "4242424242424242", "123"] {
                 assert!(!shown.contains(secret), "{secret} leaked in {shown}");
