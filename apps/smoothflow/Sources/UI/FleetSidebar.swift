@@ -36,7 +36,7 @@ struct FleetSidebar: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("FLEET · \(store.order.count) sessions").font(.caption).foregroundStyle(Color(Theme.muted)).accessibilityIdentifier("sidebar.header")
+                Text(store.order.isEmpty ? "FLEET" : "FLEET · \(counted(store.order.count, "session"))").font(.caption).foregroundStyle(Color(Theme.muted)).accessibilityIdentifier("sidebar.header")
                 Spacer()
                 if store.counts.needsYou > 0 {
                     Button { app.toggleInbox() } label: {
@@ -143,13 +143,12 @@ struct FleetSidebar: View {
     }
 
     private var footer: some View {
-        let c = store.counts
-        return VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Circle().fill(store.connection.isConnected ? Color(Theme.teal) : Color(.systemRed)).frame(width: 7, height: 7)
                 Text(connectionText).font(.caption).accessibilityIdentifier("sidebar.connection")
             }
-            Text("\(c.working) working · \(c.needsYou) need you · \(c.done) done · \(c.idle) idle").font(.caption2).foregroundStyle(Color(Theme.muted))
+            Running(store: store, board: app.board)
         }
         .padding(12)
     }
@@ -160,5 +159,27 @@ struct FleetSidebar: View {
         case .connecting: "connecting…"
         case .disconnected(let r): "disconnected" + (r.map { " · \($0)" } ?? "")
         }
+    }
+}
+
+/// What everything here is doing, sessions and the projects' agents together.
+struct Running: View {
+    @ObservedObject var store: FlowStore
+    @ObservedObject var board: BoardStore
+
+    var body: some View {
+        Text(Self.words(store.counts, agents: board.board?.agents ?? []))
+            .font(.caption2).foregroundStyle(Color(Theme.muted)).accessibilityIdentifier("sidebar.running")
+    }
+
+    /// Only agents `th` runs in the background: the others may be a session
+    /// that is counted already.
+    static func words(_ c: (working: Int, needsYou: Int, done: Int, idle: Int), agents: [Agent]) -> String {
+        let own = agents.filter { $0.isLive && $0.hasTerminal }
+        let asking = own.filter(\.needsYou).count
+        let working = own.filter { $0.isWorking && !$0.needsYou }.count
+        let all = [(c.needsYou + asking, "need you"), (c.working + working, "working"), (c.idle + own.count - asking - working, "idle"), (c.done, "done")]
+        let said = all.filter { $0.0 > 0 }.map { n, what in "\(n) \(n == 1 && what == "need you" ? "needs you" : what)" }
+        return said.isEmpty ? "Nothing running" : said.joined(separator: " · ")
     }
 }

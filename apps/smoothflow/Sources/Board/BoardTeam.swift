@@ -43,8 +43,8 @@ struct SeatFields: View {
 
     private func choice<V: Hashable>(_ name: String, _ value: Binding<V>, @ViewBuilder _ options: () -> some View) -> some View {
         GridRow {
-            Text(name).foregroundStyle(.secondary)
-            Picker(name, selection: value, content: options).labelsHidden().frame(width: 260, alignment: .leading)
+            Text(name).foregroundStyle(.secondary).fixedSize()
+            Picker(name, selection: value, content: options).labelsHidden().frame(maxWidth: 260, alignment: .leading)
         }
     }
 
