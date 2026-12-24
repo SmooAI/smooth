@@ -1,5 +1,27 @@
 # @smooai/smooth
 
+## 0.100.0
+
+### Minor Changes
+
+- c1b8611: `th` now supports Google's Antigravity CLI (`agy`). `th harness enable antigravity` connects it to `th`'s tools, pearls and agent messages, and SmoothFlow can start, prompt, approve and resume its sessions. This replaces the Gemini CLI setup, whose old hooks are removed.
+
+  - **Messages:** text from another agent reaches an Antigravity session within a few seconds, even when it is idle, without touching anything you were typing. Its sessions show up in `th msg` with a title and what they are doing.
+  - **Permissions:** `enable` lets `agy` run `th msg` and `th agent` outside its sandbox without asking, because the sandbox hides the mailbox. `th harness disable antigravity` takes that back.
+  - **Fix:** `th harness enable` now moves on to a newer version of the Claude Code plugin instead of installing the one it used last time.
+
+- c3268ed: Start agents by name on any harness, and open them again by that name. `th spawn tests --on codex "…"` starts a session on Claude Code, Codex, OpenCode or Antigravity, and `th resume tests` goes back to the same conversation in the right folder.
+
+  - **From a terminal** the agent opens right there. **From inside another agent** it starts in the background, ready for messages or a team, and `th resume <name>` opens it.
+  - **`th msg`** opens the highlighted agent with ctrl+o, and tab also shows closed ones.
+  - An agent working outside a git repository now has its folder recorded.
+
+- 91468f2: One agent can now lead a team of others with `th team`. You approve the goal and the members once with `th team approve`, and from then on the leader can hand out work without you repeating it in every session. It works across Claude Code, Codex, OpenCode and Antigravity.
+
+  - **You stay in charge:** members still ask you before they merge, deploy, publish, spend, delete or change permissions. `th team end` takes the approval back.
+  - **It can't be faked:** `th` checks its own record of what you approved. A message that only claims to be approved is treated like any other message.
+  - **Progress:** `th team status` shows each member's tasks and what came back. A new `lead-team` skill teaches agents how to run a team.
+
 ## 0.99.0
 
 ### Minor Changes
