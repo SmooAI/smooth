@@ -62,7 +62,7 @@ pub struct FlowInferArgs {
 /// Arguments for `flow_new`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FlowNewArgs {
-    /// Harness to run: claude, codex, opencode, gemini, th-code, … (see `flow_harnesses`), or `shell`. Default claude.
+    /// Harness to run: claude, codex, opencode, antigravity, th-code, … (see `flow_harnesses`), or `shell`. Default claude.
     #[serde(default)]
     pub kind: Option<String>,
     /// Directory (git worktree) to run in. Find one with `flow_repos`. Default: inferred from the daemon's workspace.
@@ -302,7 +302,7 @@ impl SmoothMcp {
     /// When the harness is not installed, the directory is invalid, or the engine is unreachable.
     #[tool(
         name = "flow_new",
-        description = "Start a new SmoothFlow session: a coding agent (claude by default, or codex, opencode, gemini, th-code…) or a shell, in a directory, optionally with a first prompt and a pearl. Returns the session id."
+        description = "Start a new SmoothFlow session: a coding agent (claude by default, or codex, opencode, antigravity, th-code…) or a shell, in a directory, optionally with a first prompt and a pearl. Returns the session id."
     )]
     pub async fn flow_new(&self, params: Parameters<FlowNewArgs>) -> Result<String, ErrorData> {
         let a = params.0;

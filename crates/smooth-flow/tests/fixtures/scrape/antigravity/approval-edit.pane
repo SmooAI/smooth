@@ -1,0 +1,32 @@
+# harness: antigravity
+# expect: needs_you
+# rule: antigravity-approval
+# source: live agy 1.6.3, tmux 140x50, 2026-12-23
+# note: a file outside the workspace; the footer says "esc to cancel"
+---
+────────────────────────────────────────────────────────────
+> Say READY.
+
+○ Running (th msg wait) (ctrl+o to expand)
+
+  READY.
+
+────────────────────────────────────────────────────────────
+> Use your file writing tool (not the shell) to create /tmp/ws/edit-test.txt with the word hi.
+
+● Edited 1 file (edit-test.txt) (ctrl+o to expand)
+
+Create file
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/tmp/ws/edit-test.txt  +1
+  1  +  hi
+Reason: outside workspace
+
+Allow creation of this file?
+> 1. Yes, allow creation
+  2. Yes, and always allow non-workspace access
+  3. No, deny creation
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                                                    Claude Sonnet 5.5 · low · 1 task(s) · /tasks · ⚑ 1 needs you · alt+[ agents

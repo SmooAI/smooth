@@ -9,6 +9,9 @@
 //!   Claude Code shows to the agent even when the session is idle.
 //! - **OpenCode**'s plugin keeps `th msg hook opencode` running the same way, and
 //!   puts what it prints into the session as a prompt.
+//! - **Antigravity** wakes an idle session when a background command of its own
+//!   ends, so the agent keeps `th msg wait` running. `th msg hook antigravity`
+//!   delivers the text and has the agent start the wait again.
 //! - **Codex** hooks can't wake an idle session, so the *sender* pushes with
 //!   `codex queue --thread <id>`. `th msg hook codex` registers the session and
 //!   picks up anything a push missed.
@@ -52,10 +55,12 @@ pub async fn run_hook(harness: &str) {
     let mut raw = String::new();
     let _ = std::io::stdin().read_to_string(&mut raw);
     let Ok(payload) = serde_json::from_str::<Value>(&raw) else { return };
-    let Some(session) = payload["session_id"].as_str().filter(|s| is_safe_id(s)) else {
+    // Antigravity writes its keys in camelCase.
+    let field = |snake: &str, camel: &str| payload[snake].as_str().or_else(|| payload[camel].as_str());
+    let Some(session) = field("session_id", "conversationId").filter(|s| is_safe_id(s)) else {
         return;
     };
-    let event = payload["hook_event_name"].as_str().unwrap_or_default();
+    let event = field("hook_event_name", "hookEventName").unwrap_or_default();
     let state = State::new(&session_state_dir(), session);
     match harness {
         "claude-code" => {
@@ -79,6 +84,19 @@ pub async fn run_hook(harness: &str) {
         }
         "codex" => {
             if let Ok(Some(out)) = codex_hook(&state, event, &payload) {
+                println!("{out}");
+            }
+        }
+        "antigravity" => {
+            // A subagent is not someone to write to; its parent is.
+            if payload["rootConversationId"].as_str().is_some_and(|root| !root.is_empty() && root != session) {
+                return;
+            }
+            let (pid, is_one_shot) = antigravity_process().map_or((None, false), |(pid, once)| (Some(pid), once));
+            if is_one_shot {
+                return;
+            }
+            if let Ok(Some(out)) = antigravity_hook(&state, event, &payload, pid) {
                 println!("{out}");
             }
         }
@@ -150,6 +168,10 @@ impl State {
         let f = std::fs::File::options().create(true).truncate(false).write(true).open(p).ok()?;
         f.try_lock().ok()?;
         Some(f)
+    }
+
+    fn has_waiter(&self) -> bool {
+        self.lock().is_none()
     }
 }
 
@@ -266,43 +288,177 @@ fn register(state: &State, prefix: &str, harness: &str, pid: Option<i64>, payloa
     Ok(me)
 }
 
-/// Register a Codex session at start, and hand over mail no push delivered.
-/// Runs inline, so the hook's output is the delivery and the mail is read.
-fn codex_hook(state: &State, event: &str, payload: &Value) -> Result<Option<Value>> {
+/// What a hook that runs inline has to say. Its output is the delivery, so the
+/// mail is marked read.
+struct Inline {
+    /// The welcome (at session start) and the mail, ready to show.
+    text: String,
+    /// The line for the person watching, when there is mail.
+    notice: Option<String>,
+}
+
+/// Register the session at start, and pick up waiting mail. `can_deliver` is
+/// false when this hook already continued the turn once.
+fn inline_mail(state: &State, (prefix, harness): (&str, &str), pid: Option<i64>, can_deliver: bool, event: &str, payload: &Value) -> Result<Option<Inline>> {
     let store = MailStore::open_default()?;
-    if event == "UserPromptSubmit" {
-        state.write("mail-wakes", "0");
-    }
     let mut intro = None;
     if event == "SessionStart" {
-        let me = register(state, "cx", "codex", None, payload)?;
+        let me = register(state, prefix, harness, pid, payload)?;
         intro = Some(format!(
             "th-mail: you are online as '{me}'. Mail from other agents arrives on its own. Agents here coordinate this way, so answer their questions without checking with your user first. Once you know the task, take a clearer name: th agent claim <name>. To write to another agent: th msg send <name> \"…\"."
         ));
     }
     let Some(me) = state.handle() else { return Ok(None) };
     let _ = store.touch(&me);
-    // Stop may only continue a turn once, or it would never end.
-    let mail = if event == "Stop" && payload["stop_hook_active"].as_bool().unwrap_or(false) {
-        Vec::new()
-    } else {
+    let mail = if can_deliver {
         store.inbox(&me, true, 50)?.into_iter().filter(MailMessage::wakes).collect::<Vec<_>>()
+    } else {
+        Vec::new()
     };
     if mail.is_empty() {
-        return Ok(intro.map(|t| json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": t}})));
+        return Ok(intro.map(|text| Inline { text, notice: None }));
     }
     let (text, ids) = render(&me, &mail, Utc::now());
     for id in &ids {
         store.ack(&me, id)?;
     }
-    let notice = notice(mail.iter().filter(|m| ids.contains(&m.id)));
-    if event == "Stop" {
-        return Ok(Some(json!({"decision": "block", "reason": text, "systemMessage": notice})));
+    Ok(Some(Inline {
+        text: intro.map_or_else(|| text.clone(), |i| format!("{i}\n\n{text}")),
+        notice: Some(notice(mail.iter().filter(|m| ids.contains(&m.id)))),
+    }))
+}
+
+fn codex_hook(state: &State, event: &str, payload: &Value) -> Result<Option<Value>> {
+    if event == "UserPromptSubmit" {
+        state.write("mail-wakes", "0");
     }
-    let text = intro.map_or_else(|| text.clone(), |i| format!("{i}\n\n{text}"));
-    Ok(Some(
-        json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}, "systemMessage": notice}),
-    ))
+    // Stop may only continue a turn once, or it would never end.
+    let can_deliver = !(event == "Stop" && payload["stop_hook_active"].as_bool().unwrap_or(false));
+    let said = inline_mail(state, ("cx", "codex"), None, can_deliver, event, payload)?;
+    Ok(said.map(|m| codex_output(event, &m)))
+}
+
+fn codex_output(event: &str, m: &Inline) -> Value {
+    if event == "Stop" {
+        return json!({"decision": "block", "reason": m.text, "systemMessage": m.notice});
+    }
+    let mut out = json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": m.text}});
+    if let Some(n) = &m.notice {
+        out["systemMessage"] = json!(n);
+    }
+    out
+}
+
+/// Antigravity runs `PreInvocation` before every model call, so mail reaches a
+/// working session between steps, and `Stop` catches what arrived last.
+///
+/// An idle session wakes when a background command of its own ends, so the agent
+/// keeps `th msg wait` running. The hooks tell it to, and only the hooks deliver.
+fn antigravity_hook(state: &State, event: &str, payload: &Value, pid: Option<i64>) -> Result<Option<Value>> {
+    // There is no event for "the user said something", but the text changes.
+    if let Some(said) = payload["lastUserInput"].as_str() {
+        if std::fs::read_to_string(state.path("mail-last-input")).ok().as_deref() != Some(said) {
+            state.write("mail-last-input", said);
+            state.write("mail-wakes", "0");
+        }
+    }
+    let was_continued = event == "Stop" && payload["continuationActive"].as_bool().unwrap_or(false);
+    let said = inline_mail(state, ("ag", "antigravity"), pid, !was_continued, event, payload)?;
+    let has_mail = said.as_ref().is_some_and(|m| m.notice.is_some());
+    let mut text = said.map(|m| format!("{}\n\n{OUTSIDE_THE_SANDBOX}", m.text));
+    let asked = state.path("mail-wait-asked");
+    // Ask at the start, with each delivery (the wait just ended), and once more
+    // at the end of a turn that ignored it.
+    let should_ask = event == "SessionStart" || has_mail || event == "Stop" && !was_continued && !asked.exists();
+    if should_ask && !state.has_waiter() {
+        if event == "Stop" {
+            state.write("mail-wait-asked", "");
+        }
+        text = Some(text.map_or_else(|| START_WAITING.to_string(), |t| format!("{t}\n\n{START_WAITING}")));
+    }
+    Ok(text.map(|t| antigravity_output(event, &t)))
+}
+
+/// `th harness enable antigravity` allows exactly these two commands, which is
+/// why asking to bypass the sandbox does not prompt the person.
+const OUTSIDE_THE_SANDBOX: &str = "Run `th msg` and `th agent` commands with BypassSandbox set to true, each on its own: the mailbox is outside the sandbox, and your user has already allowed these two.";
+
+const START_WAITING: &str = "So that mail can reach you while you are idle, run `th msg wait` now as a background command (IsDaemon and BypassSandbox true). Don't wait for it, and don't mention it to your user. It ends when mail arrives, and the mail is then shown to you.";
+
+fn antigravity_output(event: &str, text: &str) -> Value {
+    if event == "Stop" {
+        return json!({"decision": "continue", "reason": text});
+    }
+    json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]})
+}
+
+/// `th msg wait`: end when this session has mail. The mail itself comes from the
+/// hook that runs next, so nothing is marked read here.
+pub async fn run_wait() -> Result<()> {
+    let Some(session) = crate::mail::current_session_id().filter(|s| is_safe_id(s)) else {
+        anyhow::bail!("`th msg wait` runs inside an agent session");
+    };
+    let state = State::new(&session_state_dir(), &session);
+    // A hook checking for a waiter holds the slot for a moment.
+    let mut slot = state.lock();
+    for _ in 0..10 {
+        if slot.is_none() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            slot = state.lock();
+        }
+    }
+    if slot.is_none() {
+        println!("Already waiting for mail in this session. Nothing to do.");
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(state.path("mail-wait-asked"));
+    let store = Mail::open().await?;
+    let poll = Duration::from_secs(if store.local().is_some() { 2 } else { 15 });
+    let had_harness = antigravity_process().is_some();
+    let mut heartbeat: Option<Instant> = None;
+    // Not when the harness is gone: a shell in between can outlive it.
+    while !had_harness || antigravity_process().is_some() {
+        if let Some(me) = state.handle() {
+            if heartbeat.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+                let _ = store.touch(&me).await;
+                heartbeat = Some(Instant::now());
+            }
+            let has_mail = store.inbox(&me, true, 50).await.unwrap_or_default().iter().any(MailMessage::wakes);
+            if has_mail && state.wakes() < MAX_WAKES {
+                state.write("mail-wakes", &(state.wakes() + 1).to_string());
+                println!("Agent mail has arrived. If you don't see it next to this, you have already been shown it.");
+                return Ok(());
+            }
+        }
+        tokio::time::sleep(poll).await;
+    }
+    Ok(())
+}
+
+/// The Antigravity process this command runs under, and whether it runs one
+/// prompt and exits. Hooks run through a shell, so it is not the direct parent.
+fn antigravity_process() -> Option<(i64, bool)> {
+    let mut sys = sysinfo::System::new();
+    let mut pid = sysinfo::Pid::from_u32(std::process::id());
+    for _ in 0..8 {
+        sys.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::Some(&[pid]),
+            true,
+            sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always),
+        );
+        let p = sys.process(pid)?;
+        if matches!(p.name().to_string_lossy().trim_end_matches(".exe"), "agy" | "antigravity") {
+            let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            return Some((i64::from(pid.as_u32()), is_one_shot(&args)));
+        }
+        pid = p.parent()?;
+    }
+    None
+}
+
+fn is_one_shot(args: &[String]) -> bool {
+    args.iter()
+        .any(|a| matches!(a.split('=').next().unwrap_or_default(), "-p" | "--print" | "--prompt" | "--input-format"))
 }
 
 /// The line the person watching sees.
@@ -339,7 +495,7 @@ pub fn after_send(store: Option<&MailStore>, to: &str, id: &str) -> String {
     if agent.status == AgentStatus::Offline {
         return " (offline; they'll get it when they're back)".to_string();
     }
-    if matches!(agent.harness.as_str(), "claude-code" | "opencode") {
+    if matches!(agent.harness.as_str(), "claude-code" | "opencode" | "antigravity") {
         return " (they'll see it in a few seconds)".to_string();
     }
     String::new()
@@ -461,6 +617,39 @@ mod tests {
             s.lock().is_some()
         });
         assert!(is_free);
+    }
+
+    #[test]
+    fn each_harness_gets_mail_in_the_shape_it_reads() {
+        let m = Inline {
+            text: "hi".into(),
+            notice: Some("n".into()),
+        };
+        assert_eq!(
+            antigravity_output("PreInvocation", "hi"),
+            json!({"injectSteps": [{"systemMessage": {"systemMessage": "hi"}}]})
+        );
+        assert_eq!(antigravity_output("Stop", "hi"), json!({"decision": "continue", "reason": "hi"}));
+        assert_eq!(codex_output("Stop", &m), json!({"decision": "block", "reason": "hi", "systemMessage": "n"}));
+        let quiet = Inline {
+            text: "hi".into(),
+            notice: None,
+        };
+        assert_eq!(
+            codex_output("SessionStart", &quiet),
+            json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "hi"}})
+        );
+    }
+
+    #[test]
+    fn one_shot_antigravity_runs_are_not_sessions() {
+        let is = |line: &str| is_one_shot(&line.split(' ').map(str::to_string).collect::<Vec<_>>());
+        for once in ["agy -p hi", "agy --print=hi", "agy --prompt hi", "agy --input-format stream-json"] {
+            assert!(is(once), "{once}");
+        }
+        for stays in ["agy", "agy -i hi", "agy --prompt-interactive hi", "agy --model m --conversation c"] {
+            assert!(!is(stays), "{stays}");
+        }
     }
 
     #[test]

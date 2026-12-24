@@ -269,9 +269,9 @@ pub fn known(name: &str) -> Option<Known> {
         // enable <x>` renders the smooth-agent overlay; doctor checks the
         // rendered file still carries it. No auth rows: their credential
         // stores are not documented well enough to read without guessing.
-        "gemini" => Known {
-            install: "npm i -g @google/gemini-cli",
-            hooks: Some(|m| overlay_hooks(m, &[".gemini/settings.json"], "flow-hook.sh", "gemini")),
+        "antigravity" => Known {
+            install: "brew install --cask antigravity-cli",
+            hooks: Some(|m| overlay_hooks(m, &[".gemini/config/plugins/smooth-agent/hooks.json"], "flow-hook.sh", "antigravity")),
             auth: None,
         },
         "qwen" => Known {
@@ -1401,15 +1401,15 @@ mod tests {
     fn overlays_running_the_native_hook_are_wired() {
         let tmp = tempfile::tempdir().unwrap();
         let m = machine(tmp.path(), &[], None);
-        let settings = m.home.join(".gemini/settings.json");
-        assert_eq!(overlay_hooks(&m, &[".gemini/settings.json"], "flow-hook.sh", "gemini").level, Level::Fail);
+        let settings = m.home.join(".qwen/settings.json");
+        assert_eq!(overlay_hooks(&m, &[".qwen/settings.json"], "flow-hook.sh", "qwen").level, Level::Fail);
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
         std::fs::write(
             &settings,
-            r#"{"hooks":{"AfterAgent":[{"hooks":[{"command":"th flow hook gemini AfterAgent || echo '{}'"}]}]}}"#,
+            r#"{"hooks":{"AfterAgent":[{"hooks":[{"command":"th flow hook qwen AfterAgent || echo '{}'"}]}]}}"#,
         )
         .unwrap();
-        let c = overlay_hooks(&m, &[".gemini/settings.json"], "flow-hook.sh", "gemini");
+        let c = overlay_hooks(&m, &[".qwen/settings.json"], "flow-hook.sh", "qwen");
         assert_eq!(c.level, Level::Ok, "{c:?}");
         // A legacy script overlay is still judged by the script's age.
         let script = tmp.path().join("old/flow-hook.sh");
@@ -1418,12 +1418,12 @@ mod tests {
         std::fs::write(
             &settings,
             format!(
-                r#"{{"hooks":{{"AfterAgent":[{{"hooks":[{{"command":"{} AfterAgent gemini"}}]}}]}}}}"#,
+                r#"{{"hooks":{{"AfterAgent":[{{"hooks":[{{"command":"{} AfterAgent qwen"}}]}}]}}}}"#,
                 script.display()
             ),
         )
         .unwrap();
-        assert!(overlay_hooks(&m, &[".gemini/settings.json"], "flow-hook.sh", "gemini")
+        assert!(overlay_hooks(&m, &[".qwen/settings.json"], "flow-hook.sh", "qwen")
             .detail
             .contains("predates hook tokens"));
     }
@@ -1537,6 +1537,8 @@ mod tests {
         std::fs::write(m.home.join(".smooth/daemon.addr"), format!("{}\n", listener.local_addr().unwrap())).unwrap();
         assert_eq!(daemon_check(&m).level, Level::Ok);
         drop(listener);
+        // Nothing serves port 1; the port just freed may be taken by another test.
+        std::fs::write(m.home.join(".smooth/daemon.addr"), "127.0.0.1:1\n").unwrap();
         assert_eq!(daemon_check(&m).level, Level::Warn);
     }
 
@@ -1625,7 +1627,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let m = machine(tmp.path(), &[], None);
         let cases = [
-            ("gemini", ".gemini/settings.json", "flow-hook.sh", "gemini"),
+            ("antigravity", ".gemini/config/plugins/smooth-agent/hooks.json", "flow-hook.sh", "antigravity"),
             ("qwen", ".qwen/settings.json", "flow-hook.sh", "qwen"),
             ("cursor-agent", ".cursor/hooks.json", "flow-hook.sh", "cursor"),
             ("droid", ".factory/settings.json", "flow-hook.sh", "droid"),

@@ -9,10 +9,10 @@ New here? [[Start-Here/Quickstart]] gets you running, or paste the [[Start-Here/
 
 ## What is in the binary
 
-| Part                       | What it is                                                                                                                                                                                                                               |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The `th` agent toolbox** | What `th harness enable` adds to Claude Code, Codex, OpenCode and Cursor: pearls work tracking, agent mail between sessions, handoffs, the context budget, a build queue and cache, attested checks, and SmoothFlow for running a fleet. |
-| **The local service**      | What `th up` starts. It runs SmoothFlow, and hosts Big Smooth, an agent of its own that is not a promoted feature while the Smoo AI services it relies on are offline.                                                                   |
+| Part                       | What it is                                                                                                                                                                                                                                            |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The `th` agent toolbox** | What `th harness enable` adds to Claude Code, Codex, OpenCode, Cursor and Antigravity: pearls work tracking, agent mail between sessions, handoffs, the context budget, a build queue and cache, attested checks, and SmoothFlow for running a fleet. |
+| **The local service**      | What `th up` starts. It runs SmoothFlow, and hosts Big Smooth, an agent of its own that is not a promoted feature while the Smoo AI services it relies on are offline.                                                                                |
 
 The same binary is also `smoo`, the CLI for the [Smoo AI](https://smoo.ai) platform (CRM, config, agents, analytics).
 

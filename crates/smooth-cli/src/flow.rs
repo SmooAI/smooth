@@ -179,7 +179,7 @@ pub enum FlowCommands {
     /// hook never blocks the harness. Wire it as
     /// `th flow hook <harness> <Event> || exit 0`.
     Hook {
-        /// The SmoothFlow manifest name (claude-code, codex, gemini, qwen,
+        /// The SmoothFlow manifest name (claude-code, codex, antigravity, qwen,
         /// droid, copilot, cursor-agent, …).
         harness: String,
         /// The harness's own event name (`SessionStart`, `PermissionRequest`, …).

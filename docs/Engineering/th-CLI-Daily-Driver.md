@@ -88,7 +88,7 @@ th harness list [--all] [--json] / show <name> / add <path|owner/repo> / hide|un
 # Codex also the SmoothFlow hooks in ~/.codex/hooks.json + ~/.smooth in the
 # sandbox's writable_roots (th-4ad334). enable is idempotent and doubles as
 # the update command.
-th harness enable claude-code|codex|opencode|cursor|all / status / disable
+th harness enable claude-code|codex|opencode|cursor|antigravity|all / status / disable
 # /th-clear's one-shot resume + the context-budget hook (SMOODEV-3759;
 # docs/Architecture/Pearls.md#context-budget-and-th-clear-smoodev-3759)
 th harness handoff arm --pearl <id> / claim / list / disarm

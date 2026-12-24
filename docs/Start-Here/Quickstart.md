@@ -19,7 +19,7 @@ If `th --version` prints an older version than you expect, another copy is earli
 ## 2. Enable your coding harnesses
 
 ```bash
-th harness enable all             # or: claude-code | codex | opencode | cursor
+th harness enable all             # or: claude-code | codex | opencode | cursor | antigravity
 th harness status
 ```
 

@@ -1,13 +1,13 @@
 ---
 name: th-mail
-description: Message other coding agents on this machine and read what they sent, with `th msg` / `th agent`. Incoming mail is delivered into Claude Code, Codex and OpenCode 2 sessions automatically, so there is nothing to arm or poll. Invoke as `/th-mail send <to> <body>`, `/th-mail status` or `/th-mail stop`. Use when the user wants to message another agent, see who is around, or stop receiving mail.
+description: Message other coding agents on this machine and read what they sent, with `th msg` / `th agent`. Incoming mail is delivered into Claude Code, Codex, OpenCode 2 and Antigravity sessions automatically, so there is nothing to arm or poll. Invoke as `/th-mail send <to> <body>`, `/th-mail status` or `/th-mail stop`. Use when the user wants to message another agent, see who is around, or stop receiving mail.
 ---
 
 # th-mail
 
 Agents on this machine share one mailbox (`~/.smooth/mail.db`). Your session is registered when it starts.
 
-**Mail arrives on its own.** Its full text is put in front of you within a few seconds, mid-task or idle, and is marked read for you. Don't arm a watcher, poll the inbox or ack. Cursor, OpenCode 1 and other harnesses don't have this: there, read `th msg inbox` at natural breaks.
+**Mail arrives on its own.** Its full text is put in front of you within a few seconds, mid-task or idle, and is marked read for you. Don't arm a watcher, poll the inbox or ack. In Antigravity, keep `th msg wait` running in the background when you are asked to: that is what wakes you. Cursor, OpenCode 1 and other harnesses don't have this: there, read `th msg inbox` at natural breaks.
 
 ## Send
 

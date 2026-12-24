@@ -28,6 +28,7 @@
 //! | codex | `~/.codex/config.toml` | skills → `~/.codex/skills/`, SmoothFlow hooks key-merged into `~/.codex/hooks.json` (th-4ad334), rules → `~/.codex/AGENTS.md` | plugin state detection; `~/.smooth` added to the workspace-write sandbox's `writable_roots` |
 //! | opencode | `~/.config/opencode/opencode.json` | skills → `~/.opencode/skills/`, lifecycle plugin → `~/.config/opencode/plugins/`, rules → `~/.config/opencode/AGENTS.md` | — |
 //! | cursor | `~/.cursor/mcp.json` | rules → `~/.cursor/rules/smooth-agent/*.mdc` | — |
+//! | antigravity | `~/.gemini/config/mcp_config.json` | hooks + skills as a plugin → `~/.gemini/config/plugins/smooth-agent` | — |
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -114,7 +115,7 @@ pub enum Cmd {
     /// Idempotent — re-run after upgrading `th` or the plugin. This is the
     /// install AND the update command.
     Enable {
-        /// claude-code | codex | opencode | cursor | all
+        /// claude-code | codex | opencode | cursor | antigravity | all
         provider: String,
     },
     /// Show, per harness: installed?, MCP entry state, plugin/skills state,
@@ -142,7 +143,7 @@ pub enum Cmd {
     /// symlinks that resolve into smooth-owned sources. Never touches
     /// user-owned config; plugin uninstall stays with the harness's own CLI.
     Disable {
-        /// claude-code | codex | opencode | cursor | all
+        /// claude-code | codex | opencode | cursor | antigravity | all
         provider: String,
     },
     /// `/th-clear`'s one-shot resume: `arm` after a handoff checkpoint, and
@@ -593,6 +594,17 @@ fn enable(h: Harness, home: &Path) {
             compact_step(h, home);
         }
         Harness::OpenCode | Harness::Cursor => pkg_step(h, home),
+        Harness::Antigravity => {
+            pkg_step(h, home);
+            match set_antigravity_rules(home, true) {
+                Ok(true) => println!(
+                    "   permissions: allowed {} without asking, outside the sandbox (agent mail)",
+                    ANTIGRAVITY_RULES.join(", ")
+                ),
+                Ok(false) => println!("   permissions: agent mail commands already allowed"),
+                Err(e) => println!("   permissions: {} {e:#}", "FAILED".bright_red()),
+            }
+        }
     }
 }
 
@@ -603,7 +615,7 @@ fn compact_step(h: Harness, home: &Path) {
     let (result, where_) = match h {
         Harness::ClaudeCode => (harness_compact::sync_claude(home, want), "~/.claude/settings.json autoCompactWindow"),
         Harness::Codex => (harness_compact::sync_codex(home, want), "~/.codex/config.toml model_auto_compact_token_limit"),
-        Harness::OpenCode | Harness::Cursor => return,
+        Harness::OpenCode | Harness::Cursor | Harness::Antigravity => return,
     };
     match result {
         Ok(outcome) => println!("   compact: {}", harness_compact::describe(&outcome, where_)),
@@ -655,6 +667,60 @@ fn codex_sandbox_step(home: &Path) {
         Ok(false) => println!("   sandbox: ~/.smooth already in [sandbox_workspace_write].writable_roots"),
         Err(e) => println!("   sandbox: {} {e:#}", "FAILED".bright_red()),
     }
+}
+
+/// Antigravity's sandbox keeps commands out of `~/.smooth`, so without these an
+/// agent there can't answer mail or wait for it.
+const ANTIGRAVITY_RULES: [&str; 2] = ["command(th msg)", "command(th agent)"];
+
+fn antigravity_settings(home: &Path) -> PathBuf {
+    home.join(".gemini/antigravity-cli/settings.json")
+}
+
+/// Add or remove our allow rules, leaving everything else in the file alone.
+/// Returns whether anything changed.
+fn set_antigravity_rules(home: &Path, is_allowed: bool) -> Result<bool> {
+    let path = antigravity_settings(home);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+    };
+    let mut doc: serde_json::Value = if raw.trim().is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(&raw).with_context(|| format!("{} is not valid JSON, so it was left alone", path.display()))?
+    };
+    let before = doc.clone();
+    let shape = || anyhow::anyhow!("permissions.allow in {} is not a list, so it was left alone", path.display());
+    if is_allowed {
+        let allow = doc
+            .as_object_mut()
+            .ok_or_else(shape)?
+            .entry("permissions")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+            .ok_or_else(shape)?
+            .entry("allow")
+            .or_insert_with(|| serde_json::json!([]))
+            .as_array_mut()
+            .ok_or_else(shape)?;
+        for rule in ANTIGRAVITY_RULES {
+            if !allow.iter().any(|r| r == rule) {
+                allow.push(rule.into());
+            }
+        }
+    } else if let Some(allow) = doc.pointer_mut("/permissions/allow").and_then(serde_json::Value::as_array_mut) {
+        allow.retain(|r| !ANTIGRAVITY_RULES.iter().any(|ours| r == ours));
+    }
+    if doc == before {
+        return Ok(false);
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&doc)?)).with_context(|| format!("write {}", path.display()))?;
+    Ok(true)
 }
 
 fn describe_mcp(o: &Outcome) -> String {
@@ -820,6 +886,13 @@ fn status(h: Harness, home: &Path) {
                 println!("   rules: {n} rendered in {}", dir.display());
             }
         }
+        Harness::Antigravity => {
+            if smooth_owned_link(&home.join(".gemini/config/plugins/smooth-agent"), home) {
+                println!("   plugin: smooth-agent linked (hooks, skills)");
+            } else {
+                println!("   plugin: not linked — `th harness enable antigravity`");
+            }
+        }
         Harness::OpenCode => {
             let n = smooth_skill_links(home).len();
             if n == 0 {
@@ -863,13 +936,16 @@ fn disable(h: Harness, home: &Path) -> Result<()> {
         }
         println!("   package: smooth-agent's {h} rendering removed (th pkg index)");
     }
+    if h == Harness::Antigravity && set_antigravity_rules(home, false)? {
+        println!("   permissions: agent mail commands no longer allowed without asking");
+    }
     if h == Harness::Codex {
         println!("   sandbox: ~/.smooth left in writable_roots (harmless without th; remove by hand if you mean it)");
     }
     let compact = match h {
         Harness::ClaudeCode => Some(harness_compact::sync_claude(home, None)?),
         Harness::Codex => Some(harness_compact::sync_codex(home, None)?),
-        Harness::OpenCode | Harness::Cursor => None,
+        Harness::OpenCode | Harness::Cursor | Harness::Antigravity => None,
     };
     match compact {
         Some(harness_compact::Sync::Removed) => println!("   compact: th's auto-compact threshold removed"),
@@ -884,13 +960,17 @@ fn disable(h: Harness, home: &Path) -> Result<()> {
 
 /// Where the canonical smooth-agent package lives on this machine: the path
 /// a previous `th pkg install <path>` of smooth-agent used (a repo checkout —
-/// the freshest source, and what `enable` should re-render from), else the
+/// the freshest source, and what `enable` should re-render from; a versioned
+/// plugin-cache directory is only where the last render came from), else the
 /// newest installed Claude plugin cache, else the marketplace checkout.
 fn package_root(home: &Path) -> Option<PathBuf> {
+    // Recorded paths are canonical, and home may be reached through a link.
+    let cache = home.join(".claude/plugins/cache");
+    let in_cache = |p: &Path| p.starts_with(&cache) || cache.canonicalize().is_ok_and(|c| p.starts_with(c));
     if let Some(p) = pkg::Index::load(&pkg::Paths::new(home.to_path_buf()))
         .ok()
         .and_then(|i| i.packages.get("smooth-agent").and_then(|r| r.source.strip_prefix("path:").map(PathBuf::from)))
-        .filter(|p| p.join("skills").is_dir())
+        .filter(|p| p.join("skills").is_dir() && !in_cache(p))
     {
         return Some(p);
     }
@@ -1240,6 +1320,60 @@ mod tests {
         }
         // 0.31.1 > 0.4.0 numerically even though it sorts lower lexically.
         assert!(package_root(tmp.path()).unwrap().to_string_lossy().contains("0.31.1"));
+    }
+
+    #[test]
+    fn antigravity_mail_rules_are_added_once_and_only_ours_are_removed() {
+        let tmp = home();
+        let path = antigravity_settings(tmp.path());
+        let read = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(!set_antigravity_rules(tmp.path(), false).unwrap(), "nothing to remove");
+        std::fs::write(
+            &path,
+            r#"{"trustedWorkspaces":["/w"],"permissions":{"allow":["command(git push)"],"deny":["command(rm)"]}}"#,
+        )
+        .unwrap();
+        assert!(set_antigravity_rules(tmp.path(), true).unwrap());
+        assert!(!set_antigravity_rules(tmp.path(), true).unwrap(), "second call is a no-op");
+        assert_eq!(
+            read()["permissions"]["allow"],
+            serde_json::json!(["command(git push)", "command(th msg)", "command(th agent)"])
+        );
+        assert!(set_antigravity_rules(tmp.path(), false).unwrap());
+        assert_eq!(
+            read(),
+            serde_json::json!({"trustedWorkspaces":["/w"],"permissions":{"allow":["command(git push)"],"deny":["command(rm)"]}})
+        );
+        for bad in ["not json", r#"{"permissions":{"allow":"x"}}"#] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(set_antigravity_rules(tmp.path(), true).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad, "left alone");
+        }
+    }
+
+    /// th-a23f8b: `enable` records the cache version it rendered from, and used
+    /// to keep rendering from that one after an upgrade brought a newer one.
+    #[test]
+    #[cfg(unix)]
+    fn enable_moves_on_to_a_newer_plugin_version() {
+        let tmp = home();
+        let cache = tmp.path().join(".claude/plugins/cache/smooth/smooth-agent");
+        let market = tmp.path().join(".claude/plugins/marketplaces/smooth/claude-plugins/smooth-agent");
+        let add = |v: &str| {
+            std::fs::create_dir_all(&cache).unwrap();
+            assert!(Command::new("cp").arg("-R").arg(&market).arg(cache.join(v)).status().unwrap().success());
+        };
+        let recorded = || {
+            pkg::Index::load(&pkg::Paths::new(tmp.path().to_path_buf())).unwrap().packages["smooth-agent"]
+                .source
+                .clone()
+        };
+        add("0.98.0");
+        enable(Harness::OpenCode, tmp.path());
+        assert!(recorded().ends_with("0.98.0"), "{}", recorded());
+        add("0.99.0");
+        enable(Harness::OpenCode, tmp.path());
+        assert!(recorded().ends_with("0.99.0"), "{}", recorded());
     }
 
     #[test]

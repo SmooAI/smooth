@@ -6871,23 +6871,12 @@ quiet_ms = 300
         let none = || json!({});
         let perm = || json!({"tool_name": "run_shell_command", "tool_input": {"command": "rm -rf build"}});
         vec![
-            // Gemini CLI — its own names; Notification is only ever ToolPermission.
-            ("gemini", "SessionStart", json!({"source": "startup"}), "none", false),
-            ("gemini", "BeforeAgent", json!({"prompt": "hi"}), "working", false),
-            ("gemini", "BeforeTool", perm(), "working", false),
-            ("gemini", "AfterTool", perm(), "working", false),
-            ("gemini", "AfterAgent", json!({"prompt_response": "done"}), "idle", false),
-            (
-                "gemini",
-                "Notification",
-                json!({"notification_type": "ToolPermission", "message": "Allow rm?"}),
-                "needs_you:permission",
-                false,
-            ),
-            ("gemini", "PreCompress", json!({"trigger": "auto"}), "none", false),
-            ("gemini", "SessionEnd", json!({"reason": "exit"}), "ended", false),
-            ("gemini", "BeforeModel", none(), "none", false),
-            ("gemini", "Stop", none(), "none", false),
+            // Antigravity CLI — its own names, and none for a permission prompt.
+            ("antigravity", "SessionStart", none(), "none", false),
+            ("antigravity", "PreInvocation", json!({"invocationNum": 0}), "working", false),
+            ("antigravity", "PreToolUse", json!({"toolCall": {"name": "run_command"}}), "working", false),
+            ("antigravity", "Stop", json!({"terminationReason": "done"}), "idle", false),
+            ("antigravity", "PostInvocation", none(), "none", false),
             // Qwen Code — Claude's names and protocol (the Claude table).
             ("qwen", "UserPromptSubmit", none(), "working", true),
             ("qwen", "PreToolUse", perm(), "working", true),
@@ -6997,7 +6986,7 @@ quiet_ms = 300
             assert_eq!(protocol, *claude, "{harness} {event}: decision protocol");
         }
         // Every event a manifest names is exercised above (no silent map entry).
-        for name in ["gemini", "cursor-agent", "copilot", "droid", "amp", "pi"] {
+        for name in ["antigravity", "cursor-agent", "copilot", "droid", "amp", "pi"] {
             for event in r.get(name).unwrap().state.hooks.event_map.keys() {
                 assert!(table.iter().any(|(h, e, ..)| h == &name && e == event), "{name}: `{event}` has no table row");
             }
@@ -7010,15 +6999,18 @@ quiet_ms = 300
             panic!()
         };
         assert_eq!(a.detail.as_deref(), Some("run_shell_command: rm -rf build"));
-        let m = r.get("gemini").unwrap();
-        let (HookOutcome::NeedsYou(a), _) = hook_outcome(Some(m), "Notification", &json!({"notification_type": "ToolPermission", "message": "Allow rm?"}))
-        else {
+        let m = r.get("copilot").unwrap();
+        let (HookOutcome::NeedsYou(a), _) = hook_outcome(
+            Some(m),
+            "Notification",
+            &json!({"notification_type": "permission_prompt", "message": "Allow rm?"}),
+        ) else {
             panic!()
         };
         assert_eq!(a.detail.as_deref(), Some("Allow rm?"));
         assert!(
             a.request_id.as_deref().is_some_and(|r| r.starts_with("hook-")),
-            "a ToolPermission ask is approvable: {a:?}"
+            "a permission ask is approvable: {a:?}"
         );
         let m = r.get("copilot").unwrap();
         let (HookOutcome::NeedsYou(a), _) = hook_outcome(Some(m), "Notification", &json!({"notification_type": "elicitation_dialog"})) else {

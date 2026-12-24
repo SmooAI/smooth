@@ -160,7 +160,7 @@ out=$(echo '{"conversation_id":"cur-1","workspace_roots":["/cur/root","/other"]}
 if wait_log 1 && [ "$(tail -1 "$LOG" | jq -r '[.body.harness, .body.session_id, .body.cwd] | @tsv')" = "$(printf 'cursor-agent\tcur-1\t/cur/root')" ] && [ "$rc" = 0 ] && [ "$out" = '{"continue":true}' ]; then ok "cursor-agent: conversation_id + workspace_roots[0]; beforeSubmitPrompt answers continue"; else bad "cursor-agent envelope (rc=$rc out='$out')"; fi
 out=$(echo '{}' | SMOOTH_DAEMON_ADDR_FILE="$TMP/nope" bash "$HOOK" stop cursor-agent 2>&1); expect "cursor-agent answers {} even with no daemon" 0 $? "$out" '{}'
 out=$(echo '{}' | SMOOTH_DAEMON_ADDR_FILE="$TMP/nope" bash "$HOOK" beforeSubmitPrompt cursor-agent 2>&1); expect "cursor-agent gate answers continue even with no daemon" 0 $? "$out" '{"continue":true}'
-out=$(echo '{}' | SMOOTH_DAEMON_ADDR_FILE="$TMP/nope" bash "$HOOK" AfterAgent gemini 2>&1); expect "gemini answers {} even with no daemon" 0 $? "$out" '{}'
+out=$(echo '{}' | SMOOTH_DAEMON_ADDR_FILE="$TMP/nope" bash "$HOOK" PreInvocation antigravity 2>&1); expect "antigravity answers {} even with no daemon" 0 $? "$out" '{}'
 out=$(echo '{}' | SMOOTH_DAEMON_ADDR_FILE="$TMP/nope" bash "$HOOK" Stop droid 2>&1); expect "droid (Claude-style stdout) stays silent" 0 $? "$out"
 # A pre-answered harness never prints a second JSON document, even for a decision.
 echo decide >"$MODE"
@@ -169,7 +169,7 @@ out=$(echo "$PAYLOAD" | bash "$HOOK" PermissionRequest copilot 2>/dev/null); exp
 out=$(echo "$PAYLOAD" | bash "$HOOK" PermissionRequest qwen 2>/dev/null); expect "qwen PermissionRequest passes the decision through" 0 $? "$out" '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
 # SMOOTH_FLOW_ID rides along as flow_id; absent ⇒ no flow_id key at all.
 : >"$LOG"
-out=$(echo '{"session_id":""}' | SMOOTH_FLOW_ID=fs-42 bash "$HOOK" BeforeAgent gemini 2>&1); rc=$?
+out=$(echo '{"session_id":""}' | SMOOTH_FLOW_ID=fs-42 bash "$HOOK" PreInvocation antigravity 2>&1); rc=$?
 if wait_log 1 && [ "$(tail -1 "$LOG" | jq -r '[.body.flow_id, .body.session_id] | @tsv')" = "$(printf 'fs-42\t')" ] && [ "$rc" = 0 ]; then ok "SMOOTH_FLOW_ID is posted as flow_id"; else bad "flow_id (rc=$rc)"; fi
 : >"$LOG"
 out=$(echo "$PAYLOAD" | env -u SMOOTH_FLOW_ID bash "$HOOK" Stop 2>&1); rc=$?
@@ -268,7 +268,7 @@ if [ -n "${FLOW_HOOK_TH:-}" ] && [ -x "$FLOW_HOOK_TH" ]; then
     parity "PermissionRequest decision" claude-code PermissionRequest "$PAYLOAD" SMOOTH_FLOW_HOOK_TOKEN_FILE="$TMP/parity.token"
     parity "copilot sessionId + preface" copilot Stop '{"sessionId":"cp-1","toolName":"bash"}'
     parity "cursor conversation_id + workspace_roots" cursor-agent beforeSubmitPrompt '{"conversation_id":"cu-1","workspace_roots":["/r1","/r2"]}'
-    parity "gemini PermissionRequest never long-polls" gemini PermissionRequest '{"session_id":"g-1"}'
+    parity "antigravity conversationId, never long-polls" antigravity PermissionRequest '{"conversationId":"g-1"}'
     parity "non-JSON stdin → raw" qwen Stop 'not json at all'
     parity "empty stdin → {}" droid Stop ''
     parity "unicode + nesting" claude-code UserPromptSubmit '{"session_id":"u","prompt":"héllo \"q\" \\ ✓","n":[1,2.5,{"a":null}],"t":true}'

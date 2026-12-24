@@ -23,7 +23,7 @@ The last four have no hooks SmoothFlow can receive (aider, goose) or hooks it
 does not wire yet (crush, cline); their state comes entirely from ordered
 `[[state.scrape.rules]]` — see [Scrape-only harnesses](#scrape-only-harnesses-th-e77603).
 
-Seven more CLIs that report real lifecycle events ship built in too: `gemini`,
+Seven more CLIs that report real lifecycle events ship built in too: `antigravity`,
 `qwen`, `cursor-agent`, `copilot`, `droid`, `amp`, `pi`. See
 [Hook-capable harnesses](#hook-capable-harnesses-th-b00115) for why each is
 shaped the way it is.
@@ -106,7 +106,7 @@ where = "last_line"           # tail (default) | pane | last_line | cursor_line 
 [steer]
 method = "bracketed_paste"    # bracketed_paste | stdin
 submit_key = "Enter"
-submit_delay_ms = 0           # pause between the paste and submit_key (≤ 5000); gemini needs 300
+submit_delay_ms = 0           # pause between the paste and submit_key (≤ 5000)
 # How flow.approve answers a SCRAPED approval prompt (no pending hook
 # request), as tmux key names pressed in order, 250 ms apart (th-5a2314).
 # Defaults are Claude Code's numbered menu: ["1"] / ["2"] / ["Escape"].
@@ -618,7 +618,7 @@ credentials.
 
 ```bash
 cargo test -p smooai-smooth-flow --test harness_conformance -- --nocapture
-SMOOTH_CONFORMANCE_ONLY=gemini,aider cargo test -p smooai-smooth-flow --test harness_conformance -- --nocapture
+SMOOTH_CONFORMANCE_ONLY=antigravity,aider cargo test -p smooai-smooth-flow --test harness_conformance -- --nocapture
 SMOOTH_CONFORMANCE_KEEP=1 …   # keep each scratch dir (fake.log, spec.json, flow.db) for a post-mortem
 ```
 
@@ -729,7 +729,7 @@ docs said on 2026-09-14. orca paths are under `src/`; cmux's hook catalog is
 
 | CLI (tested version)        | orca                                                                                                                                                                                                                                                                                                                                                                                                                      | cmux                                                                                                                                                                                          | CLI docs today                                                                                                                                                                                                                                                                                                                                     |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Gemini CLI** 0.59.0       | launch `gemini -i <prompt>` (`shared/tui-agent-config.ts:162`); resume `gemini --resume <id>` (`shared/agent-session-resume.ts:261`); state: command hooks `BeforeAgent`/`AfterAgent`/`BeforeTool`/`AfterTool` in `~/.gemini/settings.json` (`main/gemini/hook-service.ts:34`), no waiting state: "approvals are inline UI" (`:32`)                                                                                       | hooks `SessionStart`/`BeforeAgent`/`AfterAgent`/`SessionEnd` in `~/.gemini/settings.json` (`hooks:105-117`); resume `--resume <id>` (`resume:445`)                                            | `bundle/docs/hooks/reference.md`: stdin `session_id`, `cwd`; `Notification(notification_type: "ToolPermission")` is observability-only; exit 2 blocks, stdout must be JSON. `--session-id <uuid>` sets a new session's id; the positional query is interactive                                                                                     |
+| **Antigravity CLI** 1.6.3   | not checked                                                                                                                                                                                                                                                                                                                                                                                                               | not checked                                                                                                                                                                                   | antigravity.google/docs/hooks: `SessionStart`/`PreInvocation`/`PreToolUse`/`PostToolUse`/`PostInvocation`/`Stop` from a plugin in `~/.gemini/config/plugins/`; stdin `conversationId`, `cwd`; stdout must be JSON. No permission or session-end event. `-i <prompt>` runs a prompt and stays open, `--conversation <id>` resumes                   |
 | **Qwen Code** 0.23.4        | launch bare `qwen`, prompt pasted (`tui-agent-config.ts:248`); no hooks, no resume                                                                                                                                                                                                                                                                                                                                        | not integrated                                                                                                                                                                                | `bundled/qc-helper/docs/features/hooks.md`: Claude Code's event names **and** decision protocol (`PermissionRequest` → `hookSpecificOutput.decision.behavior`) in `~/.qwen/settings.json`; `Notification.notification_type` `permission_prompt`/`idle_prompt`/`auth_success`. `--session-id`, `-r <id>`; positional = one-shot, `-i` = interactive |
 | **Cursor Agent** 2025.10.01 | launch `cursor-agent <prompt>`, pre-writes workspace trust (`tui-agent-config.ts:222`); no resume id (`agent-session-resume.ts:241-245`); state: `beforeSubmitPrompt`/`stop`/`preToolUse`/`postToolUse`/`beforeShellExecution`/`beforeMCPExecution`/`afterAgentResponse` in `~/.cursor/hooks.json`, answering gates with `{"permission":"allow"}` (`main/cursor/hook-events.ts:3-25`)                                     | hooks `beforeSubmitPrompt`/`stop`/`afterAgentResponse`/`beforeShellExecution`/`afterShellExecution`/`postToolUseFailure` (`hooks:87-104`); resume `cursor-agent --resume <id>` (`resume:443`) | cursor.com/docs/agent/hooks: `{"version":1,"hooks":{event:[{command}]}}`; stdin `conversation_id`, `workspace_roots` (no `session_id`/`cwd`); gate hooks **fail closed** on empty/invalid stdout                                                                                                                                                   |
 | **Copilot CLI** 1.0.83      | launch `copilot -i <prompt>`, pre-writes trust (`tui-agent-config.ts:268`); resume `copilot --resume=<id>` (`agent-session-resume.ts:290`); state: PascalCase hooks in `~/.copilot/hooks/orca.json`, `bash` + `timeoutSec` entries (`main/copilot/copilot-managed-hook-definitions.ts:10-40`, `hook-service.ts:29-36`); `PermissionRequest` "stays working" (`shared/agent-hook-listener/providers/copilot-events.ts:15`) | hooks `SessionStart`/`Stop`/`Notification`/`SessionEnd` in `~/.copilot/config.json` (`hooks:186-198`); resume `copilot --resume <id>` (`resume:465`)                                          | docs.github.com hooks-configuration: `~/.copilot/hooks/*.json` (`COPILOT_HOME`), `{"version":1}`; PascalCase events get `session_id`, camelCase get `sessionId`; `preToolUse` is fail-closed on non-zero exit. `--session-id <id>` sets a new session's UUID                                                                                       |
@@ -739,17 +739,17 @@ docs said on 2026-09-14. orca paths are under `src/`; cmux's hook catalog is
 
 ### What shipped, and why each is shaped this way
 
-| name           | state wiring (overlay)                                                                  | session id                                             | resume                          | needs_you                                                                        |
-| -------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------- | -------------------------------------------------------------------------------- |
-| `gemini`       | `harness/gemini/hooks.json` → key-merged into `~/.gemini/settings.json`                 | pre-assigned `--session-id`                            | `--resume <id>`                 | `Notification` (`ToolPermission`), answered by keystroke                         |
-| `qwen`         | `harness/qwen/hooks.json` → `~/.qwen/settings.json`; **empty event_map** (Claude table) | pre-assigned `--session-id`                            | `--resume <id>`                 | `PermissionRequest` **held** for `flow.approve`, like Claude Code                |
-| `cursor-agent` | `harness/cursor/hooks.json` → merged into `~/.cursor/hooks.json` (flat entries)         | learned (`conversation_id`, bound by `SMOOTH_FLOW_ID`) | `--resume <id>`                 | pane only: no gate hook is subscribed                                            |
-| `copilot`      | `harness/copilot/hooks.json` → `~/.copilot/hooks/<pkg>.json` (a file of its own)        | pre-assigned `--session-id`                            | `--resume=<id>`                 | `Notification` with `notification_type` `permission_prompt`/`elicitation_dialog` |
-| `droid`        | `harness/droid/hooks.json` → `~/.factory/settings.json`                                 | learned (bound by `SMOOTH_FLOW_ID`)                    | `--resume <id>`                 | `PermissionRequest`, reported not held                                           |
-| `amp`          | `harness/amp/plugin.ts` → `~/.config/amp/plugins/<pkg>.ts`                              | learned (thread id, bound by `SMOOTH_FLOW_ID`)         | `threads continue <id>`         | pane only                                                                        |
-| `pi`           | `harness/pi/extension.ts` → `~/.pi/agent/extensions/<pkg>.ts`                           | pre-assigned `--session-id` (open-or-create)           | `--session-id <id>` (same argv) | none: Pi has no approvals                                                        |
+| name           | state wiring (overlay)                                                                                         | session id                                             | resume                          | needs_you                                                                        |
+| -------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------- | -------------------------------------------------------------------------------- |
+| `antigravity`  | `harness/antigravity/` linked as `~/.gemini/config/plugins/<pkg>` (`agy` keeps its settings under `~/.gemini`) | learned (`conversationId`, bound by `SMOOTH_FLOW_ID`)  | `--conversation <id>`           | read off the screen by the `antigravity-approval` rule, answered by keystroke    |
+| `qwen`         | `harness/qwen/hooks.json` → `~/.qwen/settings.json`; **empty event_map** (Claude table)                        | pre-assigned `--session-id`                            | `--resume <id>`                 | `PermissionRequest` **held** for `flow.approve`, like Claude Code                |
+| `cursor-agent` | `harness/cursor/hooks.json` → merged into `~/.cursor/hooks.json` (flat entries)                                | learned (`conversation_id`, bound by `SMOOTH_FLOW_ID`) | `--resume <id>`                 | pane only: no gate hook is subscribed                                            |
+| `copilot`      | `harness/copilot/hooks.json` → `~/.copilot/hooks/<pkg>.json` (a file of its own)                               | pre-assigned `--session-id`                            | `--resume=<id>`                 | `Notification` with `notification_type` `permission_prompt`/`elicitation_dialog` |
+| `droid`        | `harness/droid/hooks.json` → `~/.factory/settings.json`                                                        | learned (bound by `SMOOTH_FLOW_ID`)                    | `--resume <id>`                 | `PermissionRequest`, reported not held                                           |
+| `amp`          | `harness/amp/plugin.ts` → `~/.config/amp/plugins/<pkg>.ts`                                                     | learned (thread id, bound by `SMOOTH_FLOW_ID`)         | `threads continue <id>`         | pane only                                                                        |
+| `pi`           | `harness/pi/extension.ts` → `~/.pi/agent/extensions/<pkg>.ts`                                                  | pre-assigned `--session-id` (open-or-create)           | `--session-id <id>` (same argv) | none: Pi has no approvals                                                        |
 
-`th pkg install claude-plugins/smooth-agent --harness gemini,qwen,droid,copilot,amp,pi,cursor`
+`th pkg install claude-plugins/smooth-agent --harness antigravity,qwen,droid,copilot,amp,pi,cursor`
 renders them; `all` includes them. The six new names are **hook-only**
 targets: `th pkg` renders their SmoothFlow wiring and nothing else yet (no
 skills, MCP or rules). Every merged hook entry and linked file is recorded in
@@ -763,7 +763,7 @@ Deliberate choices:
   which silently auto-approves every tool call; we don't. `th flow hook`
   prints `{"continue":true}` for `beforeSubmitPrompt` and `{}` for Cursor's
   other hooks, as the first thing it does.
-- **Gemini and Copilot get `{}` on stdout** before anything can exit early:
+- **Antigravity and Copilot get `{}` on stdout** before anything can exit early:
   both parse stdout as JSON. A harness whose stdout was answered never also
   gets a `PermissionRequest` decision printed.
 - **Qwen's overlay skips `Notification`.** Qwen sends `idle_prompt` ("Qwen
@@ -800,17 +800,15 @@ Deliberate choices:
   `request_id` of `hook-<uuid>` (the same rule th-3cabf6 landed), which
   `flow.approve` answers with the approval keystroke, the way a scraped ask is
   answered; a question gets none. The label is derived from the event name or
-  `notification_type`, so Gemini and Droid need no `reason` in the payload. Before this, `th flow approve`
-  refused it ("no pending permission request"): seen live with Gemini.
+  `notification_type`, so Droid needs no `reason` in the payload.
 - **`map_manifest_event` refines `needs_you`**: an event carrying
   `notification_type` is an ask only when that type is one
   (`*permission*` → permission, `elicitation_dialog` → question, anything else
   → nothing).
 - **Steer honors `[steer]`**: the engine pastes, waits `submit_delay_ms`,
-  then sends `submit_key`. Before this, `submit_key` was never read. Gemini
-  0.59 folds an Enter that arrives 0 or 50 ms after a paste into the composer
-  as a newline; 150 ms and 300 ms submit (measured live), so `gemini.toml`
-  sets 300.
+  then sends `submit_key`. Some CLIs fold
+  an Enter that arrives right after a paste into the composer as a newline;
+  those need a delay (150 ms was enough for Gemini CLI 0.59).
 - **`th flow hook`** (formerly `flow-hook.sh`) reads `session_id` from `.session_id | .sessionId |
 .conversation_id` and `cwd` from `.cwd | .workspace_roots[0] | $PWD`.
 
@@ -821,18 +819,18 @@ bundle's `smooth-daemon` 0.48.0; scratch `HOME`, port 8799, tmux socket
 `smooth-flow-hooked`, `SMOOTH_ALLOW_SECOND_DAEMON=1`,
 `SMOOTH_TAILSCALE_SERVE=0`), with these manifests in the scratch
 `~/.smooth/harnesses/`, this branch's overlays installed into the scratch
-dotfiles, and models served by `llm.smoo.ai`. Gemini used the gateway's
-native Gemini route: `GOOGLE_GEMINI_BASE_URL=https://llm.smoo.ai/gemini`.
+dotfiles, and models served by `llm.smoo.ai`.
+Antigravity was tested on 2026-12-23 through the installed app's daemon.
 
-| harness          | proven live (every state change came from hooks)                                                                                                                                                                | not proven live                                                                                                                                                                                                    |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pi` 0.85.1      | launch → working → idle; steer → working → idle; kill+resume relaunched `--session-id <same id>` and the conversation continued ("the first word you asked for was pong"); kill → done                          | — (no approvals to prove)                                                                                                                                                                                          |
-| `qwen` 0.23.4    | launch → working → idle; steer; kill+resume `--resume <id>` continued the conversation; `PermissionRequest` → needs_you with a held request id → `th flow approve` → Qwen ran the command with no dialog → idle | Qwen stops waiting on the hook after roughly a minute and shows its own dialog; a later decision doesn't apply (the scrape + keystroke fallback does)                                                              |
-| `gemini` 0.59.0  | launch → working → idle; `Notification(ToolPermission)` → needs_you; a raw `1` keystroke into the pane ran the command → working → idle (`th flow approve` refused the ask: no request id, the gap fixed above) | steer submit through the engine: found broken here and fixed with `submit_delay_ms` (the delay itself was measured live, not re-run through a rebuilt daemon); `hook-` request id and `flow_id` bind (unit-tested) |
-| `cursor-agent`   | —                                                                                                                                                                                                               | parse/resolve/event tests only. A fresh HOME hits Cursor's browser sign-in, and the real HOME's login is keychain-bound                                                                                            |
-| `copilot` 1.0.83 | boot screen captured: folder-trust dialog                                                                                                                                                                       | parse-tested only; stops at GitHub sign-in                                                                                                                                                                         |
-| `droid` 0.218.2  | boot screen captured: "Please login with your Factory account"                                                                                                                                                  | parse-tested only; stops at Factory login                                                                                                                                                                          |
-| `amp`            | boot screen captured: "Would you like to log in to Amp?"                                                                                                                                                        | parse-tested only; stops at Amp login                                                                                                                                                                              |
+| harness             | proven live (every state change came from hooks)                                                                                                                                                                | not proven live                                                                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pi` 0.85.1         | launch → working → idle; steer → working → idle; kill+resume relaunched `--session-id <same id>` and the conversation continued ("the first word you asked for was pong"); kill → done                          | — (no approvals to prove)                                                                                                                             |
+| `qwen` 0.23.4       | launch → working → idle; steer; kill+resume `--resume <id>` continued the conversation; `PermissionRequest` → needs_you with a held request id → `th flow approve` → Qwen ran the command with no dialog → idle | Qwen stops waiting on the hook after roughly a minute and shows its own dialog; a later decision doesn't apply (the scrape + keystroke fallback does) |
+| `antigravity` 1.6.3 | launch → working → idle; steer → working → idle; the approval screen → needs_you → `th flow approve` ran the command → idle; kill → done                                                                        | resume (conformance rig only)                                                                                                                         |
+| `cursor-agent`      | —                                                                                                                                                                                                               | parse/resolve/event tests only. A fresh HOME hits Cursor's browser sign-in, and the real HOME's login is keychain-bound                               |
+| `copilot` 1.0.83    | boot screen captured: folder-trust dialog                                                                                                                                                                       | parse-tested only; stops at GitHub sign-in                                                                                                            |
+| `droid` 0.218.2     | boot screen captured: "Please login with your Factory account"                                                                                                                                                  | parse-tested only; stops at Factory login                                                                                                             |
+| `amp`               | boot screen captured: "Would you like to log in to Amp?"                                                                                                                                                        | parse-tested only; stops at Amp login                                                                                                                 |
 
 No sign-in wall was pressed and no account was created. The CLIs ran from a
 scratch npm prefix that was deleted afterwards.

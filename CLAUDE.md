@@ -44,7 +44,7 @@ Also: `apps/smoothflow/` (macOS SmoothFlow app), `rustfmt.toml` (160 width), `in
 - `th attest <check>… | --all` — run the repo's `scripts/ci/<name>.sh` and credit passes as `ci-attest/<check>` statuses. Run it **instead of `git push`**.
 - `th cargo <any cargo command>` — Cargo through the machine-wide build cache, into this checkout's own `target/`; `th cargo cache stats|explain|gc`. Guide: [`docs/Engineering/Rust-Build-Cache.md`](docs/Engineering/Rust-Build-Cache.md).
 - `th ci-queue run --lock cargo -- <cmd…>` — run heavy checks through the machine-wide queue (exit 75 = no slot).
-- `th harness enable claude-code|codex|opencode|cursor|all` (idempotent; doubles as update) · `th pkg install <source>` · `th settings list|set` (NOT `th config`, which is `smoo config`).
+- `th harness enable claude-code|codex|opencode|cursor|antigravity|all` (idempotent; doubles as update) · `th pkg install <source>` · `th settings list|set` (NOT `th config`, which is `smoo config`).
 - `th jira sync [--dry-run] [--pull] [--push]` — reconcile-only by default.
 - Gaps in `th` are pearls: friction → `th pearls create --type=task --priority=3`; overriding the same curl hint twice → file a pearl for the wrapper.
 

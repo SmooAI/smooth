@@ -255,9 +255,13 @@ pub enum MsgCommands {
     /// payload on stdin. Wired up by `th harness enable`, not run by hand.
     #[command(hide = true)]
     Hook {
-        /// claude-code | codex | opencode
+        /// claude-code | codex | opencode | antigravity
         harness: String,
     },
+    /// End when this session has mail. An Antigravity agent keeps this running
+    /// in the background so that mail wakes it.
+    #[command(hide = true)]
+    Wait,
     /// Poll for new messages and print them as they arrive.
     Watch {
         /// Whose inbox (defaults to the resolved handle).
@@ -348,11 +352,18 @@ pub(crate) fn session_state_dir() -> PathBuf {
 /// second `getenv` is cheaper than guessing which one a harness exports.
 ///
 /// Codex exports `CODEX_THREAD_ID` to the commands it runs, and `OpenCode` 2
-/// `OPENCODE_SESSION_ID`.
-const SESSION_ID_VARS: [&str; 4] = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"];
+/// `OPENCODE_SESSION_ID`. Antigravity's `ANTIGRAVITY_CONVERSATION_ID` comes first
+/// because it is set per command, so it is never left over from an outer session.
+const SESSION_ID_VARS: [&str; 5] = [
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "OPENCODE_SESSION_ID",
+];
 
 /// The id of the harness session this command runs in, if any.
-fn current_session_id() -> Option<String> {
+pub fn current_session_id() -> Option<String> {
     SESSION_ID_VARS.iter().find_map(|v| env_handle(v))
 }
 
@@ -409,7 +420,9 @@ fn supervised_pid() -> Option<i64> {
 
 fn default_harness() -> String {
     env_handle("SMOOTH_HARNESS").unwrap_or_else(|| {
-        if env_handle("CODEX_THREAD_ID").is_some() {
+        if env_handle("ANTIGRAVITY_CONVERSATION_ID").is_some() {
+            "antigravity"
+        } else if env_handle("CODEX_THREAD_ID").is_some() {
             "codex"
         } else if env_handle("CLAUDE_CODE_SESSION_ID").is_some() {
             "claude-code"
@@ -836,6 +849,9 @@ pub async fn cmd_msg(cmd: Option<MsgCommands>) -> Result<()> {
         crate::mail_delivery::run_hook(harness).await;
         return Ok(());
     }
+    if matches!(cmd, MsgCommands::Wait) {
+        return crate::mail_delivery::run_wait().await;
+    }
     let s = store().await?;
     match cmd {
         MsgCommands::Summary { name, set } => {
@@ -1000,7 +1016,7 @@ pub async fn cmd_msg(cmd: Option<MsgCommands>) -> Result<()> {
                 crate::mail_delivery::after_send(s.local(), &to, &new_id).dimmed()
             );
         }
-        MsgCommands::Hook { .. } => unreachable!("handled above"),
+        MsgCommands::Hook { .. } | MsgCommands::Wait => unreachable!("handled above"),
         MsgCommands::Thread { id } => {
             let Some(m) = s.get_message(&id).await? else {
                 bail!("no message {id}");

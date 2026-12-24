@@ -13,6 +13,7 @@
 //! | codex | `~/.codex/config.toml` | `[mcp_servers.smooth]` |
 //! | opencode | `~/.config/opencode/opencode.json` | `mcp.smooth = {type:"local", command:[…]}` |
 //! | cursor | `~/.cursor/mcp.json` | same shape as claude-code (`mcpServers.smooth`) |
+//! | antigravity | `~/.gemini/config/mcp_config.json` | same shape as claude-code (`mcpServers.smooth`) |
 //! | claude-desktop | `claude_desktop_config.json` (per OS, see [`claude_desktop_config`]) | `mcpServers.smooth = {command, args}`, command absolute |
 //!
 //! Every writer is **idempotent and preserving**: an existing `smooth` entry
@@ -71,11 +72,14 @@ pub enum Harness {
     /// Cursor (th-55b2c7 M1): no plugin system, so `th pkg` renders rules
     /// (`~/.cursor/rules/<pkg>/*.mdc`) and MCP (`~/.cursor/mcp.json`).
     Cursor,
+    /// Antigravity CLI (`agy`), Google's successor to Gemini CLI. The App reads
+    /// the same `~/.gemini/config/`.
+    Antigravity,
 }
 
 impl Harness {
     /// Every harness, in install order.
-    pub const ALL: [Self; 4] = [Self::ClaudeCode, Self::Codex, Self::OpenCode, Self::Cursor];
+    pub const ALL: [Self; 5] = [Self::ClaudeCode, Self::Codex, Self::OpenCode, Self::Cursor, Self::Antigravity];
 
     /// The CLI spelling.
     #[must_use]
@@ -85,6 +89,7 @@ impl Harness {
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
             Self::Cursor => "cursor",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -98,7 +103,8 @@ impl Harness {
             "codex" => Ok(Self::Codex),
             "opencode" => Ok(Self::OpenCode),
             "cursor" => Ok(Self::Cursor),
-            other => bail!("unknown harness '{other}' (expected claude-code|codex|opencode|cursor|all)"),
+            "antigravity" | "agy" => Ok(Self::Antigravity),
+            other => bail!("unknown harness '{other}' (expected claude-code|codex|opencode|cursor|antigravity|all)"),
         }
     }
 
@@ -110,6 +116,7 @@ impl Harness {
             Self::Codex => home.join(".codex").join("config.toml"),
             Self::OpenCode => home.join(".config").join("opencode").join("opencode.json"),
             Self::Cursor => home.join(".cursor").join("mcp.json"),
+            Self::Antigravity => home.join(".gemini").join("config").join("mcp_config.json"),
         }
     }
 
@@ -127,6 +134,8 @@ impl Harness {
             Self::Codex => home.join(".codex"),
             Self::OpenCode => home.join(".config").join("opencode"),
             Self::Cursor => home.join(".cursor"),
+            // `~/.gemini` alone may be a leftover Gemini CLI.
+            Self::Antigravity => home.join(".gemini").join("antigravity-cli"),
         }
     }
 }
@@ -179,7 +188,7 @@ pub fn install_server_into(harness: Harness, home: &Path, server: &McpServer, dr
     }
     let path = harness.config_path(home);
     let (outcome, rendered) = match harness {
-        Harness::ClaudeCode | Harness::Cursor => render_claude_code(&path, server)?,
+        Harness::ClaudeCode | Harness::Cursor | Harness::Antigravity => render_claude_code(&path, server)?,
         Harness::Codex => render_codex(&path, server)?,
         Harness::OpenCode => render_opencode(&path, server)?,
     };
@@ -443,7 +452,7 @@ pub fn remove_server(harness: Harness, home: &Path, name: &str) -> Result<bool> 
             }
             Ok(removed)
         }
-        Harness::ClaudeCode | Harness::OpenCode | Harness::Cursor => {
+        Harness::ClaudeCode | Harness::OpenCode | Harness::Cursor | Harness::Antigravity => {
             if raw.trim().is_empty() {
                 return Ok(false);
             }

@@ -18,12 +18,12 @@
 //!   names (hex only, at most 128 chars). No file → no header: the engine may
 //!   still adopt the session (th-c103c1) but only for state.
 //! * **Envelope** — `session_id` is the first non-empty string of
-//!   `.session_id | .sessionId | .conversation_id`, `cwd` of
+//!   `.session_id | .sessionId | .conversation_id | .conversationId`, `cwd` of
 //!   `.cwd | .workspace_roots[0]`, else `$PWD`; `flow_id` is `$SMOOTH_FLOW_ID`
 //!   when set. A payload that is not a JSON object is forwarded as
 //!   `{"raw": "<input>"}`, an empty one as `{}`.
 //! * **Preface** — harnesses that parse a hook's stdout get their no-opinion
-//!   answer printed FIRST: gemini/copilot `{}`, cursor-agent
+//!   answer printed FIRST: antigravity/copilot `{}`, cursor-agent
 //!   `{"continue":true}` for `beforeSubmitPrompt` and `{}` otherwise.
 //! * **`PermissionRequest`** (only for a harness whose stdout is still ours)
 //!   long-polls up to `FLOW_HOOK_PERMISSION_TIMEOUT` (120 s, the daemon's
@@ -153,7 +153,7 @@ pub fn parse_timeout(raw: Option<&str>, default: Duration) -> Duration {
 #[must_use]
 pub fn preface(harness: &str, event: &str) -> Option<&'static str> {
     match harness {
-        "gemini" | "copilot" => Some("{}\n"),
+        "antigravity" | "copilot" => Some("{}\n"),
         "cursor-agent" if event == "beforeSubmitPrompt" => Some("{\"continue\":true}\n"),
         "cursor-agent" => Some("{}\n"),
         _ => None,
@@ -188,7 +188,13 @@ pub fn envelope(harness: &str, event: &str, input: &str, pwd: &str, flow_id: Opt
             _ => json!({ "raw": input }),
         }
     };
-    let session_id = first_str([payload.get("session_id"), payload.get("sessionId"), payload.get("conversation_id")]).unwrap_or("");
+    let session_id = first_str([
+        payload.get("session_id"),
+        payload.get("sessionId"),
+        payload.get("conversation_id"),
+        payload.get("conversationId"),
+    ])
+    .unwrap_or("");
     let root = payload.get("workspace_roots").and_then(Value::as_array).and_then(|a| a.first());
     let cwd = first_str([payload.get("cwd"), root]).unwrap_or(pwd);
     let mut body = json!({
@@ -503,7 +509,7 @@ mod tests {
 
     #[test]
     fn preface_matches_the_script() {
-        assert_eq!(preface("gemini", "BeforeAgent"), Some("{}\n"));
+        assert_eq!(preface("antigravity", "PreInvocation"), Some("{}\n"));
         assert_eq!(preface("copilot", "PermissionRequest"), Some("{}\n"));
         assert_eq!(preface("cursor-agent", "beforeSubmitPrompt"), Some("{\"continue\":true}\n"));
         assert_eq!(preface("cursor-agent", "stop"), Some("{}\n"));
@@ -535,6 +541,8 @@ mod tests {
         assert_eq!((e["session_id"].as_str(), e["cwd"].as_str()), (Some("c3"), Some("/r")));
         assert!(e.get("flow_id").is_none(), "an empty SMOOTH_FLOW_ID adds nothing");
         // Empty strings and non-strings are skipped, not taken.
+        let e = envelope("antigravity", "Stop", r#"{"conversationId":"a4","cwd":"/w"}"#, "/pwd", None);
+        assert_eq!((e["session_id"].as_str(), e["cwd"].as_str()), (Some("a4"), Some("/w")));
         let e = envelope("h", "E", r#"{"session_id":"","sessionId":7,"conversation_id":"c","cwd":""}"#, "/pwd", None);
         assert_eq!((e["session_id"].as_str(), e["cwd"].as_str()), (Some("c"), Some("/pwd")));
         let e = envelope("h", "E", r#"{"workspace_roots":"not-an-array"}"#, "/pwd", None);
@@ -634,7 +642,7 @@ mod tests {
         assert_eq!(run("claude-code", "Stop", &env), "");
         assert_eq!(run("claude-code", "PermissionRequest", &env), "");
         // …but a stdout-parsing harness still gets its no-opinion answer.
-        assert_eq!(run("gemini", "BeforeAgent", &env), "{}\n");
+        assert_eq!(run("antigravity", "PreInvocation", &env), "{}\n");
         assert_eq!(run("cursor-agent", "beforeSubmitPrompt", &env), "{\"continue\":true}\n");
     }
 
@@ -699,10 +707,10 @@ mod tests {
 
     #[test]
     fn a_harness_that_already_answered_never_long_polls() {
-        // gemini's stdout carries `{}` already: its PermissionRequest is fire-and-forget.
+        // antigravity's stdout carries `{}` already: its PermissionRequest is fire-and-forget.
         let (addr, rx) = mock(Box::leak(ok(DECISION).into_boxed_str()), Duration::ZERO);
-        assert_eq!(run("gemini", "PermissionRequest", &env_at(Some(&addr))), "{}\n");
-        assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().contains("\"harness\":\"gemini\""));
+        assert_eq!(run("antigravity", "PermissionRequest", &env_at(Some(&addr))), "{}\n");
+        assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().contains("\"harness\":\"antigravity\""));
     }
 
     #[test]

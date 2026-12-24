@@ -29,16 +29,16 @@
 #   (pearl th-4ad334). FLOW_HOOK_HARNESS overrides the default.
 #
 #   Other hook-capable harnesses (pearl th-b00115) pass their SmoothFlow
-#   manifest name — gemini, qwen, droid, copilot, cursor-agent — and the
+#   manifest name — antigravity, qwen, droid, copilot, cursor-agent — and the
 #   engine maps their native event names through that manifest's event_map.
 #   Their payloads differ, so the envelope reads the first of:
-#     session_id ← .session_id | .sessionId | .conversation_id
+#     session_id ← .session_id | .sessionId | .conversation_id | .conversationId
 #     cwd        ← .cwd | .workspace_roots[0] | $PWD
 #   and adds flow_id ← $SMOOTH_FLOW_ID, the flow row the engine launched the
 #   pane as, so a harness with no pre-assigned id binds without cwd guessing.
 #
 #   Harnesses that parse a hook's stdout get a no-opinion answer printed
-#   FIRST, before anything can exit early: gemini/copilot `{}`, cursor-agent
+#   FIRST, before anything can exit early: antigravity/copilot `{}`, cursor-agent
 #   `{"continue":true}` for beforeSubmitPrompt and `{}` otherwise (Cursor fails
 #   closed on empty stdout for its gate hooks, so the overlay subscribes to
 #   none of the permission gates at all).
@@ -67,7 +67,7 @@ if [ "${FLOW_HOOK_NATIVE:-1}" != 0 ] && command -v "$th_bin" >/dev/null 2>&1 \
 fi
 answered=0
 case "$harness" in
-    gemini | copilot) printf '{}\n'; answered=1 ;;
+    antigravity | copilot) printf '{}\n'; answered=1 ;;
     cursor-agent) if [ "$event" = "beforeSubmitPrompt" ]; then printf '{"continue":true}\n'; else printf '{}\n'; fi; answered=1 ;;
 esac
 command -v curl >/dev/null 2>&1 || exit 0
@@ -109,7 +109,7 @@ fi
 
 body="$(printf '%s' "$input" | jq -c --arg harness "$harness" --arg event "$event" --arg cwd "$PWD" --arg flow_id "${SMOOTH_FLOW_ID:-}" \
     '{harness: $harness, event: $event,
-      session_id: ([.session_id, .sessionId, .conversation_id] | map(select(type == "string" and . != "")) | first // ""),
+      session_id: ([.session_id, .sessionId, .conversation_id, .conversationId] | map(select(type == "string" and . != "")) | first // ""),
       cwd: ([.cwd, (.workspace_roots? | if type == "array" then .[0] else null end)] | map(select(type == "string" and . != "")) | first // $cwd),
       payload: .}
      + (if $flow_id == "" then {} else {flow_id: $flow_id} end)' 2>/dev/null)" || exit 0
