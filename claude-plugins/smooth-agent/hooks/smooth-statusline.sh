@@ -4,6 +4,10 @@
 # against the session's budget (SMOODEV-3891).
 #
 #     ⚙ fix-auth ✉3 ◔ 162k/300k 54%
+#     ◷ Claude 5h 42% 2h10m · wk 61% 3d │ Codex 5h 21% 1h · wk 22% 4d
+#
+# The second line is `th limits --statusline`: how much of each plan is used and
+# the time until it resets. This payload is also where th learns Claude Code's.
 #
 # The context segment comes from `th harness budget --statusline`: dim under
 # harness.context_suggest, yellow past it (a good time to /th-clear), red past
@@ -21,7 +25,7 @@
 # ~/.smooth/agent-sessions/<session_id> SYNCHRONOUSLY, so there is no new writer
 # here and no race — we only ever read.
 #
-# Prints with NO trailing newline (Claude Code takes the first line as-is), and
+# Prints with NO trailing newline (Claude Code shows each line as a row), and
 # exits 0 silently whenever there's nothing to say: no handle (no jq, no session
 # id, no state file) and no context size (no th). A statusline that errors is noise on every single render.
 set -uo pipefail
@@ -72,9 +76,18 @@ if [ -n "$HAVE_TH" ]; then
     [[ "$CTX" == *◔* ]] || CTX=""
 fi
 
+# Plan limits on a line of their own, so a narrow terminal cuts them and not the handle.
+LIMITS=""
+if [ -n "$HAVE_TH" ]; then
+    LIMITS="$(printf '%s' "$INPUT" | $TIMEOUT ${TIMEOUT:+1} th limits --statusline 2>/dev/null || true)"
+    LIMITS="${LIMITS%%$'\n'*}"
+    [[ "$LIMITS" == *◷* ]] || LIMITS=""
+fi
+
 OUT=""
 [ -n "$HANDLE" ] && OUT="${DIM}⚙ ${RESET}${CYAN}${HANDLE}${RESET}"
 [ -n "$UNREAD" ] && OUT="$OUT ${YELLOW}✉${UNREAD}${RESET}"
 [ -n "$CTX" ] && OUT="${OUT:+$OUT }$CTX"
+[ -n "$LIMITS" ] && OUT="${OUT:+$OUT$'\n'}$LIMITS"
 printf '%s' "$OUT"
 exit 0

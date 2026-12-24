@@ -29,6 +29,11 @@ if [[ "$1 $2" == "harness budget" ]]; then
     [ -n "${TH_FAKE_CTX:-}" ] && printf '%s' "$TH_FAKE_CTX"
     exit 0
 fi
+if [[ "$1 $2" == "limits --statusline" ]]; then
+    cat >/dev/null
+    [ -n "${TH_FAKE_LIMITS:-}" ] && printf '%s' "$TH_FAKE_LIMITS"
+    exit 0
+fi
 [[ "$1 $2" == "msg unread-count" ]] || exit 1
 echo "${TH_FAKE_UNREAD:-0}"
 EOF
@@ -66,6 +71,11 @@ TH_FAKE_CTX=$'\033[33m◔ 162k/300k 54%\033[0m' check 'context segment appended'
 TH_FAKE_UNREAD=2 TH_FAKE_CTX='◔ 9k/300k 3%' check 'handle, mail, context' '⚙ fix-auth ✉2 ◔ 9k/300k 3%' "$(payload sess-1)" "$LINE"
 TH_FAKE_CTX='◔ 162k/300k 54%' check 'context without a handle' '◔ 162k/300k 54%' "$(payload sess-missing)" "$LINE"
 TH_FAKE_CTX='error: junk' check 'non-segment output is dropped' '⚙ fix-auth' "$(payload sess-1)" "$LINE"
+
+# Plan limits get their own row, and stand alone too.
+TH_FAKE_LIMITS='◷ Claude 5h 42% 2h' check 'limits on a second row' $'⚙ fix-auth\n◷ Claude 5h 42% 2h' "$(payload sess-1)" "$LINE"
+TH_FAKE_LIMITS='◷ Claude 5h 42% 2h' check 'limits without a handle' '◷ Claude 5h 42% 2h' "$(payload sess-missing)" "$LINE"
+TH_FAKE_LIMITS='error: unrecognized subcommand' check 'an older th shows no limits' '⚙ fix-auth' "$(payload sess-1)" "$LINE"
 
 # No trailing newline — Claude Code renders the raw bytes.
 raw=$(run "$(payload sess-1)" "$LINE"; printf X)
