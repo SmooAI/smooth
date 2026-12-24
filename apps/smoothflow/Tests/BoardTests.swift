@@ -59,7 +59,7 @@ final class BoardTests: XCTestCase {
     }
 
     func testAKeyIsLeftOutOfATitleUnlessItIsAllThereIs() {
-        XCTAssertEqual(["SMOODEV-12: Fix the login", "Fix: the login", "SMOODEV-12:"].map(Project.short), ["Fix the login", "Fix: the login", "SMOODEV-12:"])
+        XCTAssertEqual(["SMOODEV-12: Fix the login", "Fix: the login", "SMOODEV-12:"].map(WorkName.of), ["Fix the login", "Fix: the login", "SMOODEV-12:"])
     }
 
     func testAPlaceSurvivesThePagesAddress() {

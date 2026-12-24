@@ -47,7 +47,7 @@ enum CommandPalette {
     static func board(_ board: Board?) -> [PaletteItem] {
         guard let board else { return [] }
         let projects = board.projects.map { p in
-            PaletteItem(target: .board(p.place), title: p.title, detail: "Project · \(p.card.isDone ? "finished" : p.crew.isEmpty ? "nobody on it" : p.crew.count == 1 ? "1 agent" : "\(p.crew.count) agents")",
+            PaletteItem(target: .board(p.place), title: p.title, detail: "Project \(p.card.id) · \(p.card.isDone ? "finished" : p.crew.isEmpty ? "nobody on it" : p.crew.count == 1 ? "1 agent" : "\(p.crew.count) agents")",
                         glyph: p.needsYou ? .ask : p.isWorking ? .on : .quiet)
         }
         let agents = board.agents.map { a in
@@ -58,7 +58,7 @@ enum CommandPalette {
 
     static func sessions(_ sessions: [Session]) -> [PaletteItem] {
         sessions.map { s in
-            PaletteItem(target: .session(s.id), title: s.label, detail: [s.project, Theme.stateLabel(s)].filter { !$0.isEmpty }.joined(separator: " · "), session: s)
+            PaletteItem(target: .session(s.id), title: s.tabTitle, detail: [s.project, Theme.stateLabel(s), s.pearlId ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), session: s)
         }
     }
 

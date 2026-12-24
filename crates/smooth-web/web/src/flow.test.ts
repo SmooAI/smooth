@@ -16,6 +16,7 @@ import {
     runsOn,
     samePlace,
     sameTeam,
+    references,
     short,
     stateOf,
     timeline,
@@ -122,7 +123,23 @@ test('messages and events are told in the order they happened', () => {
 });
 
 test('a ticket key is left out of a title, unless it is all there is', () => {
-    assert.deepEqual(['SMOODEV-12: Fix the login', 'Fix: the login', 'SMOODEV-12:'].map(short), ['Fix the login', 'Fix: the login', 'SMOODEV-12:']);
+    const names = {
+        'SMOODEV-12: Fix the login': 'Fix the login',
+        'SMOODEV-4300, SMOODEV-4301: Web app': 'Web app',
+        'SMOODEV-1: th-aa788a: Panes': 'Panes',
+        'th-d3e842 pearls → sqlite': 'pearls → sqlite',
+        'th-d3e842 · A': 'A',
+        'th-d3e842-pearls': 'pearls',
+        'SMOODEV-12-fix-login': 'fix-login',
+        'Fix: the login': 'Fix: the login',
+        'UTF-8 in the parser': 'UTF-8 in the parser',
+        'SMOODEV-12:': 'SMOODEV-12:',
+        'th-d3e842': 'th-d3e842',
+        'th-cache is slow': 'th-cache is slow',
+    };
+    for (const [title, name] of Object.entries(names)) assert.equal(short(title), name, title);
+    const card = (title: string) => ({ id: 'th-1', title }) as Card;
+    assert.deepEqual([references(card('SMOODEV-12: Fix')), references(card('Fix'))], ['SMOODEV-12 · th-1', 'th-1']);
 });
 
 test('the address keeps the place', () => {

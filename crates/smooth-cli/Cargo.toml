@@ -27,6 +27,7 @@ ratatui.workspace = true
 crossterm.workspace = true
 smooth-code.workspace = true
 smooth-diver.workspace = true
+smooth-flow-client.workspace = true
 smooth-pearls.workspace = true
 smooth-operator.workspace = true
 # th-1665ed: `th doctor --setup-imessage` reports readiness using the SAME

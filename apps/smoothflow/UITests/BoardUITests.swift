@@ -10,15 +10,15 @@ final class BoardUITests: FlowUITestCase {
         XCTAssertTrue(element("board.project.th-login1").waitForExistence(timeout: 15), "the project is in the sidebar; tree: \(dump())")
     }
 
-    private func element(_ id: String) -> XCUIElement { app.windows["SmoothFlow"].descendants(matching: .any).matching(identifier: id).firstMatch }
+    private func element(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
 
     /// The mock's page says where it is. A web view has no identifier of its own.
     private func isPage(_ place: String) -> Bool {
-        app.windows["SmoothFlow"].staticTexts.allElementsBoundByIndex.contains { (($0.value as? String) ?? "").contains(place) || $0.label.contains(place) }
+        app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", place, place)).firstMatch.exists
     }
 
     private var headers: [String] {
-        app.windows["SmoothFlow"].descendants(matching: .any).matching(identifier: "pane.header").allElementsBoundByIndex
+        app.staticTexts.matching(identifier: "pane.header").allElementsBoundByIndex
             .map { ($0.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? $0.label }
     }
 
@@ -46,6 +46,18 @@ final class BoardUITests: FlowUITestCase {
         XCTAssertTrue(waitUntil { self.headers.count == 3 }, "opening the project brings it back: \(headers)")
     }
 
+    func testAProjectIsRenamedWhereItIsListed() {
+        element("board.project.th-login1").rightClick()
+        app.menuItems["Rename…"].click()
+        let field = app.textFields["sidebar.rename.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), dump())
+        field.click()
+        app.typeKey("a", modifierFlags: .command)
+        field.typeText("Quick login")
+        app.buttons["Rename"].firstMatch.click()
+        XCTAssertTrue(waitUntil { self.app.staticTexts["Quick login"].exists || self.element("board.project.th-login1").label.contains("Quick login") }, dump())
+    }
+
     func testZoomIsOneAgentOrTheTeam() {
         element("board.project.th-login1").click()
         XCTAssertTrue(waitUntil { self.headers.count == 3 }, "\(headers)")
@@ -59,7 +71,7 @@ final class BoardUITests: FlowUITestCase {
         app.typeKey("0", modifierFlags: .command)
         XCTAssertTrue(waitUntil { self.isPage("in=page") }, dump())
         element("board.agent.ivy").click()
-        XCTAssertTrue(waitUntil { self.element("pane.note").exists }, "ivy has no terminal here; tree: \(dump())")
+        XCTAssertTrue(waitUntil { self.app.staticTexts["pane.note"].exists }, "ivy has no terminal here; tree: \(dump())")
         app.staticTexts["sidebar.title.fs-1b8e05bb"].click()
         XCTAssertTrue(waitUntil { self.label("pane.header").contains("th-1b8e05") }, "the session is back: \(headers)")
         XCTAssertTrue(app.textFields["steer.field"].exists)

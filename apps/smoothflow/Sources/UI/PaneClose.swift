@@ -72,7 +72,7 @@ enum PaneClose {
         guard confirmEnabled, !shownElsewhere, let session, session.isLive, hasRunningProcess(session) else {
             return PaneCloseDecision(scope: scope, prompt: nil)
         }
-        let name = session.pearlId ?? (session.title.isEmpty ? session.id : session.title)
+        let name = session.title.isEmpty && session.pearlId == nil ? session.id : session.tabTitle
         let label = harnessLabel.isEmpty ? session.kind : harnessLabel
         let title: String
         switch scope {

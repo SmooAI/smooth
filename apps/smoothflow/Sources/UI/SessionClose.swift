@@ -53,10 +53,10 @@ enum SessionClose {
         let own = hasOwnWorktree(s)
         let dirty = h?.handoff?.dirty?.count ?? 0
         let branch = s.branch ?? h?.handoff?.branch
-        let pearlTitle = h?.pearl?.title
+        let pearlTitle = (h?.pearl?.title).map(WorkName.of)
 
         return Plan(
-            title: "Close \(s.label)",
+            title: "Close \(s.tabTitle)",
             isLive: live,
             liveWarning: live
                 ? "This session is still running — closing kills it first. The agent stops mid-turn; its scrollback stays until you quit."

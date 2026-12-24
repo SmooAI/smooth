@@ -188,6 +188,7 @@ const cardOf = (id, o) => ({
     total: 0,
     ...o,
 });
+let projectTitle = 'SMOODEV-1: Faster login';
 function board() {
     const [ada, bob, eve] = crew;
     const root = `${HOME}/dev/smooai/smooth`;
@@ -201,7 +202,7 @@ function board() {
                 project: 'smooth',
                 more: {},
                 cards: [
-                    cardOf('th-login1', { kind: 'project', title: 'SMOODEV-1: Faster login', who: ada, helpers: ['eve'].filter(() => eve.is_live), total: 1 }),
+                    cardOf('th-login1', { kind: 'project', title: projectTitle, who: ada, helpers: ['eve'].filter(() => eve.is_live), total: 1 }),
                     cardOf('th-cache1', { title: 'Cache the keys', who: bob, project: 'th-login1', lane: 'needs-you' }),
                 ],
             },
@@ -607,6 +608,16 @@ const server = http.createServer((req, res) => {
     };
     let m;
     if (url.pathname === '/api/board') return json(200, board());
+    if (url.pathname === '/api/board/rename') {
+        let raw = '';
+        req.on('data', (chunk) => (raw += chunk));
+        req.on('end', () => {
+            const { name } = JSON.parse(raw);
+            projectTitle = `SMOODEV-1: ${name}`;
+            json(200, { note: `renamed it to ${name}` });
+        });
+        return;
+    }
     if (url.pathname === '/flow') {
         res.writeHead(200, { 'content-type': 'text/html' });
         return res.end(

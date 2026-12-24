@@ -18,10 +18,12 @@ import {
     plural,
     projects,
     runsOn,
+    references,
     short,
     stateOf,
     tasksDone,
     timeline,
+    type Card,
     type Job,
     type Overview,
     type Place,
@@ -283,7 +285,7 @@ function Question({ ask, act, go }: { ask: Job; act: Act; go?: (p: Place) => voi
     return (
         <section className="q">
             <small>
-                <Glyph is="ask" /> {go && about ? `${about.title} · ` : ''}
+                <Glyph is="ask" /> {go && about ? `${short(about.title)} · ` : ''}
                 {who.name} asks
             </small>
             {who.question ? (
@@ -489,6 +491,38 @@ function Composer(props: {
     );
 }
 
+/** What a project is called. A click changes it. */
+function Name({ card, rename }: { card: Card; rename: (name: string) => Promise<boolean> }) {
+    const [typed, setTyped] = useState<string | null>(null);
+    const name = short(card.title);
+    if (typed === null)
+        return (
+            <h1>
+                <button className="name" title="Rename" onClick={() => setTyped(name)}>
+                    {name}
+                </button>
+            </h1>
+        );
+    const save = async () => {
+        if (!typed.trim() || typed.trim() === name || (await rename(typed.trim()))) setTyped(null);
+    };
+    return (
+        <input
+            className="name"
+            aria-label="Name of the project"
+            autoFocus
+            value={typed}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => {
+                if (isSend(e)) void save();
+                if (e.key === 'Escape') setTyped(null);
+            }}
+            onBlur={() => setTyped(null)}
+        />
+    );
+}
+
 function ProjectPage({ project, overview, waiting, act }: { project: Project; overview: Overview; waiting: Job[]; act: Act }) {
     const { repo, card, crew } = project;
     const [view, setView] = useState<View>('Chat');
@@ -505,9 +539,9 @@ function ProjectPage({ project, overview, waiting, act }: { project: Project; ov
         <>
             <div className="head">
                 <div>
-                    <h1>{card.title}</h1>
+                    <Name card={card} rename={(name) => tell('/rename', { root: repo.root, id: card.id, name })} />
                     <small>
-                        {repo.project} · {tasksDone(card)}
+                        {references(card)} · {repo.project} · {tasksDone(card)}
                         {isDone(card) ? ' · finished' : lead ? ` · led by ${lead.name}` : ' · nobody is on it'}
                     </small>
                 </div>
@@ -611,7 +645,9 @@ function Tasks({ project, story, harnesses, act }: Inside) {
     return tasks.map((t) => (
         <div className={`task ${t.state}`} key={t.id}>
             <Glyph is={t.state} />
-            <span className="t">{t.title}</span>
+            <span className="t" title={`${t.title} · ${t.id}`}>
+                {short(t.title)}
+            </span>
             <small>
                 {t.is_done ? (
                     'Done'

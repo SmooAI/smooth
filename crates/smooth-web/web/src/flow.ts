@@ -257,8 +257,24 @@ export const GLYPH: Record<State, string> = { ask: '◆', on: '●', wait: '○'
 
 export const stateOf = (w: Who | null | undefined): State => (!live(w ?? null) ? 'wait' : w!.needs_you ? 'ask' : 'on');
 
-/** "SMOODEV-12: Fix the login" is about the login; the key would fill a narrow list. */
-export const short = (title: string) => title.replace(/^[A-Z][A-Z0-9]+-\d+:\s*/, '') || title;
+const KEY = '(?:th-[0-9a-fA-F]{6,}|[A-Z][A-Z0-9]*-\\d+)';
+const IN_TITLE = new RegExp(`^(?:(?:${KEY},\\s*)*(?:${KEY}:|th-[0-9a-fA-F]{6,}(?:-|(?=\\s)))[\\s·]*)+(?=[^\\s·])`);
+const IN_BRANCH = new RegExp(`^(?:(?:${KEY},)*${KEY}[:-]·*)+(?=[^·])`);
+
+/** The pearl ids and issue keys a title starts with, and what the work is. As `split_reference` in smooth-flow-client. */
+export const split = (title: string) => {
+    const key = title.match(/\s/.test(title) ? IN_TITLE : IN_BRANCH)?.[0] ?? '';
+    return { key, name: title.slice(key.length) };
+};
+
+/** "SMOODEV-12: Fix the login" is about the login. The key is a detail, shown where the project is open. */
+export const short = (title: string) => split(title).name;
+
+/** What to look a card up by elsewhere: its issue key, if it has one, and its id. */
+export const references = (c: Card) => {
+    const key = split(c.title).key.replace(/[\s:·-]+$/, '');
+    return key && key !== c.id ? `${key} · ${c.id}` : c.id;
+};
 
 export const tasksDone = (c: Card) => (c.total ? `${c.done} of ${plural(c.total, 'task')}` : 'No tasks yet');
 

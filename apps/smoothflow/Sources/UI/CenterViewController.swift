@@ -458,8 +458,14 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// the focused pane's session, so this is the tab's name. Beeps on an
     /// empty pane.
     func renameTab() {
-        guard let t = activeTab, let s = focusedPaneSession else { NSSound.beep(); return }
         guard !renamer.isShown else { return }
+        if let board = activeTab?.board, page == nil, case .project = board.place {
+            renamer.show(current: board.title, over: tabBar.cell(at: activeTabIndex) ?? view) { [weak self] name in
+                if let name { Task { await self?.app.board.rename(board.place, to: name) } }
+            }
+            return
+        }
+        guard let t = activeTab, let s = focusedPaneSession else { NSSound.beep(); return }
         let anchor = tabBar.cell(at: activeTabIndex) ?? treeView.pane(t.focused).headerView
         renamer.show(current: s.tabTitle(home: app.store.home), over: anchor) { [weak self] name in
             self?.app.rename(s.id, to: name)
@@ -1009,7 +1015,7 @@ final class SessionPane: NSView {
     }
 
     func setHeader(_ s: Session, kindLabel: String) {
-        header.stringValue = "\(s.tabTitle) · \(kindLabel) · \(Theme.stateLabel(s))"
+        header.stringValue = [s.tabTitle, kindLabel, Theme.stateLabel(s), s.pearlId ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         dot.layer?.backgroundColor = NSColor(Theme.dot(for: s)).cgColor
     }
 

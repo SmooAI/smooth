@@ -67,7 +67,7 @@ final class PaneCloseTests: XCTestCase {
         let prompt = try XCTUnwrap(d.prompt)
         XCTAssertEqual(prompt.title, "Close this pane?")
         XCTAssertTrue(prompt.message.contains("Claude Code"), prompt.message)
-        XCTAssertTrue(prompt.message.contains("th-27baa4"), prompt.message)
+        XCTAssertTrue(prompt.message.contains("a title"), prompt.message)
         XCTAssertTrue(prompt.message.contains("still working"), prompt.message)
         XCTAssertTrue(prompt.message.contains("kills the process"), prompt.message)
         XCTAssertTrue(prompt.message.contains("loses the work in flight"), prompt.message)
@@ -104,7 +104,7 @@ final class PaneCloseTests: XCTestCase {
         }
     }
 
-    func testFallsBackToTheTitleThenTheIdWhenThereIsNoPearl() throws {
+    func testNamesTheWorkElseTheSessionId() throws {
         let titled = try XCTUnwrap(PaneClose.decide(session: session("codex", .working, pearl: nil, title: "refactor the parser"),
                                                    harnessLabel: "Codex", scope: .pane).prompt)
         XCTAssertTrue(titled.message.contains("refactor the parser"), titled.message)
@@ -155,7 +155,7 @@ final class PaneCloseKeymapTests: XCTestCase {
 
     /// th-96fcb7: a tab never reads "/" or a whole path.
     func testTabTitleNamesTheSessionNotItsPath() {
-        XCTAssertEqual(Session(id: "a", kind: "claude", title: "fix the parser", pearlId: "th-1", state: .idle).tabTitle, "th-1", "the pearl wins")
+        XCTAssertEqual(Session(id: "a", kind: "claude", title: "fix the parser", pearlId: "th-1", state: .idle).tabTitle, "fix the parser", "the work, not its pearl")
         XCTAssertEqual(Session(id: "b", kind: "claude", title: "fix the parser", pearlId: " ", state: .idle).tabTitle, "fix the parser", "a blank pearl is none")
         XCTAssertEqual(Session(id: "c", kind: "shell", title: "~/dev/smooai/smooai", pearlId: nil, state: .idle).tabTitle, "smooai", "a path title → its folder")
         XCTAssertEqual(Session(id: "d", kind: "shell", title: "/", pearlId: nil, state: .idle).tabTitle, "/")

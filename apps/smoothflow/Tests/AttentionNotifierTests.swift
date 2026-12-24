@@ -9,7 +9,7 @@ final class AttentionNotifierTests: XCTestCase {
 
     func testPermissionMapsToActionableCategory() {
         let n = AttentionNotifier.notification(for: session(.permission, detail: "git push"), settings: NotifySettings())
-        XCTAssertEqual(n?.title, "th-1 needs approval")
+        XCTAssertEqual(n?.title, "labels column needs approval")
         XCTAssertEqual(n?.body, "git push")
         XCTAssertEqual(n?.category, AttentionNotifier.categoryPermission)
         XCTAssertEqual(n?.sessionId, "fs-1")
@@ -29,7 +29,7 @@ final class AttentionNotifierTests: XCTestCase {
 
     func testUsageLimitMentionsResumeTime() {
         let n = AttentionNotifier.notification(for: session(.usageLimit, state: .limited, resumeAt: "2026-09-07T16:00:00Z"), settings: NotifySettings())
-        XCTAssertEqual(n?.title, "th-1 hit the usage limit")
+        XCTAssertEqual(n?.title, "labels column hit the usage limit")
         XCTAssertTrue(n?.body.contains("resumes") == true, n?.body ?? "")
         XCTAssertEqual(n?.category, AttentionNotifier.categoryGeneric)
     }
@@ -41,10 +41,10 @@ final class AttentionNotifierTests: XCTestCase {
 
     func testFinishedAndDead() {
         let done = AttentionNotifier.notification(for: session(nil, state: .done), settings: NotifySettings())
-        XCTAssertEqual(done?.title, "th-1 finished")
+        XCTAssertEqual(done?.title, "labels column finished")
         var dead = session(nil, state: .dead)
         dead.exitCode = 137
-        XCTAssertEqual(AttentionNotifier.notification(for: dead, settings: NotifySettings())?.title, "th-1 died (exit 137)")
+        XCTAssertEqual(AttentionNotifier.notification(for: dead, settings: NotifySettings())?.title, "labels column died (exit 137)")
         var off = NotifySettings()
         off.finished = false
         XCTAssertNil(AttentionNotifier.notification(for: dead, settings: off))

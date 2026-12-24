@@ -1179,7 +1179,7 @@ mod tests {
         c.apply(Event::Frame(Inbound::Removed("fs-1".into())));
         assert!(c.sessions.is_empty() && c.order.is_empty(), "the row leaves the fleet");
         assert_eq!(c.surfaces.focused_session(), None);
-        assert_eq!(c.notice.as_deref(), Some("Closed out th-1."), "titled like its tab (the pearl)");
+        assert_eq!(c.notice.as_deref(), Some("Closed out fix it."), "titled like its tab");
         assert!(c.dialog.is_none());
     }
 

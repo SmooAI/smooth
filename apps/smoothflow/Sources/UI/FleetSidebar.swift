@@ -4,12 +4,14 @@ import SwiftUI
 struct FleetSidebar: View {
     @ObservedObject var store: FlowStore
     @ObservedObject var app: AppController
+    @State private var renaming: Renaming?
+    @State private var typed = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             List(selection: Binding(get: { app.shown == .session ? store.focusedId : nil }, set: { if let id = $0 { app.focus(id) } })) {
-                BoardSidebar(store: app.board, app: app)
+                BoardSidebar(store: app.board, app: app) { typed = $0.name; renaming = $0 }
                 ForEach(store.grouped, id: \.project) { group in
                     Section(group.project) {
                         ForEach(group.sessions) { s in
@@ -22,6 +24,13 @@ struct FleetSidebar: View {
             footer
         }
         .frame(minWidth: 220)
+        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { r in
+            TextField("Name", text: $typed).accessibilityIdentifier("sidebar.rename.field")
+            Button("Rename") { r.commit(TabRename.requested(typed)) }
+            Button("Cancel", role: .cancel) {}
+        } message: { r in
+            if let hint = r.hint { Text(hint) }
+        }
     }
 
     private var header: some View {
@@ -68,14 +77,14 @@ struct FleetSidebar: View {
         HStack(spacing: 8) {
             StateDot(session: s)
             VStack(alignment: .leading, spacing: 1) {
-                Text(s.label).lineLimit(1).accessibilityIdentifier("sidebar.title.\(s.id)")
+                Text(s.tabTitle(home: store.home)).lineLimit(1).help(s.title).accessibilityIdentifier("sidebar.title.\(s.id)")
                 HStack(spacing: 6) {
                     Text(Theme.stateLabel(s) + (s.state == .done && app.handoffs[s.id]?.pr?.number != nil ? " · PR #\(app.handoffs[s.id]!.pr!.number!)" : ""))
                         .font(.caption).foregroundStyle(s.needsYou ? Color(Theme.amber) : Color(Theme.muted))
                         .fixedSize()
                         .accessibilityIdentifier("sidebar.state.\(s.id)")
-                    if let branch = CenterTabGate.usableBranch(s.branch) {
-                        Text(branch).font(Theme.mono(.caption2)).foregroundStyle(Color(Theme.faint)).lineLimit(1).truncationMode(.middle)
+                    if !s.reference.isEmpty {
+                        Text(s.reference).font(Theme.mono(.caption2)).foregroundStyle(Color(Theme.faint)).lineLimit(1).truncationMode(.middle)
                             .accessibilityIdentifier("sidebar.branch.\(s.id)")
                     }
                 }
@@ -115,6 +124,10 @@ struct FleetSidebar: View {
         // Right-click was the only gesture that did nothing here.
         .contextMenu {
             Button("Open") { app.focus(s.id) }
+            Button("Rename…") {
+                typed = s.tabTitle(home: store.home)
+                renaming = Renaming(name: typed, hint: "Leave it empty for the automatic name.") { app.rename(s.id, to: $0) }
+            }.accessibilityIdentifier("sidebar.rename.\(s.id)")
             if s.isLive {
                 Button(s.remote == nil ? "Kill & Resume" : "Reconnect") { app.kill(s, resume: true) }
                 Button("Kill") { app.kill(s, resume: false) }

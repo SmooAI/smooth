@@ -203,7 +203,7 @@ final class FlowFrameTests: XCTestCase {
     }
 
     /// SMOODEV-4127: `title_pinned` decodes (absent ⇒ false), and a given name
-    /// beats the pearl; a shell's live title beats it too.
+    /// beats everything; a shell's live title beats it too.
     func testTitlePinnedAndShellNames() throws {
         let data = Data(#"{"id":"fs-1","kind":"claude","title":"deploys","pearl_id":"th-1","state":"idle","title_pinned":true}"#.utf8)
         let pinned = try JSONDecoder().decode(Session.self, from: data)
@@ -212,7 +212,7 @@ final class FlowFrameTests: XCTestCase {
         let old = try JSONDecoder().decode(Session.self, from: Data(#"{"id":"fs-1","title":"x"}"#.utf8))
         XCTAssertFalse(old.titlePinned)
         XCTAssertEqual(Session(id: "a", kind: "shell", title: "cargo", pearlId: "th-1").tabTitle(home: "/Users/me"), "cargo")
-        XCTAssertEqual(Session(id: "a", kind: "claude", title: "fix it", pearlId: "th-1").tabTitle(home: "/Users/me"), "th-1")
+        XCTAssertEqual(Session(id: "a", kind: "claude", title: "fix it", pearlId: "th-1").tabTitle(home: "/Users/me"), "fix it")
     }
 
     /// th-883ce9: `flow.close {id, close_pearl, remove_worktree, force}` — the

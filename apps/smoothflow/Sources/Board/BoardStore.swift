@@ -48,6 +48,24 @@ final class BoardStore: ObservableObject {
         }
     }
 
+    /// Give a project another name. `th` keeps the issue key the old one starts with.
+    func rename(_ place: BoardPlace, to name: String) async {
+        guard case let .project(root, id) = place, let address = address() else { return }
+        var req = URLRequest(url: address.httpBase.appendingPathComponent("api/board/rename"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let t = address.token { req.setValue(t, forHTTPHeaderField: "X-Smooth-Token") }
+        req.httpBody = try? JSONEncoder().encode(["root": root, "id": id, "name": name])
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status != 200 { return set(problem: Self.explain(status: status, body: data)) }
+            await refresh()
+        } catch {
+            set(problem: "Can't rename it: \(error.localizedDescription)")
+        }
+    }
+
     private func set(problem said: String?) {
         if problem != said { problem = said }
     }

@@ -672,6 +672,11 @@ any app chord that still reaches it back to the app
 - **Shell tabs** are named live by the engine: by the program running in
   them, else by their folder.
 - **Agent tabs** keep their pearl id or title.
+- **Names** start with what the work is. The pearl id and issue key are details: in
+  the pane header, under the row in the sidebar, in the pearl rail and in the
+  palette. Rename… is also in the context menu of a project or session. Renaming
+  a project keeps the issue key its title starts with, because Jira sync finds
+  the ticket by it.
 - **Renaming.** ⌘⇧R (Tabs ▸ Rename Tab…) opens a small field over the tab, or
   over the pane header when the tab strip is hidden. Return renames, Esc
   cancels, and an empty name goes back to the automatic one.

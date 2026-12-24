@@ -238,6 +238,24 @@
 .flow .head > div:first-child {
     flex: 1 1 220px;
 }
+.flow .head button.name {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: text;
+}
+.flow .head button.name:hover {
+    text-decoration: underline dotted;
+    text-underline-offset: 4px;
+}
+.flow .head input.name {
+    width: 100%;
+    padding: 4px 8px;
+    font-weight: 600;
+}
 .flow .seg {
     display: flex;
     gap: 2px;

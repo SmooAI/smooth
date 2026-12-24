@@ -161,6 +161,7 @@ pub fn board_router(state: BoardState) -> Router {
         .route("/api/board/send", post(send))
         .route("/api/board/start", post(start))
         .route("/api/board/create", post(create))
+        .route("/api/board/rename", post(rename))
         .route("/api/board/teams", get(teams))
         .route("/api/board/team", post(team))
         .route("/api/board/template", post(template))
@@ -248,6 +249,17 @@ async fn create(State(st): State<BoardState>, Json(b): Json<CreateBody>) -> Resu
     let made = st.run(Some(&BoardState::folder(&b.root)?), &args).await?;
     *st.overview.lock().await = None;
     Ok(Json(made))
+}
+
+#[derive(Deserialize)]
+struct RenameBody {
+    root: String,
+    id: String,
+    name: String,
+}
+
+async fn rename(State(st): State<BoardState>, Json(b): Json<RenameBody>) -> Result<Json<Value>, Failure> {
+    st.act(&b.root, &["rename", "--", &b.id, &b.name]).await
 }
 
 #[derive(Deserialize)]
@@ -418,6 +430,7 @@ mod tests {
             ("POST", "/api/board/send"),
             ("POST", "/api/board/start"),
             ("POST", "/api/board/create"),
+            ("POST", "/api/board/rename"),
             ("GET", "/api/board/teams?root=x"),
             ("POST", "/api/board/team"),
             ("POST", "/api/board/template"),
@@ -450,6 +463,7 @@ mod tests {
                 "create --about= --team={lead:1} -- T",
             ),
             ("create", json!({ "root": root, "title": "T" }), "create --about= -- T"),
+            ("rename", json!({ "root": root, "id": "th-1", "name": "-x y" }), "rename -- th-1 -x y"),
             ("team", json!({ "root": root, "id": "th-1", "team": team }), "team -- th-1 {lead:1}"),
             ("template", json!({ "root": root, "name": "Mine", "team": team }), "template -- Mine {lead:1}"),
             ("template", json!({ "root": root, "name": "Mine" }), "template -- Mine"),

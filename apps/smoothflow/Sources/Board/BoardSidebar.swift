@@ -5,6 +5,7 @@ import SwiftUI
 struct BoardSidebar: View {
     @ObservedObject var store: BoardStore
     @ObservedObject var app: AppController
+    var rename: (Renaming) -> Void
     @State private var showsAll = false
     @AppStorage("sidebar.alone") private var showsAlone = true
 
@@ -21,9 +22,12 @@ struct BoardSidebar: View {
             ForEach(listed) { p in
                 row(id: "project.\(p.card.id)", isOn: app.shown == .team(p.place)) { app.open(p.place) } label: {
                     Glyph(p.needsYou ? .ask : p.isWorking ? .on : .quiet)
-                    Text(p.title).fontWeight(.medium).lineLimit(1).help(p.title)
+                    Text(p.title).fontWeight(.medium).lineLimit(1).help("\(p.card.title) · \(p.card.id)")
                     Spacer()
                     if p.crew.count > 1 { Text("\(p.crew.count)").font(.caption).foregroundStyle(Color(Theme.muted)) }
+                }
+                .contextMenu {
+                    Button("Rename…") { rename(Renaming(name: p.title) { name in if let name { Task { await store.rename(p.place, to: name) } } }) }
                 }
                 ForEach(p.crew) { a in agent(a, note: a.name == p.lead ? "leads" : a.ago).padding(.leading, 16) }
             }

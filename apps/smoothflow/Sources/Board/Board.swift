@@ -95,7 +95,7 @@ struct Project: Equatable, Identifiable, Sendable {
 
     var place: BoardPlace { .project(root: root, id: card.id) }
     var id: BoardPlace { place }
-    var title: String { Self.short(card.title) }
+    var title: String { WorkName.of(card.title) }
     var lead: String? { card.who?.name }
     var isWorking: Bool { crew.contains(where: \.isWorking) }
 
@@ -108,13 +108,6 @@ struct Project: Equatable, Identifiable, Sendable {
     }
 
     var needsYou: Bool { crew.contains(where: \.needsYou) }
-
-    /// "SMOODEV-12: Fix the login" is about the login; the key would fill a
-    /// narrow list. Kept when it is all there is.
-    static func short(_ title: String) -> String {
-        guard let r = title.range(of: #"^[A-Z][A-Z0-9]*-\d+:\s*"#, options: .regularExpression), r.upperBound < title.endIndex else { return title }
-        return String(title[r.upperBound...])
-    }
 }
 
 /// What a board tab is about.
