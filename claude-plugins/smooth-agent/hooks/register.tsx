@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code';
 import type { EngineInterface as Engine, Register } from 'claude-code';
 
-import type { Agent, Message } from '../types';
+import type { Agent, Limits, Message } from '../types';
 
 const PANE = 'smooth-agents';
 const agents = atom({ plugin: 'smooth-agent', key: 'agents' } as const, [], { shape: 'agents-4' });
@@ -18,6 +18,17 @@ const query = atom({ plugin: 'smooth-agent', key: 'query' } as const, '');
 const note = atom({ plugin: 'smooth-agent', key: 'note' } as const, '');
 const isOpen = atom({ plugin: 'smooth-agent', key: 'isOpen' } as const, false);
 const isAll = atom({ plugin: 'smooth-agent', key: 'isAll' } as const, false);
+const limits = atom({ plugin: 'smooth-agent', key: 'limits' } as const, [], { shape: 'limits-1' });
+const isLimits = atom({ plugin: 'smooth-agent', key: 'isLimits' } as const, false);
+
+// Quiet on failure: an older `th` has no `limits`, and the agents still matter.
+async function refreshLimits($: Engine, ...flags: string[]) {
+    const env = await $.process.hookEnv();
+    const ran = await $.process.run(['th', 'limits', '--json', ...flags], { env }).catch(() => undefined);
+    if (ran?.exitCode !== 0) return;
+    const rows: Limits[] = JSON.parse(ran.stdout);
+    if (JSON.stringify(await read($, limits)) !== JSON.stringify(rows)) await update($, limits, () => rows);
+}
 
 async function refresh($: Engine, ...flags: string[]) {
     const env = await $.process.hookEnv();
@@ -61,6 +72,7 @@ async function summarize($: Engine) {
 
 const OPEN_MS = 4_000;
 const CLOSED_TICKS = 5;
+const LIMIT_TICKS = 8;
 let ticks = 0;
 
 async function tick($: Engine) {
@@ -68,6 +80,7 @@ async function tick($: Engine) {
     // Closed, only the line above the prompt is showing.
     if (!open && ++ticks % CLOSED_TICKS !== 0) return;
     await refresh($);
+    if (open && ++ticks % LIMIT_TICKS === 0) await refreshLimits($);
     if (open) await summarize($);
 }
 
@@ -86,6 +99,7 @@ async function show($: Engine, name: string) {
     await update($, isOpen, () => true);
     await $.ui.open({ id: PANE, title: 'Agents', focus: true, closeOnEscape: true, rows: 22, columns: 64 });
     await refresh($);
+    void refreshLimits($);
     // `th` asks its own model first; Haiku then covers what it could not.
     void refresh($, '--summarize');
 }
@@ -220,6 +234,47 @@ export const register: Register = (on) => {
             );
         }
 
+        const plans = await read($, limits);
+        const isFull = await read($, isLimits);
+        const shade = (used: number) => (used >= 90 ? 'error' : used >= 70 ? 'warning' : 'success');
+        const usage = (
+            <Box flexDirection="column" marginTop={1}>
+                <Box justifyContent="space-between" width={width}>
+                    <Button key="limits" plain bold label={`${isFull ? '▾' : '▸'} Limits`} onPress={() => update($, isLimits, (v) => !v)} />
+                    {isFull && <Button key="limits-refresh" plain dimColor label="refresh" onPress={() => refreshLimits($, '--refresh')} />}
+                </Box>
+                {plans.map((p) => (
+                    <Box key={`limits-${p.harness}`} flexDirection="column">
+                        {!isFull && p.windows.length > 0 && (
+                            <Text wrap="truncate">
+                                {p.label}
+                                {p.windows.map((w) => (
+                                    <Text>
+                                        <Text dimColor>{` · ${w.group === '' ? '' : `${w.group} `}${w.name} `}</Text>
+                                        <Text color={shade(w.used_percent)}>{`${w.used_percent}%`}</Text>
+                                    </Text>
+                                ))}
+                            </Text>
+                        )}
+                        {isFull && (
+                            <Text wrap="truncate">
+                                <Text bold>{p.label}</Text>
+                                <Text dimColor>{p.note === '' ? `  ${p.ago}` : `  ${p.note}`}</Text>
+                            </Text>
+                        )}
+                        {isFull &&
+                            p.windows.map((w) => (
+                                <Text wrap="truncate">
+                                    {`  ${w.group === '' ? '' : `${w.group} `}${w.name} `}
+                                    <Text color={shade(w.used_percent)}>{`${w.used_percent}%`}</Text>
+                                    <Text dimColor>{`  ${w.resets}`}</Text>
+                                </Text>
+                            ))}
+                    </Box>
+                ))}
+            </Box>
+        );
+
         const typed = await read($, query);
         const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
         const hits = list.filter((a) => words.every((w) => `${a.title} ${a.name} ${a.place} ${a.harness} ${a.summary}`.toLowerCase().includes(w)));
@@ -264,6 +319,7 @@ export const register: Register = (on) => {
                         </Button>
                     ))}
                 </Box>
+                {plans.length > 0 && usage}
                 <Button key="team" plain color="suggestion" label="✦ Start a team" onPress={() => startTeam($)} />
                 {!all && quiet > 0 && (
                     <Button key="all" plain dimColor label={`+ ${quiet} quiet for over a day`} onPress={() => update($, isAll, () => true)} />

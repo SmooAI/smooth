@@ -46,6 +46,7 @@ mod harness_compact;
 mod harness_doctor;
 /// th-7f1da8: the branded top-level help + the universal `ai` explainer.
 mod help;
+mod limits;
 /// th-374f85: `th agent` / `th msg` / `th inbox` on the machine-level
 /// SQLite mail store (ADR-010), separate from the pearl store.
 mod mail;
@@ -624,6 +625,10 @@ enum Commands {
         #[command(subcommand)]
         cmd: Option<team::TeamCommands>,
     },
+    /// How much of each harness's plan is used, and when it resets
+    ///
+    /// The 5-hour, daily and weekly limits of Claude Code, Codex and Antigravity.
+    Limits(limits::LimitsArgs),
     /// Configure per-activity model routing (which model for thinking, coding, etc.)
     Routing {
         #[command(subcommand)]
@@ -2339,6 +2344,7 @@ async fn run_main() -> Result<()> {
         Some(Commands::Spawn(args)) => agent_session::cmd_spawn(args).await,
         Some(Commands::Resume(args)) => agent_session::cmd_resume(args).await,
         Some(Commands::Team { cmd }) => team::cmd_team(cmd).await,
+        Some(Commands::Limits(args)) => limits::cmd(args).await,
         Some(Commands::Audit { cmd }) => cmd_audit(cmd),
         Some(Commands::Web) => {
             println!("Web UI: http://localhost:4400");

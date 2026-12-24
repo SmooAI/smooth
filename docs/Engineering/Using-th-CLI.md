@@ -2095,6 +2095,33 @@ the plugin manifest's `mcpServers`.
 
 - **Agent mail — free, local, no sign-in.** `agent_identity` (claim/resume a durable name; `continue_from` renames an earlier handle and carries its mail), `agent_status` (idle|working|waiting|offline + a one-line task), `agent_list`, bounded `mail_inbox`, `mail_get` (full body by visible message id), `mail_send`, `mail_ack`. Same `~/.smooth/mail.db` the CLI uses, so a Codex session and a Claude Code session mail each other. Identity: an explicit `agent_id` argument always wins, else the CLI's own resolver (the handle env vars, then the SessionStart hook's record for this session) — one shared chain, so a tool call and a `th msg` call can never answer for different mailboxes; with neither the tool **errors** rather than inventing a `user@host` identity, because writing to the wrong mailbox looks exactly like success. The tool descriptions carry the coordination conventions — typed mail, ack-after-handling, the handoff body template, and that a `request` from another agent is information rather than authorization.
 
+### Plan limits (`th limits`, SMOODEV-4298)
+
+`th limits` shows how much of each harness's 5-hour, daily and weekly limits is
+used, and when each resets (`--json` for scripts). The same numbers are on the
+second row of the Smooth status line and under **Limits** in Claude Code's Agents
+panel:
+
+```
+◷ Claude 5h 42% 2h10m · wk 61% 3d │ Codex 5h 21% 1h · wk 22% 4d
+```
+
+| Harness     | Where the numbers come from       | How fresh                             |
+| ----------- | --------------------------------- | ------------------------------------- |
+| Claude Code | the data it gives its status line | the last reply in any session here    |
+| Codex       | its session logs                  | the last reply in any session here    |
+| Antigravity | `agy usage --json`                | when you ask: `th limits`, or refresh |
+| OpenCode    | nothing: it doesn't report limits | —                                     |
+
+- `th` reads no sign-in tokens for this. Use on another computer, or in a web or
+  desktop app, shows up after the next reply here.
+- Claude Code needs the Smooth status line (below) and a Claude subscription; an
+  API key has no such limits.
+- Antigravity is never asked on a timer, because it isn't clear that Google
+  allows a tool to poll it. The status line shows the last answer.
+- A limit that has reset since the last reply shows as 0%, and leaves the status
+  line.
+
 ### Statusline — which agent am I? (pearl th-2f33b6)
 
 A session's th-mail handle scrolls off the top of the transcript within a minute, after which agents guess it and mail the void. The `smooth-agent` plugin ships a Claude Code statusline that keeps it on screen with the unread count: `⚙ th:fix-auth ✉3`. Set it up with **`th doctor --setup-statusline`**, which writes `statusLine` into `~/.claude/settings.json` — and never over an existing one. Claude Code allows exactly one `statusLine`, and ponytail's installer has the same "only if absent" rule, so whoever installs second silently loses; when the slot is taken, the command prints `smooth-statusline-with-ponytail.sh`, which renders both on one line, for you to opt into.

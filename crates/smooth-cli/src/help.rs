@@ -78,6 +78,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("spawn", "start a named agent on any harness"),
             ("resume", "open an agent's session again by name"),
             ("team", "one agent leads others, once you approve"),
+            ("limits", "how much of each plan is used, and when it resets"),
         ],
     ),
     (
@@ -231,6 +232,7 @@ const EXAMPLES: &[(&str, &[&str])] = &[
             "th team status",
         ],
     ),
+    ("limits", &["th limits", "th limits --json"]),
     ("agent", &["th agent whoami", "th agent claim my-task-name", "th agent list"]),
     ("attest", &["th attest --all", "th attest rust --remote smoo-hub", "th attest --status"]),
     ("cargo", &["th cargo build", "th cargo test -p smooth-policy", "th cargo cache explain"]),

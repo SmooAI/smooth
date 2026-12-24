@@ -32,6 +32,7 @@ th harness enable all            # connect the coding agents you already have
 | Every worktree recompiles the same Rust    | **A build cache**: dependencies are compiled once and reused across worktrees                                               | `th cargo build`                               |
 | A job needs more than one agent            | **Teams**: you approve a goal and its members once, and one agent leads Claude Code, Codex, OpenCode and Antigravity agents | `th team`                                      |
 | You need another agent, or an old one back | **Sessions by name**: start one on any harness, close it, and open it again later with its memory                           | `th spawn tests --on codex`, `th resume tests` |
+| Plans run out mid-task                     | **Limits**: how much of each plan is used and when it resets, for Claude Code, Codex and Antigravity                        | `th limits`                                    |
 | An agent says "tests pass"                 | **Attested checks**: `th` runs your checks itself and records each result on GitHub against that exact commit               | `th attest --all`                              |
 
 Once connected, agents can use all of this themselves, through skills and an MCP server. You can run the same commands:

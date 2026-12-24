@@ -35,6 +35,11 @@ test('find an agent, open the chat, send, and see it as yours', async ($, on) =>
     });
     on('process.run', (_, e) => {
         ran.push(e.argv);
+        if (e.argv[1] === 'limits') {
+            const windows = [{ group: '', name: '5-hour', used_percent: 42, resets: 'resets 3:00 PM (in 2h10m)' }];
+            const stdout = JSON.stringify([{ harness: 'codex', label: 'Codex', ago: 'as of 5m ago', note: '', windows }]);
+            return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } };
+        }
         const verb = e.argv[2];
         if (verb === 'send') messages.push({ seq: 2, id: 'msg-b', peer: 'bob', is_mine: true, body: e.argv.at(-1), at: '2:42 PM' });
         if (verb === 'summary' && e.argv[3]?.startsWith('--set=')) summary = e.argv[3].slice(6);
@@ -57,6 +62,16 @@ test('find an agent, open the chat, send, and see it as yours', async ($, on) =>
     expect(asked).toEqual(['USER: hi bob']); // amy has a summary; old is quiet
     expect((await ui.find({ type: 'Text', text: /^Tuning the cache/ }))?.text).toBe('Tuning the cache.');
     expect((await ui.find({ type: 'Text', text: /^Sending invoices/ }))?.text).toBe('Sending invoices.');
+    expect((await ui.find({ type: 'Text', text: /^42%$/ }))?.text).toBe('42%');
+    expect(await ui.find({ type: 'Text', text: /resets 3:00 PM/ })).toBe(undefined);
+    await ui.press({ key: 'limits' });
+    expect((await ui.find({ type: 'Text', text: /^ *resets 3:00 PM/ }))?.text).toContain('in 2h10m');
+    // Antigravity is asked only when the person presses refresh.
+    expect(ran.some((a) => a.includes('--refresh'))).toBe(false);
+    await ui.press({ key: 'limits-refresh' });
+    expect(ran.some((a) => a.includes('--refresh'))).toBe(true);
+    await ui.press({ key: 'team' });
+    expect(ran.at(-1)).toEqual(['th', 'team', 'new']);
     await ui.input({ key: 'find', text: 'rust', kind: 'change' } as any);
     expect(await ui.find({ key: 'agent-amy' })).toBe(undefined);
     await ui.press({ key: 'agent-bob' });

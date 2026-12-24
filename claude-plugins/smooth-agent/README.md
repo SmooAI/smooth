@@ -56,7 +56,8 @@ codex|opencode|cursor` is `th pkg install <this dir> --harness <x>` plus the
   allows exactly one `statusLine` and clobbering yours would be rude) — run
   **`th doctor --setup-statusline`**, which installs it only if the slot is free
   and otherwise offers `smooth-statusline-with-ponytail.sh`, which renders
-  ponytail's statusline and ours on one line.
+  ponytail's statusline and ours on one line. A second row shows how much of
+  each plan is used and the time until it resets (`th limits`).
 - **Auto-onboarding to th-mail** — **every** Claude Code session lands on the
   bus so Big Smooth and other agents can reach it, via two hooks:
     - `register-agent.sh` (SessionStart) registers the session. `th claude run`
