@@ -320,6 +320,16 @@ pub const REGISTRY: &[SettingDef] = &[
         apply: Apply::RestartBigSmooth,
     },
     SettingDef {
+        key: "spawn.panes",
+        kind: Kind::Bool,
+        default: Some("false"),
+        default_note: "",
+        env: "SMOOTH_SPAWN_PANES",
+        description: "Inside cmux, show each agent that `th spawn` or `th resume` starts in the background in a pane beside the one that started it",
+        component: "th",
+        apply: Apply::Immediate,
+    },
+    SettingDef {
         key: "tailscale.serve",
         kind: Kind::Bool,
         default: Some("false"),

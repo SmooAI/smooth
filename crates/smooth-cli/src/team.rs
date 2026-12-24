@@ -14,12 +14,23 @@ use owo_colors::OwoColorize;
 use smooth_pearls::team_store::one_line;
 use smooth_pearls::{AgentStatus, MailStore, MessageKind, Team, TeamMember, TeamTask};
 
+use crate::agent_session;
 use crate::mail::{current_session_id, resolve_handle};
 use crate::mail_backend::Mail;
+use crate::mail_roster::Dirs;
+use crate::team_screen::{self, Plan};
 
 #[derive(Subcommand)]
 pub enum TeamCommands {
-    /// Propose a team that this session leads. Your user approves it once with
+    /// Start a team on a screen: type the goal, pick agents or add new ones, and
+    /// choose who leads. The same as `th team` on its own. Run by an agent in
+    /// cmux, it opens the screen for its user in a new pane.
+    New {
+        /// Suggest this agent as the leader.
+        #[arg(long)]
+        leader: Option<String>,
+    },
+    /// For an agent: propose a team that this session leads. Your user approves it once with
     /// `th team approve`; after that you can give its members work.
     Start {
         /// What the team is for. The approval covers work that serves this.
@@ -65,13 +76,15 @@ pub enum TeamCommands {
 
 const NOT_IN_A_SESSION: &str = "only an agent session can lead a team. Ask your agent to start one, for example: \"lead a team with <agent> to …\"";
 
-pub async fn cmd_team(cmd: TeamCommands) -> Result<()> {
+pub async fn cmd_team(cmd: Option<TeamCommands>) -> Result<()> {
+    let cmd = cmd.unwrap_or(TeamCommands::New { leader: None });
     let mail = Mail::open().await?;
     let Some(store) = mail.local() else {
         bail!("teams need the mailbox on this machine: th agent backend set sqlite");
     };
     let session = current_session_id();
     match cmd {
+        TeamCommands::New { leader } => return new_team(&mail, store, leader).await,
         TeamCommands::Start { goal, members } => {
             let session = session.context(NOT_IN_A_SESSION)?;
             // Resolve everyone first, so a typo doesn't leave half a team.
@@ -125,7 +138,7 @@ pub async fn cmd_team(cmd: TeamCommands) -> Result<()> {
                 let rows = teams.iter().map(|t| to_json(store, t)).collect::<Result<Vec<_>>>()?;
                 println!("{}", serde_json::to_string_pretty(&rows)?);
             } else if teams.is_empty() {
-                println!("No teams. Ask an agent to lead one, or see: th team start --help");
+                println!("No teams. Start one: th team");
             } else {
                 for t in &teams {
                     print!("{}", describe(store, t)?);
@@ -153,6 +166,143 @@ pub async fn cmd_team(cmd: TeamCommands) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// ── Starting one from the screen ──────────────────────────────────────
+
+/// How long a new agent gets to start. Codex and Antigravity may first ask the
+/// person something.
+const START_SECS: u64 = 120;
+
+const MEMBER_PROMPT: &str = "Your user started you as a member of a team. Its leader will send you a task as agent mail, and th will confirm that your user approved it. Do nothing until then: just say you are ready. When a task has you change files, make your own git worktree first, because others may be working in this folder.";
+const LEADER_PROMPT: &str = "Your user is starting a team and wants you to lead it. In a moment you get an agent mail message with the goal and the members, which th confirms is from your user. Do nothing until then: just say you are ready.";
+
+async fn new_team(mail: &Mail, store: &MailStore, leader: Option<String>) -> Result<()> {
+    if !agent_session::has_person() {
+        let mut args = vec!["team", "new"];
+        if let Some(l) = &leader {
+            args.extend(["--leader", l]);
+        }
+        if agent_session::open_for_person(&args)? {
+            println!("The team screen is open in a pane beside this one. It's for your user to fill in, not for you.");
+            return Ok(());
+        }
+        bail!("this opens a screen for a person. Ask your user to run `th team` in a terminal, or propose a team yourself: th team start --help");
+    }
+    let r = crate::mail_roster::roster(mail, &resolve_handle(), &Dirs::real()).await?;
+    let harnesses = ["claude", "codex", "opencode", "antigravity"]
+        .into_iter()
+        .filter(|h| agent_session::harness_of(h).and_then(|m| agent_session::installed(&m)).is_ok())
+        .collect();
+    let dir = std::env::current_dir()?;
+    let taken = store.list_agents()?.into_iter().map(|a| a.name).collect();
+    match team_screen::run(r.agents, harnesses, taken, &dir, leader.as_deref())? {
+        Some(plan) => launch(store, &plan, dir).await,
+        None => Ok(()),
+    }
+}
+
+/// The person pressed start with all of this in front of them: that is the approval.
+async fn launch(store: &MailStore, plan: &Plan, dir: std::path::PathBuf) -> Result<()> {
+    // Before anything starts, so that a refusal leaves nothing behind.
+    for p in plan.everyone() {
+        if let Some(s) = &p.session {
+            if store.session_of(&p.name)?.as_ref() != Some(s) {
+                bail!("{} changed while you were choosing. Try again: th team", p.name);
+            }
+        }
+    }
+    if let Some(t) = plan.leader.session.as_deref().map(|s| store.team_led_by(s)).transpose()?.flatten() {
+        bail!("{} already leads {} ({}). End that first: th team end {}", plan.leader.name, t.id, t.goal, t.id);
+    }
+
+    for p in plan.everyone().filter(|p| p.session.is_none()) {
+        let harness = agent_session::harness_of(&p.harness)?;
+        let prompt = if p.name == plan.leader.name { LEADER_PROMPT } else { MEMBER_PROMPT };
+        let started = agent_session::start_in_background(store, &p.name, &harness, dir.clone(), prompt)
+            .with_context(|| format!("start {}. The agents started before it are still running (th resume)", p.name))?;
+        println!("{} started {} on {}", "✓".green().bold(), p.name.green().bold(), agent_session::label(&harness));
+        agent_session::show_pane(&p.name, &started.tmux, false);
+    }
+    let late = wait_for(store, plan).await?;
+    let Some(session) = store.session_of(&plan.leader.name)? else {
+        bail!(
+            "{0} has not started, so there is no team yet. See what it wants: th resume {0}",
+            plan.leader.name
+        );
+    };
+
+    let team = store.create_team(&plan.leader.name, &session, &plan.goal)?;
+    for m in plan.members.iter().filter(|m| !late.contains(&m.name)) {
+        store.add_team_member(&team, &m.name)?;
+    }
+    let members = store.team_members(&team.id)?;
+    if members.is_empty() {
+        store.end_team(&team.id)?;
+        bail!(
+            "none of the members has started, so there is no team yet. See what they want: th resume {}",
+            late.join(", th resume ")
+        );
+    }
+    store.approve_team(&team.id, &members)?;
+    let id = store.send_kickoff(&team, &resolve_handle(), &kickoff(&team, &members, &late))?;
+    let note = crate::mail_delivery::after_send(Some(store), &team.leader, &id);
+    println!(
+        "{} {} is going, led by {}{}",
+        "✓".green().bold(),
+        team.id.bold(),
+        team.leader.green(),
+        note.dimmed()
+    );
+    for n in &late {
+        println!(
+            "  {} is not in it yet: it hasn't started. Open it with th resume {n}, then ask {} to add it.",
+            n.yellow(),
+            team.leader
+        );
+    }
+    println!("  follow it        th team status");
+    println!("  open the leader  th resume {}", team.leader);
+    println!("  end it           th team end {}", team.id);
+    Ok(())
+}
+
+/// Wait until every new agent has its name. Returns those that still don't.
+async fn wait_for(store: &MailStore, plan: &Plan) -> Result<Vec<String>> {
+    let new: Vec<&str> = plan.everyone().filter(|p| p.session.is_none()).map(|p| p.name.as_str()).collect();
+    for second in 0..=START_SECS {
+        let mut late = Vec::new();
+        for n in &new {
+            if store.session_of(n)?.is_none() {
+                late.push((*n).to_string());
+            }
+        }
+        if late.is_empty() || second == START_SECS {
+            return Ok(late);
+        }
+        if second == 10 {
+            println!(
+                "Waiting for {}. It may be asking you something. In another terminal: th resume {}",
+                late.join(", "),
+                late[0]
+            );
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    Ok(Vec::new())
+}
+
+fn kickoff(team: &Team, members: &[TeamMember], late: &[String]) -> String {
+    let names = members.iter().map(|m| m.agent.as_str()).collect::<Vec<_>>().join(", ");
+    let late = if late.is_empty() {
+        String::new()
+    } else {
+        format!(" Not started yet, so not in the team: {}.", late.join(", "))
+    };
+    format!(
+        "Lead {} for me. Goal: {}\nMembers, already approved: {names}.{late}\nUse the lead-team skill: see what each is doing (th msg agents), split the work, and hand it out with th team assign <member> \"<task>\". You don't need th team start or approve.",
+        team.id, team.goal
+    )
 }
 
 fn led(store: &MailStore, session: Option<&str>) -> Result<Team> {

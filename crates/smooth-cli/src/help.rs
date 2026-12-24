@@ -216,6 +216,7 @@ const EXAMPLES: &[(&str, &[&str])] = &[
         &[
             "th spawn fix-login",
             "th spawn tests --on codex \"add tests for …\"",
+            "th spawn docs --pane \"…\"",
             "th spawn docs --on antigravity --background \"…\"",
         ],
     ),
@@ -223,6 +224,7 @@ const EXAMPLES: &[(&str, &[&str])] = &[
     (
         "team",
         &[
+            "th team",
             "th team start \"<goal>\" --member <agent>",
             "th team approve",
             "th team assign <agent> \"<task>\"",

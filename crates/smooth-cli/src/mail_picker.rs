@@ -20,11 +20,11 @@ use smooth_pearls::MessageKind;
 use crate::mail_backend::Mail;
 use crate::mail_roster::{roster, summarize, with_closed, Dirs, Entry, Roster};
 
-const TEAL: Color = Color::Rgb(0x00, 0xa6, 0xa6);
+pub const TEAL: Color = Color::Rgb(0x00, 0xa6, 0xa6);
 /// Only for something that wants the reader: a reply they haven't seen.
-const AMBER: Color = Color::Rgb(0xf4, 0x9f, 0x0a);
-const DIM: Style = Style::new().add_modifier(Modifier::DIM);
-const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
+pub const AMBER: Color = Color::Rgb(0xf4, 0x9f, 0x0a);
+pub const DIM: Style = Style::new().add_modifier(Modifier::DIM);
+pub const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 const REFRESH: Duration = Duration::from_secs(3);
 /// Rows of the list view above the first agent.
 const LIST_TOP: u16 = 4;
@@ -40,12 +40,19 @@ struct Outgoing {
     body: String,
 }
 
-/// Run the picker until the person leaves it. Returns the agent whose session
-/// they chose to open, if any.
+/// What the person left the picker for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Open this agent's session.
+    Open(String),
+    StartTeam,
+}
+
+/// Run the picker until the person leaves it.
 ///
 /// # Errors
 /// Returns an error when there is no terminal to draw on.
-pub fn run(me: String, is_agent: bool) -> Result<Option<String>> {
+pub fn run(me: String, is_agent: bool) -> Result<Option<Next>> {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         bail!("`th msg` on its own opens a list you can click, so it needs a terminal. For scripts: th msg agents --json, th msg send <name> \"…\"");
     }
@@ -62,7 +69,7 @@ pub fn run(me: String, is_agent: bool) -> Result<Option<String>> {
     let result = main_loop(&mut terminal, &mut app, &updates, &outbox);
     let _ = crossterm::execute!(std::io::stdout(), event::DisableMouseCapture, event::DisableBracketedPaste);
     ratatui::restore();
-    result.map(|()| app.resume)
+    result.map(|()| app.next)
 }
 
 fn main_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, updates: &Receiver<Update>, outbox: &Sender<Outgoing>) -> Result<()> {
@@ -177,8 +184,7 @@ struct App {
     rows: HashMap<u16, String>,
     first: usize,
     is_done: bool,
-    /// Leave, and open this agent's session.
-    resume: Option<String>,
+    next: Option<Next>,
 }
 
 impl App {
@@ -197,7 +203,7 @@ impl App {
             rows: HashMap::new(),
             first: 0,
             is_done: false,
-            resume: None,
+            next: None,
         }
     }
 
@@ -313,7 +319,11 @@ impl App {
                 let shown = self.shown();
                 let pick = self.peer.clone().or_else(|| shown.get(self.position(&shown)).map(|a| a.name.clone()));
                 self.is_done = pick.is_some();
-                self.resume = pick;
+                self.next = pick.map(Next::Open);
+            }
+            KeyCode::Char('t') if ctrl => {
+                self.is_done = true;
+                self.next = Some(Next::StartTeam);
             }
             KeyCode::Char('u') if ctrl => self.field().clear(),
             KeyCode::Char('n') if ctrl => self.scroll(1),
@@ -435,7 +445,7 @@ impl App {
             };
             put(f, area, LIST_TOP, Line::styled(text, DIM));
         }
-        let mut foot = String::from("⏎ message · ^O open session · esc close");
+        let mut foot = String::from("⏎ message · ^O open · ^T start a team · esc close");
         if quiet > 0 && self.search.is_empty() {
             foot = format!("{foot} · tab {} {quiet} older", if self.show_quiet { "hide" } else { "show" });
         }
@@ -523,7 +533,7 @@ impl App {
     }
 }
 
-fn put(f: &mut Frame, area: Rect, y: u16, line: Line<'static>) {
+pub fn put(f: &mut Frame, area: Rect, y: u16, line: Line<'static>) {
     if y < area.height {
         f.render_widget(
             line,
@@ -536,11 +546,12 @@ fn put(f: &mut Frame, area: Rect, y: u16, line: Line<'static>) {
     }
 }
 
-fn harness(h: &str) -> &str {
+pub fn harness(h: &str) -> &str {
     match h {
         "claude-code" => "Claude Code",
         "codex" => "Codex",
         "opencode" => "OpenCode",
+        "antigravity" => "Antigravity",
         other => other,
     }
 }
@@ -602,7 +613,7 @@ fn card(a: &Entry, width: usize, is_selected: bool, is_unseen: bool) -> Vec<Line
 }
 
 /// Break text at spaces to fit `width` columns, keeping its own line breaks.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let cols = |s: &str| Span::raw(s).width();
     let mut out = Vec::new();
@@ -694,11 +705,13 @@ mod tests {
         let mut a = app(vec![]);
         press(&mut a, KeyCode::Down);
         a.key(ctrl_o);
-        assert!(a.is_done && a.resume.as_deref() == Some("al"));
+        assert!(a.is_done && a.next == Some(Next::Open("al".into())));
         let mut a = app(vec![]);
         type_text(&mut a, "nobody at all");
         a.key(ctrl_o);
-        assert!(!a.is_done && a.resume.is_none());
+        assert!(!a.is_done && a.next.is_none());
+        a.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert!(a.is_done && a.next == Some(Next::StartTeam));
     }
 
     #[test]
@@ -710,7 +723,7 @@ mod tests {
             "Two tests still fail.",
             "bob · smooth · Codex",
             "Write docs",
-            "^O open session",
+            "^O open",
             "tab show 1 older",
         ] {
             assert!(s.contains(want), "missing {want:?} in\n{s}");

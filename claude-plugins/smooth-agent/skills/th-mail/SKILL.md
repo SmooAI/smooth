@@ -44,4 +44,4 @@ th spawn docs --on antigravity "Update the install guide for …"   # claude | c
 th resume docs --background                                        # bring a closed one back
 ```
 
-From here they start in the background. Tell the user the name, and that `th resume <name>` in their own terminal opens it. Only start agents the user asked for or agreed to: each one costs money and works on its own. Put in the prompt only what the user wants done. If a new agent stays quiet, it may be asking its user a question, so ask them to open it; don't answer it for them.
+From here they start in the background. If the user wants to watch, add `--pane` (cmux only), which opens it beside this session. Tell the user the name, and that `th resume <name>` in their own terminal opens it. Only start agents the user asked for or agreed to: each one costs money and works on its own. Put in the prompt only what the user wants done. If a new agent stays quiet, it may be asking its user a question, so ask them to open it; don't answer it for them.

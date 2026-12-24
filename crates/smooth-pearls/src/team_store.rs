@@ -66,7 +66,7 @@ pub struct TeamTask {
 }
 
 /// The person has to read it before approving, and it goes with every task.
-const MAX_GOAL_CHARS: usize = 400;
+pub const MAX_GOAL_CHARS: usize = 400;
 
 /// Text an agent wrote, made safe to show a person who is deciding on it:
 /// control characters could hide or repaint parts of the question.
@@ -258,6 +258,22 @@ impl MailStore {
         Ok(id)
     }
 
+    /// Tell the leader to begin, as its user's own request. Only for a team that
+    /// a person set up; the caller must make sure of that.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn send_kickoff(&self, team: &Team, from: &str, body: &str) -> Result<String> {
+        if from == team.leader {
+            bail!("a leader can't give itself its user's approval");
+        }
+        let tx = self.conn.unchecked_transaction().context("begin kickoff")?;
+        let id = self.send(from, &team.leader, body, MessageKind::Request, 0, None)?;
+        tx.execute("INSERT INTO team_tasks (message_id, team_id) VALUES (?1, ?2)", params![id, team.id])?;
+        tx.commit().context("commit kickoff")?;
+        Ok(id)
+    }
+
     /// The team that lets `session` act on this message as on a request from its
     /// own user. `None` for every other message, whatever its text says.
     ///
@@ -267,6 +283,11 @@ impl MailStore {
         let sql = "SELECT t.id, m.approved_at FROM team_tasks k
              JOIN teams t ON t.id = k.team_id AND t.ended_at IS NULL
              JOIN team_members m ON m.team_id = t.id AND m.session_id = ?2 AND m.approved_at IS NOT NULL
+             WHERE k.message_id = ?1
+             UNION ALL
+             SELECT t.id, t.created_at FROM team_tasks k
+             JOIN teams t ON t.id = k.team_id AND t.ended_at IS NULL AND t.leader_session = ?2
+             JOIN messages m ON m.id = k.message_id AND m.to_agent = t.leader AND m.from_agent <> t.leader
              WHERE k.message_id = ?1";
         let found: Option<(String, String)> = self
             .conn
@@ -290,9 +311,14 @@ impl MailStore {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             rows
         };
+        let leader = self.get_team(team_id)?.map(|t| t.leader);
         let mut out = Vec::new();
         for (id, pearl) in rows {
             let Some(task) = self.get_message(&id)? else { continue };
+            // What the leader itself was asked is not a task it handed out.
+            if Some(&task.to_agent) == leader.as_ref() {
+                continue;
+            }
             let result = self
                 .thread(&id)?
                 .into_iter()
@@ -338,6 +364,22 @@ mod tests {
         assert!(s.team_authorizing(&id, "s-ann").unwrap().is_none(), "ended means over, for sent tasks too");
         assert!(s.send_team_task("s-lead", "ann", "more", None).is_err());
         assert!(s.approve_team(&team.id, &[]).is_err());
+    }
+
+    #[test]
+    fn a_kickoff_speaks_for_the_person_to_the_leader_alone() {
+        let (_t, s) = store();
+        let team = s.create_team("lead", "s-lead", "ship it").unwrap();
+        s.add_team_member(&team, "ann").unwrap();
+        let id = s.send_kickoff(&team, "bob", "go").unwrap();
+        assert_eq!(s.team_authorizing(&id, "s-lead").unwrap().unwrap().0.id, team.id);
+        assert!(s.team_authorizing(&id, "s-ann").unwrap().is_none());
+        assert!(s.team_tasks(&team.id).unwrap().is_empty());
+        assert!(s.send_kickoff(&team, "lead", "go").is_err());
+        approve(&s, &team);
+        assert!(s.send_team_task("s-lead", "lead", "my own idea", None).is_err());
+        s.end_team(&team.id).unwrap();
+        assert!(s.team_authorizing(&id, "s-lead").unwrap().is_none());
     }
 
     #[test]
