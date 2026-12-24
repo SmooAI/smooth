@@ -17,7 +17,6 @@
 //!
 //! The pearl handoff rides along unchanged: PreCompact checkpoints it and the
 //! `SessionStart` `compact` hook re-injects it (`handoff-context.sh`).
-//! `harness.context_reset = clear` keeps the old `/th-clear` flow instead.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -34,26 +33,6 @@ pub const CLAUDE_MAX_WINDOW: u64 = 1_000_000;
 pub const CLAUDE_KEY: &str = "autoCompactWindow";
 /// The Codex `config.toml` key th owns.
 pub const CODEX_KEY: &str = "model_auto_compact_token_limit";
-
-/// How a session resets at its budget.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reset {
-    /// The harness auto-compacts at the budget; the handoff is re-injected.
-    Compact,
-    /// The budget hook makes the agent run `/th-clear`.
-    Clear,
-}
-
-impl Reset {
-    #[must_use]
-    pub fn parse(s: &str) -> Self {
-        if s.trim().eq_ignore_ascii_case("clear") {
-            Self::Clear
-        } else {
-            Self::Compact
-        }
-    }
-}
 
 /// One `harness.context_budgets` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,10 +126,6 @@ pub struct Budgets {
     pub global: u64,
     pub warn: u64,
     pub overrides: Vec<Override>,
-    pub reset: Reset,
-    /// Context past which a milestone suggests `/th-clear` (0 = never).
-    pub suggest: u64,
-    pub suggest_overrides: Vec<Override>,
 }
 
 /// The most specific entry of `overrides` for this session, if any.
@@ -188,9 +163,6 @@ impl Budgets {
             global: int("harness.context_budget"),
             warn: int("harness.context_budget_warn"),
             overrides: list("harness.context_budgets"),
-            reset: Reset::parse(&raw("harness.context_reset").unwrap_or_default()),
-            suggest: int("harness.context_suggest"),
-            suggest_overrides: list("harness.context_suggests"),
         }
     }
 
@@ -210,20 +182,10 @@ impl Budgets {
         (budget, warn)
     }
 
-    /// Context past which a milestone suggests `/th-clear` for this session
-    /// (0 = never): a `harness.context_suggests` entry, else the global line.
-    #[must_use]
-    pub fn suggest_for(&self, harness: &str, model: Option<&str>) -> u64 {
-        best_override(&self.suggest_overrides, harness, model).unwrap_or(self.suggest)
-    }
-
     /// The threshold to write into `harness`'s own config, or `None` to leave
-    /// none (budget off, or `/th-clear` mode).
+    /// none (budget off).
     #[must_use]
     pub fn native_threshold(&self, harness: &str) -> Option<u64> {
-        if self.reset == Reset::Clear {
-            return None;
-        }
         let (budget, _) = self.for_session(harness, None);
         (budget > 0).then_some(budget)
     }
@@ -238,7 +200,7 @@ pub enum Sync {
     Set(u64),
     /// Already at the wanted value.
     Unchanged(u64),
-    /// Removed th's value (budget off or `/th-clear` mode).
+    /// Removed th's value (budget off).
     Removed,
     /// Nothing there and nothing wanted.
     Off,
@@ -397,8 +359,8 @@ pub fn describe(outcome: &Sync, where_: &str) -> String {
     match outcome {
         Sync::Set(v) => format!("auto-compacts at {} ({where_}) — new sessions pick it up", k(*v)),
         Sync::Unchanged(v) => format!("auto-compacts at {} ({where_})", k(*v)),
-        Sync::Removed => format!("th's auto-compact threshold removed from {where_} (budget off or harness.context_reset=clear)"),
-        Sync::Off => "auto-compact: harness default (budget off or harness.context_reset=clear)".to_string(),
+        Sync::Removed => format!("th's auto-compact threshold removed from {where_} (budget off)"),
+        Sync::Off => "auto-compact: harness default (budget off)".to_string(),
         Sync::UserOwned(v) => format!(
             "auto-compacts at {} — your own {where_} value, left alone (remove it to let th manage it)",
             k(*v)
@@ -435,19 +397,7 @@ mod tests {
             global,
             warn,
             overrides: overrides.iter().map(|e| Override::parse(e).unwrap()).collect(),
-            reset: Reset::Compact,
-            suggest: 150_000,
-            suggest_overrides: Vec::new(),
         }
-    }
-
-    #[test]
-    fn reset_parses_with_compact_as_the_default() {
-        assert_eq!(Reset::parse("clear"), Reset::Clear);
-        assert_eq!(Reset::parse(" CLEAR "), Reset::Clear);
-        assert_eq!(Reset::parse("compact"), Reset::Compact);
-        assert_eq!(Reset::parse(""), Reset::Compact);
-        assert_eq!(Reset::parse("junk"), Reset::Compact);
     }
 
     #[test]
@@ -548,40 +498,34 @@ mod tests {
     }
 
     #[test]
-    fn suggest_takes_the_most_specific_override() {
-        let mut b = budgets(300_000, 270_000, &[]);
-        b.suggest_overrides = vec![Override::parse("*/claude-sonnet-*=120000").unwrap(), Override::parse("codex=0").unwrap()];
-        assert_eq!(b.suggest_for("claude-code", Some("claude-sonnet-5-5")), 120_000);
-        assert_eq!(b.suggest_for("claude-code", Some("claude-opus-5-5")), 150_000);
-        assert_eq!(b.suggest_for("claude-code", None), 150_000);
-        assert_eq!(b.suggest_for("codex", None), 0, "an override of 0 turns suggestions off");
-    }
-
-    #[test]
-    fn native_threshold_is_off_in_clear_mode_and_when_disabled() {
-        let mut b = budgets(250_000, 220_000, &["codex=0"]);
+    fn native_threshold_is_off_when_disabled() {
+        let b = budgets(250_000, 220_000, &["codex=0"]);
         assert_eq!(b.native_threshold("claude-code"), Some(250_000));
         assert_eq!(b.native_threshold("codex"), None);
-        b.reset = Reset::Clear;
-        assert_eq!(b.native_threshold("claude-code"), None);
     }
 
     #[test]
     fn from_resolver_reads_every_key() {
-        let file = SettingsFile::parse(
-            "[harness]\ncontext_budget = 300000\ncontext_budget_warn = 260000\ncontext_reset = \"clear\"\ncontext_budgets = [\"codex=150000\", \"bogus\"]\ncontext_suggest = 100000\ncontext_suggests = [\"*/claude-sonnet-*=120000\"]\n",
-        )
-        .unwrap();
-        let r = Resolver::new(|_| None, file);
-        let b = Budgets::from_resolver(&r);
+        let file =
+            SettingsFile::parse("[harness]\ncontext_budget = 300000\ncontext_budget_warn = 260000\ncontext_budgets = [\"codex=150000\", \"bogus\"]\n").unwrap();
+        let b = Budgets::from_resolver(&Resolver::new(|_| None, file));
         assert_eq!(b.global, 300_000);
         assert_eq!(b.warn, 260_000);
-        assert_eq!(b.reset, Reset::Clear);
         assert_eq!(b.overrides.len(), 1, "a bad entry is skipped, not fatal");
-        assert_eq!(b.suggest_for("claude-code", Some("claude-sonnet-5-5")), 120_000);
-        assert_eq!(b.suggest_for("claude-code", Some("claude-opus-5-5")), 100_000);
         let d = Budgets::from_resolver(&Resolver::new(|_| None, SettingsFile::empty()));
-        assert_eq!((d.global, d.warn, d.suggest, d.reset), (300_000, 270_000, 150_000, Reset::Compact));
+        assert_eq!((d.global, d.warn), (300_000, 270_000));
+    }
+
+    /// SMOODEV-4302 removed these keys; a settings file that still has them
+    /// must keep working, and still auto-compact at its budget.
+    #[test]
+    fn removed_keys_in_an_old_settings_file_are_ignored() {
+        let file =
+            SettingsFile::parse("[harness]\ncontext_budget = 200000\ncontext_reset = \"clear\"\ncontext_suggest = 100000\ncontext_suggests = [\"codex=1\"]\n")
+                .unwrap();
+        let b = Budgets::from_resolver(&Resolver::new(|_| None, file));
+        assert_eq!((b.global, b.warn), (200_000, 270_000));
+        assert_eq!(b.native_threshold("claude-code"), Some(200_000));
     }
 
     #[test]

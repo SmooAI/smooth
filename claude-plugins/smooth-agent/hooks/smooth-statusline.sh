@@ -10,8 +10,8 @@
 # the time until it resets. This payload is also where th learns Claude Code's.
 #
 # The context segment comes from `th harness budget --statusline`: dim under
-# harness.context_suggest, yellow past it (a good time to /th-clear), red past
-# harness.context_budget_warn (auto-compaction is near).
+# harness.context_budget_warn, yellow past it (auto-compaction is near), red past
+# harness.context_budget (it is due).
 #
 # Why it's worth a statusline: the SessionStart hook registers every session
 # under a handle, but that handle scrolls off the top of the transcript within a

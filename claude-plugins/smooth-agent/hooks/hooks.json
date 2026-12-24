@@ -30,15 +30,6 @@
                 ]
             },
             {
-                "matcher": "clear|startup",
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": "th harness handoff claim --harness claude-code 2>/dev/null || exit 0"
-                    }
-                ]
-            },
-            {
                 "hooks": [
                     {
                         "type": "command",
