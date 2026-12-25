@@ -377,11 +377,14 @@ pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
             println!("{name} is already running in the background. Message it: th msg send {name} \"…\"");
             return Ok(());
         }
+        // Two copies of one session would overwrite each other. So look on, and
+        // move it here if the person wants that.
+        Running::Elsewhere(_) if person => return watch(&mail, &name, Window::Persons),
         Running::Elsewhere(pid) => bail!(
-            "{name} is already open{}. Two copies of one session would overwrite each other, so use it there or close it first",
+            "{name} is already open{}. Message it there: th msg send {name} \"…\". Your user can move it here: th resume {name}",
             terminal_of(pid).map_or_else(String::new, |t| format!(" in another terminal ({t}, process {pid})"))
         ),
-        Running::No => {}
+        Running::Shared | Running::No => {}
     }
 
     let launch = reopening(&harness, &Engine::default(), folder(&dirs, &agent, &session)?, &session)?;
@@ -831,6 +834,8 @@ enum Running {
     /// Started by th; the terminal it is in.
     Background(String),
     Elsewhere(i64),
+    /// In a server of its harness, where any number of windows can join.
+    Shared,
     No,
 }
 
@@ -838,11 +843,24 @@ fn running(state: &Path, agent: &MailAgent, session: &str) -> Running {
     if let Some(terminal) = terminal_in(state, session).filter(|t| agent_terminal::exists(t)) {
         return Running::Background(terminal);
     }
-    // OpenCode sessions live in its shared server, so any number can look on.
-    if agent.harness == "opencode" {
-        return Running::No;
-    }
     let all = commands();
+    // OpenCode sessions live in its shared server.
+    if agent.harness == "opencode" {
+        let is_up = agent.pid.is_some_and(|p| all.get(&p).is_some_and(|c| is_harness(c)));
+        return if is_up { Running::Shared } else { Running::No };
+    }
+    // Codex says nothing about its process, but it keeps the session's log open.
+    if agent.harness == "codex" {
+        let home = dirs_next::home_dir().unwrap_or_default();
+        let writers = crate::mail_roster::codex_rollout(&home, session).map(|log| writers(&log)).unwrap_or_default();
+        if let Some(command) = writers.iter().find_map(|p| all.get(p)) {
+            return if command.contains("--managed-daemon") {
+                Running::Shared
+            } else {
+                Running::Elsewhere(writers[0])
+            };
+        }
+    }
     if let Some(p) = agent.pid.filter(|p| all.get(p).is_some_and(|c| is_harness(c))) {
         return Running::Elsewhere(p);
     }
@@ -850,6 +868,148 @@ fn running(state: &Path, agent: &MailAgent, session: &str) -> Running {
     all.iter()
         .find(|(_, c)| is_codex_in(c, session))
         .map_or(Running::No, |(p, _)| Running::Elsewhere(*p))
+}
+
+/// The processes that have this file open.
+fn writers(file: &Path) -> Vec<i64> {
+    let Ok(out) = Command::new("lsof").arg("-t").arg("--").arg(file).output() else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()
+}
+
+// ── Taking over ───────────────────────────────────────────────────────
+
+fn watch(mail: &Mail, name: &str, window: Window) -> Result<()> {
+    let store = local(mail)?;
+    match crate::watch::run(store, name, window)? {
+        Some(terminal) => agent_terminal::open(&terminal, name, window),
+        None => Ok(()),
+    }
+}
+
+/// The terminal of our own that an agent has by now.
+pub fn own_terminal(store: &MailStore, name: &str) -> Option<String> {
+    let session = store.session_of(name).ok()??;
+    terminal_name(&session).filter(|t| agent_terminal::exists(t))
+}
+
+/// Move an agent from the window it was started in to a terminal of our own:
+/// close it there, then go on with the same session. Whatever else runs inside
+/// that window ends with it. Returns the new terminal.
+pub fn take_over(store: &MailStore, name: &str) -> Result<String> {
+    let agent = store.get_agent(name)?.with_context(|| format!("no agent called '{name}'"))?;
+    let dirs = Dirs::real();
+    let session = store
+        .session_of(name)?
+        .filter(|s| is_safe_id(s))
+        .with_context(|| format!("{name} has no session to go on with"))?;
+    let harness = harness_of(&agent.harness)?;
+    // Everything that can go wrong should, while it still runs over there.
+    let mut launch = reopening(&harness, &Engine::default(), folder(&dirs, &agent, &session)?, &session)?;
+    match running(&dirs.sessions, &agent, &session) {
+        Running::Background(terminal) => return Ok(terminal),
+        Running::Elsewhere(pid) => {
+            launch.argv.extend(kept_flags(&harness.name, &arguments(pid)));
+            let window = terminal_of(pid);
+            close(pid).with_context(|| format!("{name} is still in its own window"))?;
+            if let Some(tty) = window {
+                leave_word(&tty, name);
+            }
+        }
+        Running::Shared | Running::No => {}
+    }
+    reopen(store, &dirs, &agent, &session, &harness, launch)
+}
+
+fn arguments(pid: i64) -> Vec<String> {
+    let Ok(pid) = u32::try_from(pid).map(sysinfo::Pid::from_u32) else {
+        return Vec::new();
+    };
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[pid]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always),
+    );
+    let args = sys.process(pid).map(|p| p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect());
+    args.unwrap_or_default()
+}
+
+/// What the person chose when they started it, and the session doesn't remember.
+fn kept_flags(harness: &str, args: &[String]) -> Vec<String> {
+    let (with_value, alone): (&[&str], &[&str]) = match harness {
+        "claude" => (
+            &["--model", "--effort", "--permission-mode", "--agent", "--add-dir", "--mcp-config"],
+            &["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"],
+        ),
+        "codex" => (
+            &[
+                "--model",
+                "-m",
+                "--profile",
+                "-p",
+                "--sandbox",
+                "-s",
+                "--ask-for-approval",
+                "-a",
+                "--config",
+                "-c",
+            ],
+            &["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--search"],
+        ),
+        "antigravity" => (&["--model"], &["--dangerously-skip-permissions"]),
+        _ => (&[], &[]),
+    };
+    let mut kept = Vec::new();
+    let mut args = args.iter().skip(1).take_while(|a| *a != "--");
+    while let Some(a) = args.next() {
+        if alone.contains(&a.as_str()) || a.split_once('=').is_some_and(|(flag, _)| with_value.contains(&flag)) {
+            kept.push(a.clone());
+        } else if with_value.contains(&a.as_str()) {
+            if let Some(value) = args.next() {
+                kept.extend([a.clone(), value.clone()]);
+            }
+        }
+    }
+    kept
+}
+
+/// Ask a harness to stop, as closing its window would, and wait until it has.
+#[cfg(unix)]
+fn close(pid: i64) -> Result<()> {
+    use nix::sys::signal::{kill, Signal};
+    // The pid was looked up just now, and it has to be a harness still.
+    if !commands().get(&pid).is_some_and(|c| is_harness(c)) {
+        return Ok(());
+    }
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(pid)?);
+    kill(pid, Signal::SIGTERM).context("could not close it there")?;
+    for _ in 0..150 {
+        if kill(pid, None).is_err() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    bail!("it was asked to close, and didn't within 15 seconds. Close it there, then try again")
+}
+#[cfg(not(unix))]
+fn close(_: i64) -> Result<()> {
+    bail!("close it there first, then open it here")
+}
+
+/// Say in the window that an agent left where it is now.
+fn leave_word(tty: &str, name: &str) {
+    let device = Path::new("/dev").join(tty);
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(device) {
+        use std::io::Write as _;
+        // After the shell has drawn its prompt again.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let _ = write!(
+            f,
+            "\r\n{name} was moved to another window and goes on there. Open it here too: th resume {name}\r\n"
+        );
+    }
 }
 
 /// `command` starts with the process name. The tmux server that started a
@@ -910,20 +1070,28 @@ pub fn terminal_in(state: &Path, session: &str) -> Option<String> {
     Some(name.trim().to_string()).filter(|n| !n.is_empty())
 }
 
-/// Become the terminal of a running background agent. Unlike `th resume` this
-/// never starts one: closing the view must not close the agent.
+/// Show an agent that runs somewhere, whole or as its log. Unlike `th resume`
+/// this never starts one: closing the view must not close the agent.
 ///
 /// # Errors
-/// Returns an error when the agent has no terminal of its own.
+/// Returns an error when it doesn't run.
 pub async fn show_terminal(agent: &str) -> Result<()> {
     let mail = Mail::open().await?;
-    let session = local(&mail)?.session_of(agent)?;
-    let terminal = session
-        .as_deref()
-        .and_then(terminal_name)
-        .filter(|t| agent_terminal::exists(t))
-        .with_context(|| format!("{agent} doesn't run in the background, so it has no terminal to show here"))?;
-    agent_terminal::open(&terminal, agent, Window::Its)
+    let store = local(&mail)?;
+    let nothing = || format!("{agent} isn't running, so it has no terminal to show here");
+    let known = store.get_agent(agent)?.with_context(nothing)?;
+    let session = store.session_of(agent)?.filter(|s| is_safe_id(s)).with_context(nothing)?;
+    let dirs = Dirs::real();
+    match running(&dirs.sessions, &known, &session) {
+        Running::Background(terminal) => agent_terminal::open(&terminal, agent, Window::Its),
+        Running::Elsewhere(_) => watch(&mail, agent, Window::Its),
+        Running::Shared => {
+            let harness = harness_of(&known.harness)?;
+            // One more window on it, which ends with this view.
+            Err(reopening(&harness, &Engine::default(), folder(&dirs, &known, &session)?, &session)?.here())
+        }
+        Running::No => bail!(nothing()),
+    }
 }
 
 /// The person said that agents may trust `dir`, so answer Claude Code's question
@@ -1449,5 +1617,32 @@ mod tests {
         assert_eq!(folder(&dirs, &a, "s").unwrap(), gone);
         std::fs::remove_dir(&gone).unwrap();
         assert!(folder(&dirs, &a, "s").unwrap_err().to_string().contains("no longer exists"));
+    }
+
+    #[test]
+    fn moving_an_agent_keeps_how_it_was_started() {
+        let kept = |harness: &str, line: &str| kept_flags(harness, &line.split(' ').map(String::from).collect::<Vec<_>>()).join(" ");
+        assert_eq!(
+            kept(
+                "claude",
+                "/x/claude --session-id 12 --settings {} --model opus --permission-mode=plan --dangerously-skip-permissions fix"
+            ),
+            "--model opus --permission-mode=plan --dangerously-skip-permissions"
+        );
+        assert_eq!(kept("claude", "claude --resume 12 -- --model x"), "");
+        assert_eq!(kept("codex", "codex -p work resume 12 --yolo"), "-p work --yolo");
+        assert_eq!(kept("codex", "codex -m"), "");
+        assert_eq!(kept("other", "x --model y"), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_process_that_has_a_log_open_is_found() {
+        if Command::new("lsof").arg("-v").output().is_err() {
+            return;
+        }
+        let f = tempfile::NamedTempFile::new().unwrap();
+        assert!(writers(f.path()).contains(&i64::from(std::process::id())));
+        assert!(writers(Path::new("/gone")).is_empty());
     }
 }

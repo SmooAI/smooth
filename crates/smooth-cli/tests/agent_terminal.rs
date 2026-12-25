@@ -267,6 +267,49 @@ fn one_that_the_person_typed_opens_elsewhere_and_outlives_its_window() {
 }
 
 #[test]
+fn one_in_a_window_of_its_own_is_watched_and_then_moved() {
+    let rig = Rig::new(AGENT);
+    registering(&rig);
+    // Its log, and a new session tells what it was started with.
+    let agent = std::fs::read_to_string(rig.at("bin/claude")).unwrap();
+    std::fs::write(rig.at("bin/claude"), agent.replace("start aaaa1111", "echo \"args $*\"\nstart aaaa1111")).unwrap();
+    let logs = rig.0.path().join("home/.claude/projects/w");
+    std::fs::create_dir_all(&logs).unwrap();
+    let log = serde_json::json!([
+        {"type": "user", "cwd": rig.at("work"), "message": {"content": "fix the login"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Fixed it."}], "stop_reason": "tool_use"}}
+    ]);
+    let log: String = log.as_array().unwrap().iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(logs.join("aaaa1111.jsonl"), log).unwrap();
+
+    // Plain, so without any terminal of ours.
+    let own = rig.shell("claude --model opus fix; echo shell is back; read -r x", 80, 20);
+    own.wait("online as 'cc-work-aaaa'");
+    let since = Instant::now();
+    while !said(&rig.th(&["agent", "list"])).contains("cc-work-aaaa") {
+        assert!(since.elapsed() < WAIT, "it should register");
+    }
+    let mac = rig.window("cc-work-aaaa", 100, 30);
+    mac.wait("Watching cc-work-aaaa");
+    mac.wait("❯ fix the login");
+    mac.wait("Fixed it.");
+    assert_eq!(hosts(&rig.0.path().join("hosts")), 0, "looking on starts nothing");
+
+    mac.pty.write(b"\x14").unwrap();
+    mac.wait("Move cc-work-aaaa here?");
+    mac.wait("after this turn");
+    mac.pty.write(b"n").unwrap();
+    own.wait("shell is back");
+    own.wait("was moved to another window");
+    mac.wait("args --resume aaaa1111 --model opus");
+    mac.type_line("here now");
+    mac.wait("heard here now");
+
+    let back = rig.run_in_window(&["resume", "cc-work-aaaa"], 80, 20);
+    back.wait("heard here now");
+}
+
+#[test]
 fn a_typed_one_ends_as_if_nothing_were_in_between() {
     let rig = Rig::new("#!/bin/sh\necho \"got $*\"\nexit 3\n");
     let sh = format!("{} live run claude 'a b'; echo code $?", env!("CARGO_BIN_EXE_th"));

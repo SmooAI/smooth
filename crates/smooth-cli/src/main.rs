@@ -86,6 +86,7 @@ mod team;
 mod team_screen;
 /// `th vault` — credentials an agent can use but never read (ADR-015).
 mod vault;
+mod watch;
 
 use smooai::cmd_orgs;
 

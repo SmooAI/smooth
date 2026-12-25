@@ -87,11 +87,13 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable {
     var needsYou: Bool
     var ago: String
     var summary: String
-    /// It runs in the background, so its terminal can be shown here.
+    /// It runs in a terminal of `th`'s. One that doesn't is watched from its log.
     var hasTerminal: Bool
     var question: String? = nil
 
     var id: String { name }
+
+    var canBeShown: Bool { isLive || hasTerminal }
 
     var harnessName: String { harnessTitle(harness) }
 

@@ -769,6 +769,8 @@ async fn ws_session(mut socket: WebSocket, engine: Engine, board: Option<BoardSt
     // The board is read by running `th`, which takes a while: its answers come
     // back here, so that output and typing don't wait for them.
     let (answers, mut answered) = tokio::sync::mpsc::unbounded_channel::<ServerFrame>();
+    let (shown, mut agents_said) = tokio::sync::mpsc::channel::<ServerFrame>(64);
+    let mut agents = crate::board_route::AgentTerminals::new(board.clone(), shown);
     let mut rx = engine.subscribe();
     let mut attached = Attachments::default();
     let hello = match engine.hello() {
@@ -812,6 +814,11 @@ async fn ws_session(mut socket: WebSocket, engine: Engine, board: Option<BoardSt
                     break;
                 }
             }
+            Some(frame) = agents_said.recv() => {
+                if socket.send(Message::Text(frame.to_wire().into())).await.is_err() {
+                    break;
+                }
+            }
             msg = socket.recv() => {
                 let text = match msg {
                     Some(Ok(Message::Text(t))) => t.to_string(),
@@ -827,7 +834,11 @@ async fn ws_session(mut socket: WebSocket, engine: Engine, board: Option<BoardSt
                     });
                     continue;
                 }
-                let replies = handle_client_text(&engine, &text, &mut attached).await;
+                let replies = match agents.take(&text).await {
+                    Some(Ok(())) => continue,
+                    Some(Err(e)) => vec![ServerFrame::error(client_seq(&text), "failed", format!("{e:#}"))],
+                    None => handle_client_text(&engine, &text, &mut attached).await,
+                };
                 for r in replies {
                     if socket.send(Message::Text(r.to_wire().into())).await.is_err() {
                         break;
@@ -1506,6 +1517,42 @@ mod tests {
         assert_eq!(next(&mut ws).await["ref"], 5);
         let v = next(&mut ws).await;
         assert_eq!(v, json!({"channel":"flow","type":"flow.board","ref":4,"status":200,"data":{"repos":[]}}));
+
+        // An agent's terminal goes by the frames of a session's.
+        let argv = ["sh", "-c", r#"echo "$*"; stty size; read -r x; stty size; echo "heard $x"; read -r x"#, "th"];
+        let board = BoardState::with_argv(Some(argv.map(std::ffi::OsString::from).to_vec()), Some("tok".into()));
+        let mut ws = connect(flow_router_with(engine(tmp.path()), Some("tok".into()), Some(board))).await;
+        async fn until(ws: &mut Ws, what: &str) -> String {
+            use base64::Engine as _;
+            let mut seen = String::new();
+            while !seen.contains(what) {
+                let v = next(ws).await;
+                assert_eq!((&v["type"], &v["id"]), (&json!("flow.output"), &json!("agent:bob")), "{v}");
+                let bytes = base64::engine::general_purpose::STANDARD.decode(v["data_b64"].as_str().unwrap()).unwrap();
+                seen.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            seen
+        }
+        for _ in 0..2 {
+            ws.send(say(r#"{"channel":"flow","type":"flow.attach","id":"agent:bob","cols":50,"rows":20}"#))
+                .await
+                .unwrap();
+            let seen = until(&mut ws, "20 50").await;
+            assert!(seen.starts_with("\x1bc") && seen.contains("terminal -- bob"), "{seen:?}");
+        }
+        ws.send(say(r#"{"channel":"flow","type":"flow.resize","id":"agent:bob","cols":60,"rows":21}"#))
+            .await
+            .unwrap();
+        ws.send(say(r#"{"channel":"flow","type":"flow.input","id":"agent:bob","data_b64":"aGkK"}"#))
+            .await
+            .unwrap();
+        assert!(until(&mut ws, "heard hi").await.contains("21 60"));
+        ws.send(say(r#"{"channel":"flow","type":"flow.detach","id":"agent:bob"}"#)).await.unwrap();
+        ws.send(say(r#"{"channel":"flow","type":"flow.input","id":"agent:bob","data_b64":"aGkK","seq":9}"#))
+            .await
+            .unwrap();
+        let v = next(&mut ws).await;
+        assert_eq!((&v["type"], &v["ref"]), (&json!("flow.error"), &json!(9)));
 
         let tmp = tempfile::tempdir().unwrap();
         let mut ws = connect(flow_router(engine(tmp.path()), Some("tok".into()))).await;

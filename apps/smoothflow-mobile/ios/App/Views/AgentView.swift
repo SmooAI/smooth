@@ -1,11 +1,13 @@
 import SwiftUI
 
 /// One agent: status, project link, chat with Markdown, task, docs, pending question card,
-/// and a composer. (An agent's terminal isn't shown on phone yet — intentionally omitted.)
+/// its terminal, and a composer.
 struct AgentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let board: BoardStore
     let agentName: String
+    /// Whose socket carries the terminal; the previews have none.
+    var client: FlowClient?
     var onBigSmooth: (() -> Void)?
 
     @State private var tab: Tab = .chat
@@ -15,6 +17,7 @@ struct AgentView: View {
 
     enum Tab: String, CaseIterable, Identifiable {
         case chat = "Chat"
+        case terminal = "Terminal"
         case tasks = "Task"
         case docs = "Docs"
         var id: String { rawValue }
@@ -22,6 +25,10 @@ struct AgentView: View {
 
     private var agent: Agent? { board.board?.agents.first(where: { $0.name == agentName }) }
     private var job: Job? { agent.flatMap { board.board?.job(of: $0) } }
+
+    private var tabs: [Tab] {
+        Tab.allCases.filter { $0 != .terminal || (client != nil && agent?.canBeShown == true) }
+    }
 
     private var storyKey: BoardStore.Key? {
         guard let root = job?.root, let id = job?.about?.id else { return nil }
@@ -45,6 +52,44 @@ struct AgentView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if tab == .terminal, let client {
+                // It scrolls by itself, and needs the height.
+                HStack(spacing: FlowTheme.Space.sm) {
+                    if let agent { StateIndicator(kind: FlowTheme.indicator(for: agent)) }
+                    Text(agentName).font(FlowTheme.TextStyle.sectionTitle).foregroundStyle(FlowTheme.ink)
+                    Spacer()
+                }
+                .padding(.horizontal, FlowTheme.Space.lg)
+                .padding(.bottom, FlowTheme.Space.xs)
+                tabBar
+                FlowHairline()
+                TerminalTab(client: client, sessionId: "agent:\(agentName)")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                page
+            }
+        }
+        .background(FlowTheme.ground.ignoresSafeArea())
+        .onChange(of: tabs) { _, left in
+            if !left.contains(tab) { tab = .chat }
+        }
+        .navigationTitle(showNavTitle && tab != .terminal ? agentName : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let onBigSmooth {
+                    BigSmoothCompactDot(action: onBigSmooth)
+                }
+            }
+        }
+        .task(id: storyKey) {
+            guard let storyKey else { return }
+            await board.follow(storyKey)
+        }
+    }
+
+    private var page: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -77,20 +122,6 @@ struct AgentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             FlowHairline()
             composer
-        }
-        .background(FlowTheme.ground.ignoresSafeArea())
-        .navigationTitle(showNavTitle ? agentName : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if let onBigSmooth {
-                    BigSmoothCompactDot(action: onBigSmooth)
-                }
-            }
-        }
-        .task(id: storyKey) {
-            guard let storyKey else { return }
-            await board.follow(storyKey)
         }
     }
 
@@ -144,7 +175,7 @@ struct AgentView: View {
 
     private var tabBar: some View {
         HStack(spacing: FlowTheme.Space.xs) {
-            ForEach(Tab.allCases) { item in
+            ForEach(tabs) { item in
                 let selected = tab == item
                 Button {
                     withAnimation(FlowTheme.transition(reduceMotion: reduceMotion)) { tab = item }
@@ -172,7 +203,7 @@ struct AgentView: View {
     @ViewBuilder
     private var tabContent: some View {
         switch tab {
-        case .chat:
+        case .chat, .terminal:
             chatTab
         case .tasks:
             taskTab

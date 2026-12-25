@@ -567,9 +567,18 @@ for the overview, else `card`, `teams`, `send`, `start`, `create`, `rename`,
 `data` are what it answers (`data.error` says why when `status` is not 200).
 
 Answers take as long as `th board` does and may overtake each other, so match
-them by `ref`. Everything else on the socket goes on meanwhile. Agent terminals
-(`/api/board/terminal`) are not available this way. A daemon without this frame
-ignores it, so a client needs a time limit.
+them by `ref`. Everything else on the socket goes on meanwhile. A daemon without
+this frame ignores it, so a client needs a time limit.
+
+### An agent's terminal over WS
+
+The board's agents have terminals too, and one that runs in a window th can't
+reach shows as its log (`th board terminal <name>`). On this socket they go by a
+session's frames, with `agent:<name>` as the `id`: `flow.attach`, `flow.output`,
+`flow.input`, `flow.resize` and `flow.detach`. There is no `flow.replay`: every
+attach starts a new view, whose first output resets the screen and draws it all.
+Detaching or hanging up leaves the agent running. An older daemon answers the
+attach with `flow.error`.
 
 ### `flow.handoff` over WS
 

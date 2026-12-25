@@ -37,8 +37,8 @@ extension SurfaceTab {
     mutating func sync(crew: [Agent]) {
         guard var b = board else { return }
         if let only = b.only, !crew.contains(where: { $0.name == only }) { b.only = nil }
-        // Somebody without a terminal here has little to show next to the rest.
-        let shown = crew.filter { $0.name == b.only || ($0.hasTerminal && !b.closed.contains($0.name)) }
+        // Somebody who has stopped has little to show next to the rest.
+        let shown = crew.filter { $0.name == b.only || ($0.canBeShown && !b.closed.contains($0.name)) }
         let names = (shown.isEmpty ? crew.filter { !b.closed.contains($0.name) } : shown).map(\.name)
 
         let kept = b.agents.filter { names.contains($0.value) }

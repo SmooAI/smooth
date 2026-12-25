@@ -120,6 +120,8 @@ struct Session {
     turns: Vec<(bool, String)>,
     replied_at: Option<DateTime<Utc>>,
     is_working: bool,
+    /// By what it says alone: `is_working` is also true just after a turn.
+    is_open: bool,
 }
 
 impl Session {
@@ -500,6 +502,7 @@ fn claude(home: &Path, id: &str) -> Option<Session> {
         }
     }
     s.is_working = is_mid_turn(age, is_open);
+    s.is_open = is_open && age < OPEN_TURN;
     Some(s)
 }
 
@@ -552,6 +555,14 @@ fn codex_db(home: &Path) -> Option<PathBuf> {
     Some(db)
 }
 
+pub fn codex_rollout(home: &Path, id: &str) -> Option<PathBuf> {
+    open_db(&codex_db(home)?)?
+        .query_row("SELECT rollout_path FROM threads WHERE id = ?1", [id], |r| r.get::<_, String>(0))
+        .optional()
+        .ok()?
+        .map(PathBuf::from)
+}
+
 fn codex(home: &Path, id: &str) -> Option<Session> {
     let (title, rollout): (String, String) = open_db(&codex_db(home)?)?
         .query_row("SELECT title, rollout_path FROM threads WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -582,6 +593,7 @@ fn codex(home: &Path, id: &str) -> Option<Session> {
             s.turns.push((who == "assistant", text));
         }
         s.is_working = is_mid_turn(age, is_open);
+        s.is_open = is_open && age < OPEN_TURN;
     }
     Some(s)
 }
@@ -621,9 +633,23 @@ fn opencode(home: &Path, id: &str) -> Option<Session> {
     Some(s)
 }
 
+fn antigravity_log(home: &Path, id: &str) -> PathBuf {
+    let brain = home.join(".gemini/antigravity-cli/brain");
+    brain.join(id).join(".system_generated/logs/transcript_full.jsonl")
+}
+
+/// The prompt is followed by the time, settings and the like.
+fn antigravity_request(content: &str) -> &str {
+    content
+        .split_once("<USER_REQUEST>")
+        .and_then(|(_, rest)| rest.split_once("</USER_REQUEST>"))
+        .map_or(content, |(said, _)| said)
+        .trim()
+}
+
 fn antigravity(home: &Path, id: &str) -> Option<Session> {
     let root = home.join(".gemini/antigravity-cli");
-    let (lines, age) = tail(&root.join("brain").join(id).join(".system_generated/logs/transcript_full.jsonl"))?;
+    let (lines, age) = tail(&antigravity_log(home, id))?;
     let title = open_db(&root.join("conversation_summaries.db"))
         .and_then(|db| {
             db.query_row("SELECT title FROM conversation_summaries WHERE conversation_id = ?1", [id], |r| r.get(0))
@@ -637,12 +663,7 @@ fn antigravity(home: &Path, id: &str) -> Option<Session> {
         match l["type"].as_str() {
             Some("USER_INPUT") => {
                 is_open = true;
-                // The prompt is followed by the time, settings and the like.
-                let text = content
-                    .split_once("<USER_REQUEST>")
-                    .and_then(|(_, rest)| rest.split_once("</USER_REQUEST>"))
-                    .map_or(content, |(said, _)| said)
-                    .trim();
+                let text = antigravity_request(content);
                 if !text.is_empty() {
                     s.turns.push((false, text.to_string()));
                 }
@@ -662,7 +683,139 @@ fn antigravity(home: &Path, id: &str) -> Option<Session> {
         s.title = s.turns.iter().find(|(is_agent, _)| !is_agent).map(|(_, t)| t.clone()).unwrap_or_default();
     }
     s.is_working = is_mid_turn(age, is_open);
+    s.is_open = is_open && age < OPEN_TURN;
     Some(s)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    Person,
+    Agent,
+    /// Something the agent did: a command, an edit.
+    Tool,
+}
+
+/// What a session's log holds, oldest first, and whether a turn is running.
+pub struct Transcript {
+    pub said: Vec<(By, String)>,
+    pub is_working: bool,
+}
+
+/// `None` when there is no log. Not for OpenCode, whose sessions any number of
+/// windows can open.
+pub fn transcript(dirs: &Dirs, harness: &str, id: &str) -> Option<Transcript> {
+    let (path, (_, session)) = match harness {
+        "codex" => (codex_rollout(&dirs.home, id)?, read_session(dirs, harness, &[id.to_string()])),
+        "antigravity" => (antigravity_log(&dirs.home, id), read_session(dirs, harness, &[id.to_string()])),
+        "opencode" => return None,
+        _ => (claude_transcript(&dirs.home, id)?, read_session(dirs, harness, &[id.to_string()])),
+    };
+    let mut said = Vec::new();
+    for l in &tail(&path)?.0 {
+        match harness {
+            "codex" => codex_said(l, &mut said),
+            "antigravity" => antigravity_said(l, &mut said),
+            _ => claude_said(l, &mut said),
+        }
+    }
+    Some(Transcript {
+        said,
+        is_working: session.is_open,
+    })
+}
+
+fn claude_said(l: &Value, said: &mut Vec<(By, String)>) {
+    let by = match l["type"].as_str() {
+        Some("user") => By::Person,
+        Some("assistant") => By::Agent,
+        _ => return,
+    };
+    if l["isMeta"] == true || l["isSidechain"] == true {
+        return;
+    }
+    let content = &l["message"]["content"];
+    let one = [content.clone()];
+    for part in content.as_array().map_or(&one[..], Vec::as_slice) {
+        match part["type"].as_str() {
+            Some("tool_use") => said.push((By::Tool, did(part["name"].as_str().unwrap_or("tool"), &part["input"]))),
+            None | Some("text") => {
+                let text = part.as_str().or_else(|| part["text"].as_str()).unwrap_or_default().trim();
+                // Commands, reminders and the like are recorded as the person's.
+                if !text.is_empty() && !(by == By::Person && text.starts_with('<')) {
+                    said.push((by, text.to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn codex_said(l: &Value, said: &mut Vec<(By, String)>) {
+    let p = &l["payload"];
+    if l["type"] != "response_item" {
+        return;
+    }
+    match p["type"].as_str() {
+        Some("message") => {
+            let text = text_of(&p["content"]);
+            let by = if p["role"] == "assistant" { By::Agent } else { By::Person };
+            // Codex records its own setup text as the user's.
+            let is_setup = by == By::Person && (p["role"] != "user" || text.starts_with('<') || text.starts_with("# AGENTS.md"));
+            if !text.is_empty() && !is_setup {
+                said.push((by, text));
+            }
+        }
+        Some("function_call" | "custom_tool_call") => {
+            let raw = p["arguments"].as_str().or_else(|| p["input"].as_str()).unwrap_or_default();
+            let input = serde_json::from_str(raw).unwrap_or_else(|_| Value::from(raw));
+            said.push((By::Tool, did(p["name"].as_str().unwrap_or("tool"), &input)));
+        }
+        Some("local_shell_call") => said.push((By::Tool, did("shell", &p["action"]))),
+        _ => {}
+    }
+}
+
+fn antigravity_said(l: &Value, said: &mut Vec<(By, String)>) {
+    let content = l["content"].as_str().unwrap_or_default();
+    let (by, text) = match l["type"].as_str() {
+        Some("USER_INPUT") => (By::Person, antigravity_request(content)),
+        Some("PLANNER_RESPONSE") => (By::Agent, content.trim()),
+        _ => return,
+    };
+    if !text.is_empty() {
+        said.push((by, text.to_string()));
+    }
+    for c in l["tool_calls"].as_array().into_iter().flatten() {
+        said.push((By::Tool, did(c["name"].as_str().unwrap_or("tool"), &c["args"])));
+    }
+}
+
+/// One line for a tool call: its name and what it is about.
+fn did(name: &str, input: &Value) -> String {
+    const TELLING: [&str; 13] = [
+        "description",
+        "toolSummary",
+        "command",
+        "cmd",
+        "CommandLine",
+        "file_path",
+        "path",
+        "AbsolutePath",
+        "TargetFile",
+        "pattern",
+        "query",
+        "url",
+        "prompt",
+    ];
+    let about = match input {
+        Value::String(s) => s.lines().next().unwrap_or_default().to_string(),
+        _ => TELLING.iter().map(|k| &input[*k]).find(|v| !v.is_null()).map_or_else(String::new, |v| match v {
+            Value::String(s) => s.clone(),
+            Value::Array(words) => words.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
+            _ => String::new(),
+        }),
+    };
+    one_line(&format!("{name}  {about}"), 160)
 }
 
 /// Ask the model routed to `summarize` about the agents whose summary is missing
@@ -1032,5 +1185,48 @@ mod tests {
         let turns: Vec<_> = (0..12).map(|i| (i % 2 == 1, format!("turn{i}."))).collect();
         let p = prompt(&turns);
         assert!(p.contains("AGENT: turn11.") && p.contains("USER: turn4.") && !p.contains("turn3."));
+    }
+
+    #[test]
+    fn a_log_reads_as_what_was_said_and_done() {
+        use serde_json::json;
+        let read = |f: fn(&Value, &mut Vec<(By, String)>), lines: Value| {
+            let mut said = Vec::new();
+            lines.as_array().unwrap().iter().for_each(|l| f(l, &mut said));
+            said
+        };
+        let expected = |did: &str| vec![(By::Person, "fix it".to_string()), (By::Agent, "On it.".into()), (By::Tool, did.into())];
+
+        let lines = json!([
+            {"type": "user", "message": {"content": "fix it"}},
+            {"type": "user", "message": {"content": "<system-reminder>no</system-reminder>"}},
+            {"type": "user", "isMeta": true, "message": {"content": "no"}},
+            {"type": "assistant", "isSidechain": true, "message": {"content": [{"type": "text", "text": "no"}]}},
+            {"type": "assistant", "message": {"content": [
+                {"type": "thinking", "thinking": "no"},
+                {"type": "text", "text": "On it."},
+                {"type": "tool_use", "name": "Bash", "input": {"command": "cargo test", "description": "Run the tests"}}
+            ]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "no"}]}}
+        ]);
+        assert_eq!(read(claude_said, lines), expected("Bash Run the tests"));
+
+        let lines = json!([
+            {"type": "response_item", "payload": {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "no"}]}},
+            {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "# AGENTS.md no"}]}},
+            {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "fix it"}]}},
+            {"type": "event_msg", "payload": {"type": "agent_message", "message": "twice"}},
+            {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "On it."}]}},
+            {"type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": "{\"command\":[\"ls\",\"-l\"]}"}}
+        ]);
+        assert_eq!(read(codex_said, lines), expected("shell ls -l"));
+
+        let lines = json!([
+            {"type": "USER_INPUT", "content": "<USER_REQUEST>\nfix it\n</USER_REQUEST>\n<METADATA>no"},
+            {"type": "PLANNER_RESPONSE", "content": "On it.", "tool_calls": [{"name": "view_file", "args": {"AbsolutePath": "/a/b.rs"}}]}
+        ]);
+        assert_eq!(read(antigravity_said, lines), expected("view_file /a/b.rs"));
+        assert_eq!(did("x", &json!({"n": 1})), "x");
+        assert_eq!(did("apply_patch", &json!("*** Begin\u{1b}[2J\nmore")), "apply_patch Begin[2J");
     }
 }

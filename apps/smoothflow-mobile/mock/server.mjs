@@ -338,6 +338,10 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             ws.send(frame('flow.screen', { id: s.id, cols: 80, rows: 24, text: screenFor(s) }));
         },
         'flow.attach': (ws, m) => {
+            if (m.id?.startsWith('agent:')) {
+                const drawn = `\x1bc\x1b[3JWatching ${m.id.slice(6)}\r\n❯ `;
+                return ws.send(frame('flow.output', { id: m.id, seq: ++seq, data_b64: Buffer.from(drawn).toString('base64') }));
+            }
             const s = sessions.get(m.id);
             if (!s) return;
             ws.send(frame('flow.output', { id: s.id, seq: ++seq, data_b64: Buffer.from(redrawFor(s)).toString('base64') }));
@@ -349,6 +353,10 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             if (s && s.unread) touch(s, { unread: false });
         },
         'flow.input': (_ws, m) => {
+            if (m.id?.startsWith('agent:')) {
+                for (const c of wss.clients) if (c.readyState === 1) c.send(frame('flow.output', { id: m.id, seq: ++seq, data_b64: m.data_b64 }));
+                return;
+            }
             const s = sessions.get(m.id);
             if (!s) return;
             const text = Buffer.from(m.data_b64 ?? '', 'base64').toString('utf8');

@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use anyhow::Context as _;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -23,8 +24,11 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use smooth_flow::protocol::{parse_client_frame, ClientFrame, ServerFrame};
 use smooth_flow::pty::PtyAttach;
 use tokio::sync::Mutex;
 
@@ -175,8 +179,8 @@ pub fn board_router(state: BoardState) -> Router {
 }
 
 /// What a client asks over the flow socket instead of HTTP: a phone behind the
-/// relay has nothing else. `what` is the path below `/api/board/`. Terminals are
-/// not among them.
+/// relay has nothing else. `what` is the path below `/api/board/`. For the
+/// terminals see [`AgentTerminals`].
 pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Value) {
     fn read<T: serde::de::DeserializeOwned>(with: Value) -> Result<T, Failure> {
         serde_json::from_value(with).map_err(|e| failure(StatusCode::BAD_REQUEST, &e.to_string()))
@@ -371,12 +375,18 @@ struct Size {
     rows: u16,
 }
 
+impl BoardState {
+    fn terminal_of(&self, agent: String) -> Option<Vec<String>> {
+        let mut argv: Vec<String> = self.argv.as_ref()?.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        argv.extend(["terminal".into(), "--".into(), agent]);
+        Some(argv)
+    }
+}
+
 async fn terminal(State(st): State<BoardState>, Query(q): Query<TerminalQuery>, ws: WebSocketUpgrade) -> Response {
-    let Some(argv) = &st.argv else {
+    let Some(argv) = st.terminal_of(q.agent) else {
         return failure(StatusCode::SERVICE_UNAVAILABLE, "No `th` found for this daemon.").into_response();
     };
-    let mut argv: Vec<String> = argv.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-    argv.extend(["terminal".into(), "--".into(), q.agent]);
     ws.on_upgrade(move |socket| show(socket, argv, q.cols, q.rows))
 }
 
@@ -424,6 +434,74 @@ async fn show(mut socket: WebSocket, argv: Vec<String>, cols: u16, rows: u16) {
     }
     pty.close();
     let _ = socket.send(Message::Close(None)).await;
+}
+
+/// The agents' terminals one client of the flow socket has open. They go by
+/// the frames of a session's terminal, with `agent:<name>` as the session.
+pub struct AgentTerminals {
+    board: Option<BoardState>,
+    shown: tokio::sync::mpsc::Sender<ServerFrame>,
+    open: HashMap<String, Arc<PtyAttach>>,
+}
+
+impl AgentTerminals {
+    pub fn new(board: Option<BoardState>, shown: tokio::sync::mpsc::Sender<ServerFrame>) -> Self {
+        Self {
+            board,
+            shown,
+            open: HashMap::new(),
+        }
+    }
+
+    /// `None`: this frame is about something else.
+    pub async fn take(&mut self, text: &str) -> Option<anyhow::Result<()>> {
+        // This sees every key someone types, so look before reading it.
+        if !text.contains("\"agent:") {
+            return None;
+        }
+        let frame = parse_client_frame(text).ok()??;
+        let (ClientFrame::Attach { id, .. } | ClientFrame::Detach { id } | ClientFrame::Input { id, .. } | ClientFrame::Resize { id, .. }) = &frame else {
+            return None;
+        };
+        let agent = id.strip_prefix("agent:")?.to_string();
+        Some(self.act(agent, frame).await)
+    }
+
+    async fn act(&mut self, agent: String, frame: ClientFrame) -> anyhow::Result<()> {
+        match frame {
+            ClientFrame::Attach { id, cols, rows, .. } => {
+                let argv = self
+                    .board
+                    .as_ref()
+                    .and_then(|b| b.terminal_of(agent))
+                    .context("No `th` found for this daemon.")?;
+                // The client starts over with an empty screen, so draw it all.
+                self.open.remove(&id);
+                let (shown, of) = (self.shown.clone(), id.clone());
+                let on_output = Arc::new(move |seq, bytes: Vec<u8>| {
+                    // An empty chunk is the end; the last screen says why.
+                    if !bytes.is_empty() {
+                        let data_b64 = BASE64.encode(if seq == 0 { [b"\x1bc\x1b[3J", &bytes[..]].concat() } else { bytes });
+                        let _ = shown.blocking_send(ServerFrame::Output { id: of.clone(), seq, data_b64 });
+                    }
+                });
+                let pty = tokio::task::spawn_blocking(move || PtyAttach::spawn(&argv, cols, rows, on_output)).await??;
+                self.open.insert(id, pty);
+            }
+            ClientFrame::Detach { id } => {
+                self.open.remove(&id);
+            }
+            ClientFrame::Input { id, data_b64 } => {
+                let typed = BASE64.decode(data_b64)?;
+                self.open.get(&id).context("that terminal isn't open")?.write(&typed)?;
+            }
+            ClientFrame::Resize { id, cols, rows } => {
+                self.open.get(&id).context("that terminal isn't open")?.resize(cols, rows)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 #[cfg(all(test, unix))]
