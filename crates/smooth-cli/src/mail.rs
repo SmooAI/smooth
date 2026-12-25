@@ -49,6 +49,15 @@ pub enum AgentCommands {
         #[arg(long, hide = true)]
         no_push: bool,
     },
+    /// Show an agent's name in its harness too. th runs this by itself.
+    #[command(hide = true)]
+    Title {
+        name: String,
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        tmux: Option<String>,
+    },
     /// List registered agents (most recently seen first). Agents whose process
     /// is gone are reaped to `offline` first.
     List {
@@ -605,6 +614,7 @@ pub async fn cmd_agent(cmd: AgentCommands) -> Result<()> {
             record_session(&s, &name);
             println!("{} registered as {} ({})", "✓".green().bold(), name.green().bold(), harness.dimmed());
         }
+        AgentCommands::Title { name, session, tmux } => crate::agent_session::title(&name, session.as_deref(), tmux.as_deref())?,
         AgentCommands::List { json } => {
             let agents = s.list_agents().await?;
             if json {
