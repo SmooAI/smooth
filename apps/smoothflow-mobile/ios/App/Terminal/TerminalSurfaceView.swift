@@ -263,7 +263,20 @@ final class TerminalSurfaceView: UIView, UIKeyInput {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        fitDrawing()
         syncSize()
+    }
+
+    /// libghostty draws into a layer it adds to ours, and leaves its size to us:
+    /// without one the terminal runs and nothing of it is seen.
+    private func fitDrawing() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for drawing in layer.sublayers ?? [] where drawing.frame != layer.bounds || drawing.contentsScale != screenScale {
+            drawing.frame = layer.bounds
+            drawing.contentsScale = screenScale
+        }
+        CATransaction.commit()
     }
 
 
@@ -309,6 +322,7 @@ final class TerminalSurfaceView: UIView, UIKeyInput {
         guard force || w != lastSizePx.w || h != lastSizePx.h else { return }
         lastSizePx = (w, h)
         layer.contentsScale = scale
+        fitDrawing()
         queue.async { [weak self] in
             ghostty_surface_set_content_scale(surface.raw, Double(scale), Double(scale))
             ghostty_surface_set_size(surface.raw, w, h)

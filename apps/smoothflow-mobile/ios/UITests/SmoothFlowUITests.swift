@@ -318,12 +318,33 @@ final class SmoothFlowUITests: XCTestCase {
         let screen = waitFor("session.terminal.screen")
         XCTAssertTrue(waitUntil(timeout: 20) { screen.value as? String == "live" }, "the surface never went live (flow.attach → flow.output): \(String(describing: screen.value))")
         XCTAssertTrue(waitUntil(timeout: 10) { screen.label.contains("claude · th-1b8e05-supervisor") }, "libghostty's viewport never showed the redraw: \(screen.label)")
+        XCTAssertTrue(waitUntil(timeout: 10) { self.isDrawn(screen) }, "the terminal has text, but nothing of it is on the screen")
         waitFor("session.terminal.key.ctrlC", timeout: 5).tap()
         let ctrlC = Data([0x03]).base64EncodedString()
         let seen = observer.wait(timeout: 10) { frame in
             frame["type"] as? String == "flow.output" && frame["id"] as? String == "fs-1b8e05cc" && frame["data_b64"] as? String == ctrlC
         }
         XCTAssertTrue(seen, "^C from the accessory bar never reached the mock as flow.input")
+    }
+
+    /// Whether anything but the background can be seen of it. Its label can't
+    /// tell: that is read from the terminal's memory.
+    private func isDrawn(_ screen: XCUIElement) -> Bool {
+        guard let image = screen.screenshot().image.cgImage else { return false }
+        let (w, h) = (image.width, image.height)
+        var grey = [UInt8](repeating: 0, count: w * h)
+        guard let context = CGContext(data: &grey, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        // The frame around it is drawn by the app.
+        let edge = 40
+        guard w > 2 * edge, h > 2 * edge else { return false }
+        let ground = Int(grey[h / 2 * w + w / 2])
+        var inked = 0
+        for y in edge ..< h - edge {
+            for x in edge ..< w - edge where abs(Int(grey[y * w + x]) - ground) > 60 { inked += 1 }
+        }
+        return inked > 50
     }
 
     /// An agent's terminal goes by the same frames, also for one that runs in a
@@ -334,7 +355,8 @@ final class SmoothFlowUITests: XCTestCase {
         defer { observer.close() }
         waitFor("agent.tab.terminal", timeout: 5).tap()
         let screen = waitFor("session.terminal.screen")
-        XCTAssertTrue(waitUntil(timeout: 20) { screen.label.contains("Watching ivy") }, "nothing was drawn: \(screen.label)")
+        XCTAssertTrue(waitUntil(timeout: 20) { screen.label.contains("Watching ivy") }, "nothing arrived: \(screen.label)")
+        XCTAssertTrue(waitUntil(timeout: 10) { self.isDrawn(screen) }, "the terminal has text, but nothing of it is on the screen")
         waitFor("session.terminal.key.ctrlC", timeout: 5).tap()
         let ctrlC = Data([0x03]).base64EncodedString()
         XCTAssertTrue(observer.wait(timeout: 10) { $0["id"] as? String == "agent:ivy" && $0["data_b64"] as? String == ctrlC }, "the key never arrived")

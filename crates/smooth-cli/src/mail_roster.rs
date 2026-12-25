@@ -396,6 +396,13 @@ fn take_window(windows: &mut Vec<PathBuf>, worktree: Option<&str>) -> bool {
     found.map(|i| windows.swap_remove(i)).is_some()
 }
 
+/// The session of an agent whose mail record doesn't say, from what the hooks wrote.
+pub fn recorded_session(dirs: &Dirs, harness: &str, name: &str) -> Option<String> {
+    let mut ids = sessions_by_handle(&dirs.sessions).remove(name)?;
+    ids.retain(|s| crate::mail_delivery::is_safe_id(s));
+    read_session(dirs, harness, &ids).0
+}
+
 /// The hooks write one file per session, named by its id and holding its handle.
 fn sessions_by_handle(dir: &Path) -> HashMap<String, Vec<String>> {
     let mut found: HashMap<String, Vec<String>> = HashMap::new();
