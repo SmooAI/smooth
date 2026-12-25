@@ -167,7 +167,7 @@ struct FolderFields: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .toggleStyle(.checkbox)
+            .toggleStyle(PresenceCheckboxToggleStyle())
             .padding(.top, Theme.Space.xxs)
         }
     }

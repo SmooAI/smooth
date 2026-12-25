@@ -12,7 +12,7 @@ enum CenterTab: Int { case terminal, diff, pr, activity }
 final class CenterViewController: NSViewController, NSTextFieldDelegate {
     unowned let app: AppController
 
-    private let tabs = NSSegmentedControl(labels: ["terminal", "diff", "PR", "activity"], trackingMode: .selectOne, target: nil, action: nil)
+    private let tabs = PresenceSegmentedControl(labels: ["terminal", "diff", "PR", "activity"])
     private let pathLabel = NSTextField(labelWithString: "")
     /// Surface tabs (⌘T) over a pane tree (⌘D and friends). Never empty.
     private let tabBar = SurfaceTabBar()
@@ -68,8 +68,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         applyGate()
         pathLabel.setAccessibilityIdentifier("center.path")
         steerField.setAccessibilityIdentifier("steer.field")
-        tabs.target = self
-        tabs.action = #selector(tabChanged)
+        tabs.onSelect = { [weak self] i in self?.tab = CenterTab(rawValue: i) ?? .terminal }
         pathLabel.font = Theme.monoNSFont(size: 11.5)
         pathLabel.textColor = Theme.muted
         pathLabel.lineBreakMode = .byTruncatingMiddle
@@ -98,6 +97,20 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         steerField.placeholderString = "Steer the focused session…"
         steerField.delegate = self
         steerField.font = Theme.NSFontStyle.uiBody
+        // The system's own field takes on the colour of the desktop picture.
+        steerField.isBezeled = false
+        steerField.drawsBackground = false
+        steerField.focusRingType = .none
+        let steerWell = ThemedView(fill: Theme.surface)
+        steerWell.layer?.cornerRadius = Theme.Radius.sm
+        steerWell.addSubview(steerField)
+        steerField.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            steerField.leadingAnchor.constraint(equalTo: steerWell.leadingAnchor, constant: Theme.Space.sm),
+            steerField.trailingAnchor.constraint(equalTo: steerWell.trailingAnchor, constant: -Theme.Space.sm),
+            steerField.topAnchor.constraint(equalTo: steerWell.topAnchor, constant: 5),
+            steerField.bottomAnchor.constraint(equalTo: steerWell.bottomAnchor, constant: -5),
+        ])
         // The hint names whatever the keymap currently says, or it becomes the
         // one place in the app still advertising the old ⌘⇧↩.
         let focusedChord = app.keymap.chord(for: .steerFocused)?.display ?? "↵"
@@ -105,11 +118,11 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         steerHint.stringValue = "\(focusedChord) send" + (allChord.map { " · \($0) send to all working" } ?? "")
         steerHint.font = Theme.NSFontStyle.uiMicro
         steerHint.textColor = Theme.faint
-        let steer = NSStackView(views: [steerField, steerHint])
+        let steer = NSStackView(views: [steerWell, steerHint])
         steer.orientation = .horizontal
         steer.spacing = Theme.Space.sm
         steer.edgeInsets = NSEdgeInsets(top: Theme.Space.sm, left: Theme.Space.md, bottom: Theme.Space.sm, right: Theme.Space.md)
-        steerField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        steerWell.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let steerBar = ThemedView(fill: Theme.panelGround)
         steerBar.translatesAutoresizingMaskIntoConstraints = false
         steer.translatesAutoresizingMaskIntoConstraints = false
@@ -182,8 +195,6 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
             }
         }
     }
-
-    @objc private func tabChanged() { tab = CenterTab(rawValue: tabs.selectedSegment) ?? .terminal }
 
     /// Re-derive the gate from the focused session, its handoff packet and the
     /// harness list — on focus, on a new packet, on a session update.
@@ -1004,6 +1015,7 @@ final class SessionPane: NSView {
     private(set) var sessionId: String?
     var onActivate: (() -> Void)?
     private let headerBar = NSView()
+    private let focusBar = NSView()
     private let headerHairline = NSView()
     private let header = NSTextField(labelWithString: "")
     /// Where ⌘⇧R's popover points when the tab strip is hidden.
@@ -1021,13 +1033,14 @@ final class SessionPane: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.borderWidth = 1
         headerBar.wantsLayer = true
         headerBar.translatesAutoresizingMaskIntoConstraints = false
+        focusBar.wantsLayer = true
+        focusBar.translatesAutoresizingMaskIntoConstraints = false
         headerHairline.wantsLayer = true
         headerHairline.translatesAutoresizingMaskIntoConstraints = false
 
-        header.font = Theme.NSFontStyle.uiSmallMedium
+        header.font = Theme.NSFontStyle.uiSmall
         header.setAccessibilityIdentifier("pane.header")
         header.textColor = Theme.muted
         header.lineBreakMode = .byTruncatingTail
@@ -1058,13 +1071,18 @@ final class SessionPane: NSView {
         note.setAccessibilityIdentifier("pane.note")
         note.translatesAutoresizingMaskIntoConstraints = false
 
-        [indicator, header, onlyPill, headerHairline].forEach(headerBar.addSubview)
+        [focusBar, indicator, header, onlyPill, headerHairline].forEach(headerBar.addSubview)
         [headerBar, note].forEach(addSubview)
         NSLayoutConstraint.activate([
             headerBar.leadingAnchor.constraint(equalTo: leadingAnchor),
             headerBar.trailingAnchor.constraint(equalTo: trailingAnchor),
             headerBar.topAnchor.constraint(equalTo: topAnchor),
             headerBar.heightAnchor.constraint(equalToConstant: Theme.Chrome.paneHeaderHeight),
+
+            focusBar.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            focusBar.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
+            focusBar.topAnchor.constraint(equalTo: headerBar.topAnchor),
+            focusBar.heightAnchor.constraint(equalToConstant: 2),
 
             headerHairline.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
             headerHairline.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
@@ -1104,11 +1122,13 @@ final class SessionPane: NSView {
 
     private func applyAppearance() {
         layer?.backgroundColor = Theme.cgColor(Theme.ground, for: self)
-        layer?.borderColor = Theme.cgColor(isFocusedPane ? Theme.borderFocused : Theme.border, for: self)
-        headerBar.layer?.backgroundColor = Theme.cgColor(isFocusedPane ? Theme.surface : Theme.panelGround, for: self)
+        // Focus reads from the lifted header, top accent bar, and crisp title — no hard box border around the terminal.
+        headerBar.layer?.backgroundColor = Theme.cgColor(isFocusedPane ? Theme.surface : Theme.sidebarGround, for: self)
+        focusBar.layer?.backgroundColor = isFocusedPane ? Theme.cgColor(Theme.borderFocused, for: self) : NSColor.clear.cgColor
         headerHairline.layer?.backgroundColor = Theme.cgColor(Theme.border, for: self)
+        header.font = isFocusedPane ? Theme.NSFontStyle.uiSmallSemibold : Theme.NSFontStyle.uiSmall
         header.textColor = isFocusedPane ? Theme.ink : Theme.muted
-        onlyPill.layer?.backgroundColor = Theme.cgColor(Theme.surfaceElevated, for: self)
+        onlyPill.layer?.backgroundColor = Theme.cgColor(isFocusedPane ? Theme.surfaceElevated : Theme.surface, for: self)
         onlyPill.layer?.borderColor = Theme.cgColor(Theme.border, for: self)
         onlyButton.contentTintColor = isFocusedPane ? Theme.ink : Theme.muted
     }

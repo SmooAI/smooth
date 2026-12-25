@@ -139,7 +139,7 @@ struct InboxView: View {
                 codeBlock(a?.detail ?? "owned by pid \(a?.pid.map(String.init) ?? "?")")
                 HStack(spacing: Theme.Space.sm) {
                     Button("Kill and resume here") { app.kill(s, resume: true) }
-                        .buttonStyle(PresencePrimaryButtonStyle())
+                        .buttonStyle(PresenceDestructiveButtonStyle())
                     Button("Leave it") { app.markRead(s.id) }
                         .buttonStyle(PresenceSecondaryButtonStyle())
                 }
@@ -236,7 +236,7 @@ struct InboxView: View {
                 .accessibilityIdentifier("inbox.close.refusal.\(s.id)")
             HStack(spacing: Theme.Space.sm) {
                 Button("Force close") { app.forceClose(s) }
-                    .buttonStyle(PresencePrimaryButtonStyle())
+                    .buttonStyle(PresenceDestructiveButtonStyle())
                     .accessibilityIdentifier("inbox.close.force.\(s.id)")
                 Button("Keep it") { app.dismissCloseRefusal(s.id) }
                     .buttonStyle(PresenceSecondaryButtonStyle())
@@ -370,7 +370,7 @@ struct CloseSessionSheet: View {
                             }
                         }
                     }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(PresenceCheckboxToggleStyle())
                     .accessibilityIdentifier("inbox.close.pearl")
                 } else if let note = plan.pearlNote {
                     Text(note).font(Theme.TextStyle.caption).foregroundStyle(Color(Theme.faint))
@@ -384,7 +384,7 @@ struct CloseSessionSheet: View {
                             }
                         }
                     }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(PresenceCheckboxToggleStyle())
                     .accessibilityIdentifier("inbox.close.worktree")
                     Text(plan.worktreeNote)
                         .font(Theme.TextStyle.caption)
@@ -415,7 +415,7 @@ struct CloseSessionSheet: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("inbox.close.cancel")
                 Button(plan.confirmTitle) { confirm(closePearl, removeWorktree); close() }
-                    .buttonStyle(PresencePrimaryButtonStyle())
+                    .buttonStyle(PresenceDestructiveButtonStyle())
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("inbox.close.confirm")
             }
@@ -469,7 +469,7 @@ struct CloseRefusedSheet: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("session.close.keep")
                 Button("Force close") { force() }
-                    .buttonStyle(PresencePrimaryButtonStyle())
+                    .buttonStyle(PresenceDestructiveButtonStyle())
                     .accessibilityIdentifier("session.close.force")
             }
         }

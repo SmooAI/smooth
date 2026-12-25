@@ -1,50 +1,128 @@
 import AppKit
 import SwiftUI
 
-/// ⌘, — Permissions (live TCC status + asks), Attention (per-reason toggles),
-/// Harnesses (order + hide, th-0f6126), Terminal (the bundled Nerd Font, size,
-/// ligatures — th-bcd819), Keyboard (every shortcut, recorded here or edited in
-/// ~/.smooth/smoothflow/keybindings.toml — th-27baa4), Phones (QR pairing for end-to-end encrypted relay
-/// frames, th-d98fde), Daemon (child vs LaunchAgent, address override).
+private enum SettingsPage: String, CaseIterable, Identifiable {
+    case permissions = "Permissions"
+    case attention = "Attention"
+    case harnesses = "Harnesses"
+    case terminal = "Terminal"
+    case keyboard = "Keyboard"
+    case phones = "Phones"
+    case daemon = "Daemon"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .permissions: "lock.shield"
+        case .attention: "bell"
+        case .harnesses: "cpu"
+        case .terminal: "terminal"
+        case .keyboard: "keyboard"
+        case .phones: "iphone"
+        case .daemon: "server.rack"
+        }
+    }
+}
+
+/// ⌘, — Resizable warm sidebar settings: Permissions, Attention, Harnesses,
+/// Terminal, Keyboard, Phones, Daemon.
 struct SettingsView: View {
     @ObservedObject var app: AppController
     @ObservedObject var permissions: Permissions
     @ObservedObject var daemon: DaemonManager
+    @State private var selected: SettingsPage = .permissions
     @State private var notify = NotifySettings.load()
     @State private var addr = UserDefaults.standard.string(forKey: DaemonAddress.defaultsKey) ?? ""
     @State private var binary = UserDefaults.standard.string(forKey: DaemonAddress.binaryDefaultsKey) ?? ""
     @State private var mode: DaemonManager.Mode = .child
 
     var body: some View {
-        // Each pane is an AX container (`children: .contain`) so its identifier
-        // names the pane and the buttons inside keep their own — without it the
-        // macOS 26 runner stamped `settings.pane.<x>` on EVERY child and
-        // `settings.phones.pair` never existed (th-2ecc1c).
-        TabView {
-            ScrollView { PermissionsPane(permissions: permissions, daemon: daemon).padding(Theme.Space.md) }
-                .accessibilityElement(children: .contain).accessibilityIdentifier("settings.pane.permissions").tabItem { Text("Permissions") }
-            attention.accessibilityElement(children: .contain).accessibilityIdentifier("settings.pane.attention").tabItem { Text("Attention") }
-            HarnessesPane(app: app).accessibilityElement(children: .contain).accessibilityIdentifier("settings.pane.harnesses").tabItem { Text("Harnesses") }
-            TerminalPane().accessibilityElement(children: .contain).accessibilityIdentifier("settings.pane.terminal").tabItem { Text("Terminal") }
-            KeyboardPane(keymap: app.keymap).tabItem { Text("Keyboard") }
-            PhonesPane(app: app).accessibilityElement(children: .contain).accessibilityIdentifier("settings.pane.phones").tabItem { Text("Phones") }
-            daemonPane.accessibilityElement(children: .contain).accessibilityIdentifier("settings.pane.daemon").tabItem { Text("Daemon") }
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                ForEach(SettingsPage.allCases) { page in
+                    SettingsSidebarRow(page: page, isSelected: selected == page) { selected = page }
+                }
+                Spacer()
+            }
+            .padding(Theme.Space.sm)
+            .frame(width: 184)
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(Theme.sidebarGround))
+
+            Rectangle().fill(Color(Theme.border)).frame(width: 1)
+
+            // Each pane is an AX container (`children: .contain`) so its identifier
+            // names the pane and the buttons inside keep their own (th-2ecc1c).
+            Group {
+                switch selected {
+                case .permissions:
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                            pageHeader("Permissions", subtitle: "Allow SmoothFlow to notify you and give agents optional access to Mac apps.")
+                            PermissionsPane(permissions: permissions)
+                        }
+                        .padding(Theme.Space.xl)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("settings.pane.permissions")
+                case .attention:
+                    attention
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("settings.pane.attention")
+                case .harnesses:
+                    HarnessesPane(app: app)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("settings.pane.harnesses")
+                case .terminal:
+                    TerminalPane()
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("settings.pane.terminal")
+                case .keyboard:
+                    VStack(alignment: .leading, spacing: Theme.Space.md) {
+                        pageHeader("Keyboard")
+                            .padding(.horizontal, Theme.Space.xl)
+                            .padding(.top, Theme.Space.xl)
+                        KeyboardPane(keymap: app.keymap)
+                            .padding(.horizontal, Theme.Space.md)
+                            .padding(.bottom, Theme.Space.md)
+                    }
+                case .phones:
+                    PhonesPane(app: app)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("settings.pane.phones")
+                case .daemon:
+                    daemonPane
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("settings.pane.daemon")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(Theme.ground))
         }
-        .classicTabs()
-        .padding(Theme.Space.lg)
-        .frame(width: 640, height: 490)
-        .background(Color(Theme.ground))
+        .frame(minWidth: 680, minHeight: 480)
         .onAppear { mode = daemon.mode; permissions.refresh() }
+    }
+
+    private func pageHeader(_ title: String, subtitle: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            Text(title)
+                .font(Theme.TextStyle.sectionTitle)
+                .foregroundStyle(Color(Theme.ink))
+            if let subtitle {
+                Text(subtitle)
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private var attention: some View {
         let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
         return ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.md) {
-                Text("Every attention behavior is a setting. A notification carries the session id; clicking it focuses the session.")
-                    .font(Theme.TextStyle.callout)
-                    .foregroundStyle(Color(Theme.muted))
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                pageHeader("Attention", subtitle: "Choose which events send a notification. Clicking one opens that session.")
 
                 VStack(alignment: .leading, spacing: Theme.Space.sm) {
                     Toggle("Permission requests", isOn: $notify.permission)
@@ -61,7 +139,7 @@ struct SettingsView: View {
                     PresenceDivider()
                     Toggle("Play a sound", isOn: $notify.sound)
                 }
-                .toggleStyle(.checkbox)
+                .toggleStyle(PresenceCheckboxToggleStyle())
                 .font(Theme.TextStyle.body)
                 .foregroundStyle(Color(Theme.ink))
                 .padding(Theme.Space.md)
@@ -69,7 +147,7 @@ struct SettingsView: View {
                 .background(Color(Theme.surface), in: cardShape)
                 .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
             }
-            .padding(Theme.Space.md)
+            .padding(Theme.Space.xl)
         }
         .onChange(of: notify) { _, n in n.save(); app.notifySettings = n }
     }
@@ -78,7 +156,9 @@ struct SettingsView: View {
         let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
         let fieldShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         return ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.md) {
+            VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                pageHeader("Daemon", subtitle: "How SmoothFlow connects to the local Smooth engine.")
+
                 VStack(alignment: .leading, spacing: Theme.Space.sm) {
                     Picker("Launch smooth-daemon as", selection: $mode) {
                         Text("Child of this app (default)").tag(DaemonManager.Mode.child)
@@ -123,7 +203,7 @@ struct SettingsView: View {
                         .background(Color(Theme.fieldGround), in: fieldShape)
                         .overlay(fieldShape.strokeBorder(Color(Theme.borderStrong), lineWidth: 1))
                         .onSubmit { UserDefaults.standard.set(binary, forKey: DaemonAddress.binaryDefaultsKey); app.restartConnection() }
-                    Text("Never rely on a daemon started from a terminal: macOS attributes its TCC prompts to that terminal and denies them silently.")
+                    Text("Keep SmoothFlow launching its own engine so macOS permissions belong to this app rather than a terminal.")
                         .font(Theme.TextStyle.caption)
                         .foregroundStyle(Color(Theme.muted))
                         .fixedSize(horizontal: false, vertical: true)
@@ -135,8 +215,42 @@ struct SettingsView: View {
                 .background(Color(Theme.surface), in: cardShape)
                 .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
             }
-            .padding(Theme.Space.md)
+            .padding(Theme.Space.xl)
         }
+    }
+}
+
+private struct SettingsSidebarRow: View {
+    let page: SettingsPage
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: page.symbol)
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(isSelected ? Theme.ink : Theme.muted))
+                    .frame(width: 16)
+                Text(page.rawValue)
+                    .font(Theme.TextStyle.body.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(Color(isSelected ? Theme.ink : Theme.muted))
+                Spacer()
+            }
+            .padding(.horizontal, Theme.Space.sm + 2)
+            .padding(.vertical, Theme.Space.xs + 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(isSelected ? Color(Theme.selection) : isHovered ? Color(Theme.hover) : .clear, in: shape)
+        .overlay(shape.strokeBorder(isSelected ? Color(Theme.border) : .clear, lineWidth: 1))
+        .onHover { isHovered = $0 }
+        .animation(Theme.transition(reduceMotion: reduceMotion), value: isHovered)
+        .accessibilityLabel(page.rawValue)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -152,11 +266,16 @@ struct HarnessesPane: View {
     var body: some View {
         let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.md) {
-                Text("The order here is the order in every picker — New session, fan-out candidates, the phones. Hidden harnesses keep their manifest and come back with one toggle. `th harness add` installs a new one.")
-                    .font(Theme.TextStyle.callout)
-                    .foregroundStyle(Color(Theme.muted))
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text("Harnesses")
+                        .font(Theme.TextStyle.sectionTitle)
+                        .foregroundStyle(Color(Theme.ink))
+                    Text("The order here is the order in every picker — New session, fan-out candidates, the phones. Hidden harnesses keep their manifest and come back with one toggle. `th harness add` installs a new one.")
+                        .font(Theme.TextStyle.callout)
+                        .foregroundStyle(Color(Theme.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if app.allHarnesses.isEmpty {
                     Text("No harness list yet — connect to the engine.")
                         .font(Theme.TextStyle.callout)
@@ -194,7 +313,7 @@ struct HarnessesPane: View {
                             .buttonStyle(PresenceSecondaryButtonStyle())
                             .disabled(i == app.allHarnesses.count - 1)
                         Toggle("Shown", isOn: Binding(get: { !h.hidden }, set: { _ in toggle(h.name) }))
-                            .toggleStyle(.switch)
+                            .toggleStyle(PresenceSwitchToggleStyle())
                             .labelsHidden()
                     }
                     .controlSize(.small)
@@ -203,7 +322,7 @@ struct HarnessesPane: View {
                     .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
                 }
             }
-            .padding(Theme.Space.md)
+            .padding(Theme.Space.xl)
         }
         .task { await app.loadAllHarnesses() }
     }
@@ -221,12 +340,8 @@ struct HarnessesPane: View {
 
 /// Settings ▸ Terminal (th-bcd819): which font the panes use. Every change is
 /// saved and pushed to the open surfaces at once (`GhosttyRuntime.reloadConfig`).
-/// Precedence lives in `TerminalFont`: a choice here → the user's Ghostty
-/// config → the bundled JetBrainsMono Nerd Font.
 struct TerminalPane: View {
     @State private var settings = TerminalSettings.load()
-    /// Mirrors `PaneCloseSettings` so the toggle redraws — the value itself
-    /// lives in UserDefaults, because the alert writes it too.
     @State private var confirmClosePane = PaneCloseSettings.confirm()
     @State private var opensLinksInPane = BrowserSettings.opensTerminalLinks()
     @State private var families = TerminalFont.availableFamilies()
@@ -236,11 +351,16 @@ struct TerminalPane: View {
         let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
         let sampleShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.md) {
-                Text("Panes use JetBrainsMono Nerd Font, shipped with the app, unless your Ghostty config or a choice here says otherwise. The same face is used for the app's own monospace text.")
-                    .font(Theme.TextStyle.callout)
-                    .foregroundStyle(Color(Theme.muted))
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text("Terminal")
+                        .font(Theme.TextStyle.sectionTitle)
+                        .foregroundStyle(Color(Theme.ink))
+                    Text("Panes use JetBrainsMono Nerd Font, shipped with the app, unless your Ghostty config or a choice here says otherwise. The same face is used for the app's own monospace text.")
+                        .font(Theme.TextStyle.callout)
+                        .foregroundStyle(Color(Theme.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 VStack(alignment: .leading, spacing: Theme.Space.md) {
                     Picker("Font", selection: family) {
@@ -261,7 +381,7 @@ struct TerminalPane: View {
                             .disabled(settings.size == nil)
                     }
                     Toggle("Ligatures", isOn: ligatures)
-                        .toggleStyle(.checkbox)
+                        .toggleStyle(PresenceCheckboxToggleStyle())
                         .accessibilityIdentifier("settings.terminal.ligatures")
                     if userKeys.contains("font-family"), settings.family == nil {
                         Text("Your Ghostty config sets font-family, so the panes follow it. Pick a font above to override just SmoothFlow.")
@@ -277,7 +397,7 @@ struct TerminalPane: View {
 
                 VStack(alignment: .leading, spacing: Theme.Space.sm) {
                     Toggle("Confirm before ⌘W closes a pane holding a live session", isOn: confirmClose)
-                        .toggleStyle(.checkbox)
+                        .toggleStyle(PresenceCheckboxToggleStyle())
                         .accessibilityIdentifier("settings.terminal.confirmClosePane")
                     Text("Off, ⌘W closes the pane immediately and never ends a session — the session keeps running and stays in the sidebar. This is the switch behind the alert's “Don’t ask again”.")
                         .font(Theme.TextStyle.caption)
@@ -285,7 +405,7 @@ struct TerminalPane: View {
                         .fixedSize(horizontal: false, vertical: true)
                     PresenceDivider()
                     Toggle("Open ⌘-clicked web links in a browser pane", isOn: linksInPane)
-                        .toggleStyle(.checkbox)
+                        .toggleStyle(PresenceCheckboxToggleStyle())
                         .accessibilityIdentifier("settings.terminal.linksInPane")
                     Text("Off, they open in your default browser. Mail links, files and other kinds of link always open outside SmoothFlow.")
                         .font(Theme.TextStyle.caption)
@@ -313,7 +433,7 @@ struct TerminalPane: View {
                         .accessibilityIdentifier("settings.terminal.sample")
                 }
             }
-            .padding(Theme.Space.md)
+            .padding(Theme.Space.xl)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -344,28 +464,29 @@ struct TerminalPane: View {
     }
 }
 
-/// Settings ▸ Phones: pair a phone (QR → the phone derives a key only the two
-/// of them hold; the relay carries ciphertext), see who is paired and when
-/// they were last here, revoke.
+/// Settings ▸ Phones: pair a phone via QR, inspect status, revoke.
 struct PhonesPane: View {
     @ObservedObject var app: AppController
 
     var body: some View {
         let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.md) {
-                Text("A paired phone talks to this Mac through the Smoo Relay in frames only the two of them can read. Scan the QR with the SmoothFlow app (Connect ▸ Pair a Mac) or the Camera app. Re-pairing a phone rotates its key.")
-                    .font(Theme.TextStyle.callout)
-                    .foregroundStyle(Color(Theme.muted))
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text("Phones")
+                        .font(Theme.TextStyle.sectionTitle)
+                        .foregroundStyle(Color(Theme.ink))
+                    Text("A paired phone talks to this Mac through the Smoo Relay in frames only the two of them can read. Scan the QR with the SmoothFlow app (Connect ▸ Pair a Mac) or the Camera app. Re-pairing a phone rotates its key.")
+                        .font(Theme.TextStyle.callout)
+                        .foregroundStyle(Color(Theme.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 if let list = app.pairedPhones, !list.relayEnabled {
                     Text("The relay is off for this engine (SMOOTH_RELAY=0) — phones cannot reach it.")
                         .font(Theme.TextStyle.caption)
                         .foregroundStyle(Color(Theme.muted))
                 } else if let relay = app.pairedPhones?.relay {
-                    // th-37c286: say which "can't reach" this is — signed out, up but
-                    // not authenticated, or unreachable — never a silent empty list.
                     HStack(alignment: .top, spacing: Theme.Space.sm) {
                         StateIndicator(kind: relay.reachable ? .on : relay.needsAttention ? .ask : .quiet)
                             .padding(.top, 3)
@@ -383,7 +504,6 @@ struct PhonesPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(Theme.surface), in: cardShape)
                     .overlay(cardShape.strokeBorder(Color(relay.needsAttention ? Theme.amberBorder : Theme.border), lineWidth: 1))
-                    // An explicit label: `.combine` alone left it empty for XCUITest.
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(relay.headline). \(relay.detail)")
                     .accessibilityIdentifier("settings.phones.relay")
@@ -477,7 +597,7 @@ struct PhonesPane: View {
                         }
                         Spacer()
                         Button("Revoke") { Task { await app.revokePairing(p.device) } }
-                            .buttonStyle(PresenceSecondaryButtonStyle())
+                            .buttonStyle(PresenceDestructiveButtonStyle())
                             .controlSize(.small)
                             .accessibilityIdentifier("settings.phones.revoke.\(p.device)")
                     }
@@ -486,10 +606,8 @@ struct PhonesPane: View {
                     .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
                 }
             }
-            .padding(Theme.Space.md)
+            .padding(Theme.Space.xl)
         }
-        // Re-read while visible so the relay line follows the link (a sign-in
-        // elsewhere puts the engine on the relay within seconds).
         .task {
             while !Task.isCancelled {
                 await app.loadPairings()
@@ -500,82 +618,198 @@ struct PhonesPane: View {
     }
 }
 
+// MARK: - Guided Permissions Setup & Settings Pane
+
+/// Mock macOS notification banner showing what an agent ping looks like.
+private struct NotificationPreviewCard: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+        HStack(alignment: .top, spacing: Theme.Space.md) {
+            ZStack {
+                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                    .fill(Color(Theme.amberWash))
+                    .frame(width: 34, height: 34)
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).strokeBorder(Color(Theme.amberBorder), lineWidth: 1))
+                StateIndicator(kind: .ask, size: 14)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text("SmoothFlow")
+                        .font(Theme.TextStyle.micro.weight(.semibold))
+                        .foregroundStyle(Color(Theme.muted))
+                    Spacer()
+                    Text("now")
+                        .font(Theme.TextStyle.micro)
+                        .foregroundStyle(Color(Theme.faint))
+                }
+                Text("bob has a question")
+                    .font(Theme.TextStyle.cardTitle)
+                    .foregroundStyle(Color(Theme.ink))
+                Text("Redis or memory?")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+            }
+        }
+        .padding(Theme.Space.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(Theme.fieldGround), in: shape)
+        .overlay(shape.strokeBorder(Color(Theme.borderStrong), lineWidth: 1))
+    }
+}
+
+/// Settings ▸ Permissions: the same steps in the same plain words as first-run setup.
 struct PermissionsPane: View {
     @ObservedObject var permissions: Permissions
-    @ObservedObject var daemon: DaemonManager
-    var compact = false
+    @State private var sampleSent = false
 
     var body: some View {
         let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-        VStack(alignment: .leading, spacing: Theme.Space.md) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(PermissionKind.allCases.enumerated()), id: \.element.id) { idx, kind in
-                    if idx > 0 { PresenceDivider() }
-                    let st = permissions.status[kind] ?? .unknown
+        let notifStatus = permissions.status[.notifications] ?? .unknown
+
+        VStack(alignment: .leading, spacing: Theme.Space.lg) {
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                Text("RECOMMENDED")
+                    .font(Theme.TextStyle.sectionHeader)
+                    .tracking(0.7)
+                    .foregroundStyle(Color(Theme.faint))
+
+                VStack(alignment: .leading, spacing: Theme.Space.md) {
                     HStack(alignment: .top, spacing: Theme.Space.sm) {
-                        StateIndicator(kind: indicator(st))
+                        StateIndicator(kind: indicator(notifStatus))
                             .padding(.top, 3)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: Theme.Space.xs) {
-                                Text(kind.title)
+                                Text(PermissionKind.notifications.title)
                                     .font(Theme.TextStyle.cardTitle)
                                     .foregroundStyle(Color(Theme.ink))
-                                Text(st.rawValue)
-                                    .font(Theme.TextStyle.caption)
-                                    .foregroundStyle(Color(st == .denied ? Theme.danger : Theme.muted))
+                                statusBadge(notifStatus)
                             }
-                            if !compact {
-                                Text(kind.why)
-                                    .font(Theme.TextStyle.caption)
-                                    .foregroundStyle(Color(Theme.muted))
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+                            Text(PermissionKind.notifications.why)
+                                .font(Theme.TextStyle.callout)
+                                .foregroundStyle(Color(Theme.muted))
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: Theme.Space.sm)
-                        HStack(spacing: Theme.Space.xs) {
-                            if st != .granted {
-                                Button(kind == .fullDiskAccess ? "Open System Settings" : "Grant…") { permissions.request(kind) }
-                                    .buttonStyle(PresenceSecondaryButtonStyle())
-                                    .controlSize(.small)
+                        if notifStatus == .granted {
+                            Button(sampleSent ? "Sent" : "Send me one") {
+                                permissions.sendSampleNotification()
+                                sampleSent = true
                             }
-                            if st == .denied || kind == .fullDiskAccess {
-                                Button("Settings") { permissions.openSettings(kind) }
-                                    .buttonStyle(PresenceSecondaryButtonStyle())
-                                    .controlSize(.small)
-                            }
+                            .buttonStyle(PresenceSecondaryButtonStyle())
+                            .controlSize(.small)
+                        } else if notifStatus == .denied {
+                            Button("Open System Settings") { permissions.openSettings(.notifications) }
+                                .buttonStyle(PresencePrimaryButtonStyle())
+                                .controlSize(.small)
+                        } else {
+                            Button(PermissionKind.notifications.actionLabel) { permissions.request(.notifications) }
+                                .buttonStyle(PresencePrimaryButtonStyle())
+                                .controlSize(.small)
                         }
                     }
-                    .padding(.horizontal, Theme.Space.md)
-                    .padding(.vertical, compact ? Theme.Space.sm + 2 : Theme.Space.md)
+
+                    NotificationPreviewCard()
                 }
+                .padding(Theme.Space.lg)
+                .background(Color(Theme.surface), in: cardShape)
+                .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
             }
-            .background(Color(Theme.surface), in: cardShape)
-            .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
 
-            HStack(spacing: Theme.Space.sm) {
-                Button("Re-check") { permissions.refresh() }
-                Button("Probe Calendar from a child process") { permissions.probeChildCalendar(daemonBinary: daemon.resolveBinary()) }
-            }
-            .buttonStyle(PresenceSecondaryButtonStyle())
-            .controlSize(.small)
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("OPTIONAL · FOR AGENTS THAT USE THESE APPS")
+                        .font(Theme.TextStyle.sectionHeader)
+                        .tracking(0.7)
+                        .foregroundStyle(Color(Theme.faint))
+                    Text("Only needed if you ask an agent to work with Calendar, Reminders, Messages, or protected files.")
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
-            Text(permissions.childCalendarReport)
-                .font(Theme.mono(.caption))
-                .foregroundStyle(Color(Theme.faint))
-                .fixedSize(horizontal: false, vertical: true)
-
-            if permissions.status[.fullDiskAccess] != .granted {
-                Text("Full Disk Access: in the pane, click +, choose SmoothFlow.app, and toggle it on. Re-checked when the app activates.")
-                    .font(Theme.TextStyle.caption)
-                    .foregroundStyle(Color(Theme.muted))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Theme.Space.md)
-                    .padding(.vertical, Theme.Space.sm)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(Theme.surfaceElevated), in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).strokeBorder(Color(Theme.border), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 0) {
+                    let optional = PermissionKind.allCases.filter(\.isOptional)
+                    ForEach(Array(optional.enumerated()), id: \.element.id) { idx, kind in
+                        if idx > 0 { PresenceDivider() }
+                        optionalRow(kind)
+                    }
+                }
+                .background(Color(Theme.surface), in: cardShape)
+                .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
             }
         }
+        .onAppear { permissions.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.refresh()
+        }
+    }
+
+    private func optionalRow(_ kind: PermissionKind) -> some View {
+        let st = permissions.status[kind] ?? .unknown
+        return VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            HStack(alignment: .top, spacing: Theme.Space.sm) {
+                StateIndicator(kind: indicator(st))
+                    .padding(.top, 3)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: Theme.Space.xs) {
+                        Text(kind.title)
+                            .font(Theme.TextStyle.cardTitle)
+                            .foregroundStyle(Color(Theme.ink))
+                        statusBadge(st)
+                    }
+                    Text(kind.why)
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Theme.Space.sm)
+                if st != .granted {
+                    if st == .denied || kind == .fullDiskAccess {
+                        Button("Open System Settings") { permissions.openSettings(kind) }
+                            .buttonStyle(PresenceSecondaryButtonStyle())
+                            .controlSize(.small)
+                    } else {
+                        Button(kind.actionLabel) { permissions.request(kind) }
+                            .buttonStyle(PresenceSecondaryButtonStyle())
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            if st != .granted, !kind.settingsSteps.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    ForEach(Array(kind.settingsSteps.enumerated()), id: \.offset) { i, step in
+                        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                            Text("\(i + 1).")
+                                .font(Theme.TextStyle.micro.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Color(Theme.faint))
+                            Text(step)
+                                .font(Theme.TextStyle.caption)
+                                .foregroundStyle(Color(Theme.muted))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Space.md)
+                .padding(.vertical, Theme.Space.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(Theme.fieldGround), in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).strokeBorder(Color(Theme.border), lineWidth: 1))
+                .padding(.leading, 20)
+            }
+        }
+        .padding(.horizontal, Theme.Space.md)
+        .padding(.vertical, Theme.Space.md)
+    }
+
+    private func statusBadge(_ st: PermissionStatus) -> some View {
+        Text(st.plainLabel)
+            .font(Theme.TextStyle.micro.weight(.medium))
+            .foregroundStyle(Color(st == .granted ? Theme.online : st == .denied ? Theme.danger : Theme.faint))
+            .padding(.horizontal, Theme.Space.xs + 1)
+            .padding(.vertical, 1)
+            .background(Color(Theme.surfaceElevated), in: Capsule())
     }
 
     private func indicator(_ s: PermissionStatus) -> Theme.Indicator {
@@ -587,46 +821,164 @@ struct PermissionsPane: View {
     }
 }
 
-/// First run: what the app is, and the asks — all from the main executable.
+/// First-run guided setup: one permission per step, plain words, one clear button,
+/// every step skippable. Notifications come first with a live preview and "Send me one".
 struct OnboardingView: View {
     @ObservedObject var permissions: Permissions
     @ObservedObject var daemon: DaemonManager
     var dismiss: () -> Void = {}
 
+    private let steps = PermissionKind.allCases
+    @State private var index = 0
+    @State private var sampleSent = false
+
+    private var current: PermissionKind { steps[min(index, steps.count - 1)] }
+    private var status: PermissionStatus { permissions.status[current] ?? .unknown }
+    private var isLast: Bool { index >= steps.count - 1 }
+
     var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+
         VStack(alignment: .leading, spacing: Theme.Space.lg) {
+            HStack(alignment: .center) {
+                Text("STEP \(index + 1) OF \(steps.count) · \(current.isOptional ? "OPTIONAL" : "RECOMMENDED")")
+                    .font(Theme.TextStyle.sectionHeader)
+                    .tracking(0.7)
+                    .foregroundStyle(Color(Theme.faint))
+                Spacer()
+                HStack(spacing: Theme.Space.xs) {
+                    ForEach(Array(steps.enumerated()), id: \.element.id) { i, kind in
+                        let st = permissions.status[kind] ?? .unknown
+                        Capsule()
+                            .fill(stepDotColor(at: i, status: st))
+                            .frame(width: i == index ? 16 : 6, height: 6)
+                    }
+                }
+            }
+
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Text("Welcome to SmoothFlow")
+                Text(current == .notifications ? "Know when an agent needs you" : current.title)
                     .font(Theme.TextStyle.sectionTitle)
                     .foregroundStyle(Color(Theme.ink))
-                Text("A fleet console for your agents. SmoothFlow runs the Smooth engine itself so the macOS permissions it needs — Notifications, Calendar, Full Disk Access — belong to this app and are inherited by every agent it starts.")
-                    .font(Theme.TextStyle.callout)
+                Text(current.why)
+                    .font(Theme.TextStyle.body)
                     .foregroundStyle(Color(Theme.muted))
                     .fixedSize(horizontal: false, vertical: true)
+                if current.isOptional {
+                    Text("Optional — skip this if your agents don't use \(current == .fullDiskAccess ? "protected files" : current.title).")
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.faint))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
             }
-            PermissionsPane(permissions: permissions, daemon: daemon, compact: true)
+
+            VStack(alignment: .leading, spacing: Theme.Space.md) {
+                if current == .notifications {
+                    NotificationPreviewCard()
+                }
+
+                if status == .granted {
+                    HStack(spacing: Theme.Space.sm) {
+                        StateIndicator(kind: .on)
+                        Text(current == .notifications ? "Notifications are on." : "This is on.")
+                            .font(Theme.TextStyle.body.weight(.medium))
+                            .foregroundStyle(Color(Theme.ink))
+                        Spacer()
+                        if current == .notifications {
+                            Button(sampleSent ? "Sent" : "Send me one") {
+                                permissions.sendSampleNotification()
+                                sampleSent = true
+                            }
+                            .buttonStyle(PresenceSecondaryButtonStyle())
+                            .controlSize(.small)
+                        }
+                    }
+                } else {
+                    if !current.settingsSteps.isEmpty {
+                        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                            ForEach(Array(current.settingsSteps.enumerated()), id: \.offset) { i, line in
+                                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                                    Text("\(i + 1).")
+                                        .font(Theme.TextStyle.caption.weight(.semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Color(Theme.faint))
+                                    Text(line)
+                                        .font(Theme.TextStyle.callout)
+                                        .foregroundStyle(Color(Theme.muted))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    } else if status == .denied {
+                        Text("\(current.title) is currently turned off in System Settings.")
+                            .font(Theme.TextStyle.callout)
+                            .foregroundStyle(Color(Theme.muted))
+                    }
+
+                    HStack {
+                        if status == .denied || current == .fullDiskAccess {
+                            Button("Open System Settings") { permissions.openSettings(current) }
+                                .buttonStyle(PresencePrimaryButtonStyle())
+                        } else {
+                            Button(current.actionLabel) { permissions.request(current) }
+                                .buttonStyle(PresencePrimaryButtonStyle())
+                        }
+                        Spacer()
+                    }
+                }
+            }
+            .padding(Theme.Space.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(Theme.surface), in: cardShape)
+            .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
+
             HStack(spacing: Theme.Space.sm) {
+                if index > 0 {
+                    Button("Back") { index -= 1 }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                } else {
+                    Button("Later") { dismiss() }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                        .keyboardShortcut(.cancelAction)
+                }
                 Spacer()
-                Button("Later") { dismiss() }
-                    .buttonStyle(PresenceSecondaryButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                Button("Done") { dismiss() }
-                    .buttonStyle(PresencePrimaryButtonStyle())
-                    .keyboardShortcut(.defaultAction)
+                if status != .granted {
+                    Button(isLast ? "Done" : "Skip") { advance() }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                } else {
+                    Button(isLast ? "Done" : "Next") { advance() }
+                        .buttonStyle(PresencePrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }
         .padding(Theme.Space.xl)
-        .frame(width: 580)
+        .frame(width: 560)
         .background(Color(Theme.panelGround))
         .onAppear { permissions.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.refresh()
+        }
+    }
+
+    private func advance() {
+        if isLast { dismiss() } else { index += 1 }
+    }
+
+    private func stepDotColor(at i: Int, status: PermissionStatus) -> Color {
+        if i == index { return Color(Theme.ink) }
+        if status == .granted { return Color(Theme.online) }
+        return Color(Theme.borderStrong)
     }
 }
 
 @MainActor
 final class SettingsWindowController: NSWindowController {
     init(app: AppController) {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 500), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 560), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.title = "SmoothFlow Settings"
+        w.minSize = NSSize(width: 680, height: 480)
         w.backgroundColor = Theme.ground
         w.titlebarAppearsTransparent = true
         w.contentView = NSHostingView(rootView: SettingsView(app: app, permissions: app.permissions, daemon: app.daemon))
@@ -636,16 +988,4 @@ final class SettingsWindowController: NSWindowController {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
-}
-
-extension View {
-    /// The classic segmented tab strip. Under the macOS 26 SDK a plain `TabView`
-    /// becomes a window-toolbar tab bar, and in a titled window that has no
-    /// toolbar every tab collapses into a `»` overflow menu — the CI runner
-    /// (Xcode 26.6) showed an empty toolbar and `radioButtons["Daemon"]` never
-    /// existed (th-2ecc1c). Grouped tabs are radio buttons on every macOS.
-    @ViewBuilder
-    func classicTabs() -> some View {
-        if #available(macOS 15, *) { tabViewStyle(.grouped) } else { self }
-    }
 }

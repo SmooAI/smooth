@@ -37,8 +37,8 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     // MARK: views
 
-    private let baseControl = NSSegmentedControl(labels: ["Last turn", "Uncommitted", "vs main"], trackingMode: .selectOne, target: nil, action: nil)
-    private let modeControl = NSSegmentedControl(labels: ["Unified", "Split"], trackingMode: .selectOne, target: nil, action: nil)
+    private let baseControl = PresenceSegmentedControl(labels: ["Last turn", "Uncommitted", "vs main"])
+    private let modeControl = PresenceSegmentedControl(labels: ["Unified", "Split"])
     private let summary = NSTextField(labelWithString: "")
     private let status = NSTextField(labelWithString: "")
     private let refreshButton = NSButton(title: "Refresh", target: nil, action: nil)
@@ -73,21 +73,25 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    override func layout() {
+        super.layout()
+        updateColumnWidth()
+    }
+
     private func build() {
-        baseControl.target = self
-        baseControl.action = #selector(baseChanged)
+        baseControl.onSelect = { [weak self] idx in
+            let b = DiffBase.allCases[max(0, min(idx, DiffBase.allCases.count - 1))]
+            self?.setBase(b)
+        }
         baseControl.setAccessibilityIdentifier("center.diff.base")
-        baseControl.controlSize = .small
-        modeControl.target = self
-        modeControl.action = #selector(modeChanged)
+        modeControl.onSelect = { [weak self] idx in self?.setSplit(idx == 1) }
         modeControl.selectedSegment = split ? 1 : 0
         modeControl.setAccessibilityIdentifier("center.diff.mode")
-        modeControl.controlSize = .small
         summary.font = Theme.monoNSFont(size: 11)
         summary.textColor = DiffPalette.subtext
         summary.setAccessibilityIdentifier("center.diff.summary")
         summary.lineBreakMode = .byTruncatingTail
-        status.font = .systemFont(ofSize: 11)
+        status.font = Theme.NSFontStyle.uiSmall
         status.textColor = DiffPalette.peach
         status.lineBreakMode = .byTruncatingTail
         status.setAccessibilityIdentifier("center.diff.status")
@@ -123,13 +127,15 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
             barHairline.bottomAnchor.constraint(equalTo: barShell.bottomAnchor), barHairline.heightAnchor.constraint(equalToConstant: 1),
         ])
 
-        // File tree.
+        // File tree — plain style so rows align flush with the code table and never lose width to macOS inset padding.
         let treeCol = NSTableColumn(identifier: .init("tree"))
         treeTable.addTableColumn(treeCol)
+        treeTable.style = .plain
         treeTable.headerView = nil
         treeTable.backgroundColor = DiffPalette.mantle
-        treeTable.rowHeight = 22
+        treeTable.rowHeight = 26
         treeTable.intercellSpacing = .zero
+        treeTable.selectionHighlightStyle = .none
         treeTable.dataSource = self
         treeTable.delegate = self
         treeTable.target = self
@@ -138,12 +144,14 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let treeScroll = NSScrollView()
         treeScroll.documentView = treeTable
         treeScroll.hasVerticalScroller = true
-        treeScroll.drawsBackground = false
+        treeScroll.drawsBackground = true
+        treeScroll.backgroundColor = DiffPalette.mantle
 
-        // Main table.
+        // Main table — plain style eliminates the 16pt inset shift that clipped "Viewed" and "Revert" on the right.
         let mainCol = NSTableColumn(identifier: .init("main"))
         mainCol.resizingMask = []
         mainTable.addTableColumn(mainCol)
+        mainTable.style = .plain
         mainTable.headerView = nil
         mainTable.backgroundColor = DiffPalette.base
         mainTable.intercellSpacing = .zero
@@ -157,17 +165,19 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         mainScroll.documentView = mainTable
         mainScroll.hasVerticalScroller = true
         mainScroll.hasHorizontalScroller = true
-        mainScroll.drawsBackground = false
+        mainScroll.drawsBackground = true
+        mainScroll.backgroundColor = DiffPalette.base
         mainScroll.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: mainScroll)
 
-        let splitView = NSSplitView()
+        let splitView = DiffSplitView()
         splitView.isVertical = true
         splitView.dividerStyle = .thin
         splitView.addArrangedSubview(treeScroll)
         splitView.addArrangedSubview(mainScroll)
-        treeScroll.widthAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
-        let treeWidth = treeScroll.widthAnchor.constraint(equalToConstant: 240)
+        treeScroll.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
+        treeScroll.widthAnchor.constraint(lessThanOrEqualToConstant: 320).isActive = true
+        let treeWidth = treeScroll.widthAnchor.constraint(equalToConstant: 230)
         treeWidth.priority = .defaultLow
         treeWidth.isActive = true
         splitView.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
@@ -302,11 +312,6 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         reviewButton.toolTip = sessionKind == "shell" ? "A review goes to an agent, not a shell" : nil
     }
 
-    @objc private func baseChanged() {
-        let b = DiffBase.allCases[max(0, min(baseControl.selectedSegment, DiffBase.allCases.count - 1))]
-        setBase(b)
-    }
-
     func setBase(_ b: DiffBase) {
         guard b != base, let id = sessionId else { syncBaseControl(); return }
         base = b
@@ -320,7 +325,6 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         request()
     }
 
-    @objc private func modeChanged() { setSplit(modeControl.selectedSegment == 1) }
     @objc private func refreshClicked() { request() }
     @objc private func resized() { updateColumnWidth() }
 
@@ -382,12 +386,12 @@ final class DiffView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { tableView === treeTable ? treeRows.count : rows.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        if tableView === treeTable { return 22 }
+        if tableView === treeTable { return 26 }
         switch rows[row] {
-        case .line, .pair: return 18
-        case .hunkHeader: return 26
-        case .fileHeader: return 32
-        case .notice, .banner: return 26
+        case .line, .pair: return 20
+        case .hunkHeader: return 28
+        case .fileHeader: return 34
+        case .notice, .banner: return 28
         case let .comment(_, i):
             let text = comments[sid]?[safe: i]?.text ?? ""
             return CGFloat(max(1, text.components(separatedBy: "\n").count)) * 16 + 30
@@ -842,58 +846,96 @@ final class DiffLineCell: NSView {
     }
 }
 
-/// File header: chevron, status badge, path, counts, Viewed.
+/// File header: chevron, status badge, path, counts, neutral Viewed toggle pill.
 final class FileHeaderCell: NSView {
     private let chevron = NSButton(title: "", target: nil, action: nil)
     private let badge = NSTextField(labelWithString: "")
     private let path = NSTextField(labelWithString: "")
     private let counts = NSTextField(labelWithString: "")
-    private let viewedBox = NSButton(checkboxWithTitle: "Viewed", target: nil, action: nil)
+    private let viewedPill = NSView()
+    private let viewedButton = NSButton(title: "Viewed", target: nil, action: nil)
+    private let bottomHairline = NSView()
     private var onToggle: (() -> Void)?
     private var onViewed: (() -> Void)?
+    private var isCursor = false
+    private var isViewedState = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         chevron.isBordered = false
+        chevron.contentTintColor = Theme.muted
         chevron.target = self
         chevron.action = #selector(toggle)
-        viewedBox.target = self
-        viewedBox.action = #selector(viewedClicked)
-        viewedBox.controlSize = .small
+
+        viewedPill.wantsLayer = true
+        viewedPill.layer?.cornerRadius = Theme.Radius.sm
+        viewedPill.layer?.borderWidth = 1
+        viewedPill.translatesAutoresizingMaskIntoConstraints = false
+        viewedButton.isBordered = false
+        viewedButton.font = Theme.NSFontStyle.uiMicro
+        viewedButton.target = self
+        viewedButton.action = #selector(viewedClicked)
+        viewedButton.setAccessibilityRole(.checkBox)
+        viewedButton.translatesAutoresizingMaskIntoConstraints = false
+        viewedPill.addSubview(viewedButton)
+        NSLayoutConstraint.activate([
+            viewedButton.leadingAnchor.constraint(equalTo: viewedPill.leadingAnchor, constant: Theme.Space.sm),
+            viewedButton.trailingAnchor.constraint(equalTo: viewedPill.trailingAnchor, constant: -Theme.Space.sm),
+            viewedButton.centerYAnchor.constraint(equalTo: viewedPill.centerYAnchor),
+            viewedPill.heightAnchor.constraint(equalToConstant: 20),
+        ])
+
         badge.font = Theme.monoNSFont(size: 11)
         path.font = Theme.monoNSFont(size: 12)
         path.textColor = DiffPalette.text
         path.lineBreakMode = .byTruncatingMiddle
+        path.maximumNumberOfLines = 1
         counts.font = Theme.monoNSFont(size: 11)
+        counts.maximumNumberOfLines = 1
         path.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let row = NSStackView(views: [chevron, badge, path, counts, NSView(), viewedBox])
+        counts.setContentCompressionResistancePriority(.required, for: .horizontal)
+        viewedPill.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let row = NSStackView(views: [chevron, badge, path, counts, NSView(), viewedPill])
         row.orientation = .horizontal
-        row.spacing = 8
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 12)
+        row.alignment = .centerY
+        row.spacing = Theme.Space.sm
+        row.edgeInsets = NSEdgeInsets(top: 0, left: Theme.Space.md, bottom: 0, right: Theme.Space.md)
         row.translatesAutoresizingMaskIntoConstraints = false
+        bottomHairline.wantsLayer = true
+        bottomHairline.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
+        addSubview(bottomHairline)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            bottomHairline.leadingAnchor.constraint(equalTo: leadingAnchor), bottomHairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bottomHairline.bottomAnchor.constraint(equalTo: bottomAnchor), bottomHairline.heightAnchor.constraint(equalToConstant: 1),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    private var isCursor = false
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    private func applyAppearance() {
         layer?.backgroundColor = Theme.cgColor(isCursor ? DiffPalette.surface1 : DiffPalette.surface0, for: self)
+        bottomHairline.layer?.backgroundColor = Theme.cgColor(Theme.border, for: self)
+        viewedPill.layer?.backgroundColor = Theme.cgColor(isViewedState ? Theme.selection : Theme.fieldGround, for: self)
+        viewedPill.layer?.borderColor = Theme.cgColor(isViewedState ? Theme.borderStrong : Theme.border, for: self)
+        viewedButton.contentTintColor = isViewedState ? Theme.ink : Theme.muted
     }
 
     func configure(_ f: DiffFile, collapsed: Bool, viewed: Bool, cursor: Bool, onToggle: @escaping () -> Void, onViewed: @escaping () -> Void) {
         self.onToggle = onToggle
         self.onViewed = onViewed
         isCursor = cursor
-        layer?.backgroundColor = Theme.cgColor(cursor ? DiffPalette.surface1 : DiffPalette.surface0, for: self)
+        isViewedState = viewed
         chevron.title = collapsed ? "▸" : "▾"
         badge.stringValue = f.badge
         badge.textColor = DiffPalette.badgeColor(f.status)
@@ -902,7 +944,9 @@ final class FileHeaderCell: NSView {
         c.append(NSAttributedString(string: " −\(f.deleted)", attributes: [.foregroundColor: DiffPalette.red, .font: Theme.monoNSFont(size: 11)]))
         if let noise = f.noise { c.append(NSAttributedString(string: "  \(noise)", attributes: [.foregroundColor: DiffPalette.overlay0, .font: Theme.monoNSFont(size: 11)])) }
         counts.attributedStringValue = c
-        viewedBox.state = viewed ? .on : .off
+        viewedButton.title = viewed ? "✓ Viewed" : "Viewed"
+        viewedButton.setAccessibilityValue(viewed ? 1 : 0)
+        applyAppearance()
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityIdentifier("diff.file.\(f.path)")
@@ -1063,48 +1107,81 @@ final class CommentCell: NSView {
     @objc private func removeClicked() { onRemove?() }
 }
 
-/// A file-tree row: indent, badge, name, counts, viewed check.
+/// A file-tree row: indent, badge, truncating filename, and non-wrapping right-aligned counts.
 final class TreeCell: NSView {
-    private let label = NSTextField(labelWithString: "")
+    private let badge = NSTextField(labelWithString: "")
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let countsLabel = NSTextField(labelWithString: "")
     private var leading: NSLayoutConstraint!
+    private var isCurrent = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        label.lineBreakMode = .byTruncatingMiddle
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-        leading = label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
+        badge.font = Theme.monoNSFont(size: 11)
+        badge.maximumNumberOfLines = 1
+        badge.setContentHuggingPriority(.required, for: .horizontal)
+        badge.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.maximumNumberOfLines = 1
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        countsLabel.font = Theme.monoNSFont(size: 10.5)
+        countsLabel.maximumNumberOfLines = 1
+        countsLabel.alignment = .right
+        countsLabel.setContentHuggingPriority(.required, for: .horizontal)
+        countsLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let row = NSStackView(views: [badge, nameLabel, NSView(), countsLabel])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = Theme.Space.xs
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        leading = row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Theme.Space.md)
         NSLayoutConstraint.activate([
-            leading, label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6), label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            leading,
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Theme.Space.md),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    private var isCurrent = false
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        layer?.backgroundColor = isCurrent ? Theme.cgColor(DiffPalette.surface0, for: self) : NSColor.clear.cgColor
+        layer?.backgroundColor = isCurrent ? Theme.cgColor(Theme.selection, for: self) : NSColor.clear.cgColor
     }
 
     func configure(name: String, depth: Int, file: DiffFile?, viewed: Bool, current: Bool) {
         isCurrent = current
-        leading.constant = 8 + CGFloat(depth) * 12
-        layer?.backgroundColor = current ? Theme.cgColor(DiffPalette.surface0, for: self) : NSColor.clear.cgColor
-        let s = NSMutableAttributedString()
-        let small = Theme.monoNSFont(size: 11)
+        leading.constant = Theme.Space.md + CGFloat(depth) * Theme.Space.md
+        layer?.backgroundColor = current ? Theme.cgColor(Theme.selection, for: self) : NSColor.clear.cgColor
+        let small = Theme.monoNSFont(size: 10.5)
         if let f = file {
-            s.append(NSAttributedString(string: f.badge + " ", attributes: [.font: small, .foregroundColor: DiffPalette.badgeColor(f.status)]))
-            s.append(NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: viewed ? DiffPalette.overlay0 : DiffPalette.text]))
-            s.append(NSAttributedString(string: "  +\(f.added)", attributes: [.font: small, .foregroundColor: DiffPalette.green]))
-            s.append(NSAttributedString(string: " −\(f.deleted)", attributes: [.font: small, .foregroundColor: DiffPalette.red]))
-            if viewed { s.append(NSAttributedString(string: "  ✓", attributes: [.font: small, .foregroundColor: DiffPalette.teal])) }
+            badge.isHidden = false
+            badge.stringValue = f.badge
+            badge.textColor = DiffPalette.badgeColor(f.status)
+            nameLabel.font = Theme.NSFontStyle.uiSmall
+            nameLabel.stringValue = name
+            nameLabel.textColor = viewed ? DiffPalette.overlay0 : DiffPalette.text
+            let c = NSMutableAttributedString(string: "+\(f.added)", attributes: [.font: small, .foregroundColor: DiffPalette.green])
+            c.append(NSAttributedString(string: " −\(f.deleted)", attributes: [.font: small, .foregroundColor: DiffPalette.red]))
+            if viewed { c.append(NSAttributedString(string: " ✓", attributes: [.font: small, .foregroundColor: DiffPalette.teal])) }
+            countsLabel.attributedStringValue = c
+            countsLabel.isHidden = false
         } else {
-            s.append(NSAttributedString(string: name + "/", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: DiffPalette.subtext]))
+            badge.isHidden = true
+            nameLabel.font = Theme.NSFontStyle.uiSmallMedium
+            nameLabel.stringValue = name + "/"
+            nameLabel.textColor = DiffPalette.subtext
+            countsLabel.isHidden = true
         }
-        label.attributedStringValue = s
     }
+}
+
+private final class DiffSplitView: NSSplitView {
+    override var dividerColor: NSColor { Theme.border }
 }

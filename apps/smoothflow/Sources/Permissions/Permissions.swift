@@ -4,7 +4,7 @@ import Foundation
 import UserNotifications
 
 enum PermissionKind: String, CaseIterable, Identifiable {
-    case notifications, calendar, reminders, fullDiskAccess, automation
+    case notifications, calendar, reminders, automation, fullDiskAccess
     var id: String { rawValue }
 
     var title: String {
@@ -12,18 +12,44 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .notifications: "Notifications"
         case .calendar: "Calendar"
         case .reminders: "Reminders"
+        case .automation: "Messages"
         case .fullDiskAccess: "Full Disk Access"
-        case .automation: "Automation (Messages)"
         }
     }
 
+    var isOptional: Bool { self != .notifications }
+
     var why: String {
         switch self {
-        case .notifications: "Know when an agent needs you without watching the window."
-        case .calendar: "Agents can read and schedule around your calendar (the daemon shells `ical`)."
-        case .reminders: "Agents can read and add reminders."
-        case .fullDiskAccess: "Agents can read Mail, Safari and other protected folders. No prompt exists — grant it in System Settings."
-        case .automation: "The Messages tool drives Messages.app over Apple Events."
+        case .notifications: "Hear right away when an agent asks a question, needs approval, or finishes."
+        case .calendar: "Let agents check your schedule and book time for you."
+        case .reminders: "Let agents read your reminders and add follow-ups."
+        case .automation: "Let agents read and send texts through the Messages app."
+        case .fullDiskAccess: "Let agents read Mail, Safari, and other protected folders on this Mac."
+        }
+    }
+
+    var actionLabel: String {
+        switch self {
+        case .notifications: "Turn on notifications"
+        case .calendar: "Allow Calendar"
+        case .reminders: "Allow Reminders"
+        case .automation: "Allow Messages"
+        case .fullDiskAccess: "Open System Settings"
+        }
+    }
+
+    /// Plain-English steps when macOS requires flipping the switch in System Settings.
+    var settingsSteps: [String] {
+        switch self {
+        case .fullDiskAccess:
+            [
+                "Click Open System Settings below.",
+                "Click + and choose SmoothFlow, or switch it on if it is already listed.",
+                "Come back here — this step finishes on its own.",
+            ]
+        default:
+            []
         }
     }
 
@@ -49,6 +75,14 @@ enum PermissionStatus: String {
         case .denied: "●"
         case .notDetermined: "○"
         case .unknown: "◌"
+        }
+    }
+
+    var plainLabel: String {
+        switch self {
+        case .granted: "On"
+        case .denied: "Off"
+        case .notDetermined, .unknown: "Not set"
         }
     }
 }
@@ -112,6 +146,16 @@ final class Permissions: ObservableObject {
     }
 
     func openSettings(_ kind: PermissionKind) { NSWorkspace.shared.open(kind.settingsURL) }
+
+    /// Post a real sample notification so the user can see what an agent ping looks like.
+    func sendSampleNotification() {
+        let content = UNMutableNotificationContent()
+        content.title = "bob has a question"
+        content.body = "Redis or memory?"
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: "smoothflow.sample", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
 
     /// Run the daemon's own calendar probe as a child and report what it saw.
     /// A child cannot ASK (macOS only prompts an app's main executable) but it

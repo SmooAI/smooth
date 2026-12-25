@@ -90,10 +90,10 @@ enum Theme {
 
     /// The dark counterpart of `terminalLight`, on the dark `ground`.
     static let terminalDark = TerminalPalette(
-        background: "#161412",
+        background: "#171513",
         foreground: "#EFEAE2",
         cursor: "#DB5F40",
-        cursorText: "#161412",
+        cursorText: "#171513",
         selectionBackground: "#3D352E",
         selectionForeground: "#EFEAE2",
         palette: [
@@ -427,6 +427,217 @@ struct PresenceSecondaryButtonStyle: ButtonStyle {
             .contentShape(shape)
             .onHover { isHovered = $0 }
             .animation(Theme.transition(reduceMotion: reduceMotion), value: isHovered)
+    }
+}
+
+/// Destructive action button ("Kill and resume here", "Force close", "Close Out").
+/// Never coral: stays quiet until hovered so destructive actions never read as recommended.
+struct PresenceDestructiveButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        configuration.label
+            .font(controlSize == .small || controlSize == .mini ? Theme.TextStyle.caption.weight(.medium) : Theme.TextStyle.label)
+            .foregroundStyle(isEnabled ? Color(Theme.danger) : Color(Theme.faint))
+            .padding(.horizontal, controlSize == .small || controlSize == .mini ? Theme.Space.sm + 2 : Theme.Space.md)
+            .padding(.vertical, controlSize == .small || controlSize == .mini ? Theme.Space.xxs + 1 : Theme.Space.xs + 1)
+            .background {
+                ZStack {
+                    shape.fill(Color(Theme.surface))
+                    if isEnabled && (isHovered || configuration.isPressed) {
+                        shape.fill(Color(Theme.dangerWash))
+                    }
+                }
+            }
+            .overlay(shape.strokeBorder(isEnabled ? Color(Theme.danger).opacity(isHovered ? 0.55 : 0.32) : Color(Theme.border), lineWidth: 1))
+            .contentShape(shape)
+            .onHover { isHovered = $0 }
+            .animation(Theme.transition(reduceMotion: reduceMotion), value: isHovered)
+    }
+}
+
+/// Neutral warm checkbox toggle style — no system blue selection.
+struct PresenceCheckboxToggleStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        HStack(alignment: .top, spacing: Theme.Space.sm) {
+            ZStack {
+                shape
+                    .fill(configuration.isOn ? Color(Theme.ink) : Color(Theme.fieldGround))
+                    .frame(width: 15, height: 15)
+                shape
+                    .strokeBorder(configuration.isOn ? Color(Theme.ink) : Color(Theme.borderStrong), lineWidth: 1)
+                    .frame(width: 15, height: 15)
+                if configuration.isOn {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color(Theme.ground))
+                }
+            }
+            .padding(.top, 1)
+            .opacity(isEnabled ? 1 : 0.45)
+            configuration.label
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard isEnabled else { return }
+            configuration.isOn.toggle()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "1" : "0")
+        .accessibilityAction {
+            guard isEnabled else { return }
+            configuration.isOn.toggle()
+        }
+    }
+}
+
+/// Neutral warm switch toggle style — no system blue track.
+struct PresenceSwitchToggleStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: Theme.Space.sm) {
+            configuration.label
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(configuration.isOn ? Color(Theme.ink) : Color(Theme.surfaceElevated))
+                    .overlay(Capsule().strokeBorder(configuration.isOn ? Color(Theme.ink) : Color(Theme.borderStrong), lineWidth: 1))
+                Circle()
+                    .fill(configuration.isOn ? Color(Theme.ground) : Color(Theme.muted))
+                    .frame(width: 14, height: 14)
+                    .padding(2)
+            }
+            .frame(width: 32, height: 18)
+            .opacity(isEnabled ? 1 : 0.45)
+            .animation(Theme.transition(reduceMotion: reduceMotion), value: configuration.isOn)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard isEnabled else { return }
+            configuration.isOn.toggle()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "1" : "0")
+        .accessibilityAction {
+            guard isEnabled else { return }
+            configuration.isOn.toggle()
+        }
+    }
+}
+
+/// Neutral warm segmented control for AppKit bars — replaces system-blue `NSSegmentedControl`.
+@MainActor
+final class PresenceSegmentedControl: NSView {
+    var selectedSegment: Int = 0 { didSet { applyAppearance() } }
+    var onSelect: ((Int) -> Void)?
+
+    private struct Segment {
+        let pill: NSView
+        let button: NSButton
+    }
+
+    private let stack = NSStackView()
+    private var segments: [Segment] = []
+
+    init(labels: [String]) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = Theme.Radius.md
+        layer?.borderWidth = 1
+
+        stack.orientation = .horizontal
+        stack.spacing = 2
+        stack.alignment = .centerY
+        stack.edgeInsets = NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+
+        for (i, title) in labels.enumerated() {
+            let button = NSButton(title: title, target: self, action: #selector(picked(_:)))
+            button.tag = i
+            button.isBordered = false
+            button.setAccessibilityRole(.radioButton)
+            button.translatesAutoresizingMaskIntoConstraints = false
+
+            let pill = NSView()
+            pill.wantsLayer = true
+            pill.layer?.cornerRadius = Theme.Radius.sm
+            pill.layer?.borderWidth = 1
+            pill.translatesAutoresizingMaskIntoConstraints = false
+            pill.addSubview(button)
+            NSLayoutConstraint.activate([
+                button.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: Theme.Space.sm + 2),
+                button.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -(Theme.Space.sm + 2)),
+                button.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+                pill.heightAnchor.constraint(equalToConstant: 22),
+            ])
+            segments.append(Segment(pill: pill, button: button))
+            stack.addArrangedSubview(pill)
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioGroup)
+        applyAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    func setEnabled(_ enabled: Bool, forSegment index: Int) {
+        guard segments.indices.contains(index) else { return }
+        segments[index].button.isEnabled = enabled
+        applyAppearance()
+    }
+
+    func setToolTip(_ tip: String?, forSegment index: Int) {
+        guard segments.indices.contains(index) else { return }
+        segments[index].button.toolTip = tip
+        segments[index].pill.toolTip = tip
+    }
+
+    func setLabel(_ label: String, forSegment index: Int) {
+        guard segments.indices.contains(index) else { return }
+        segments[index].button.title = label
+    }
+
+    @objc private func picked(_ sender: NSButton) {
+        let i = sender.tag
+        guard segments.indices.contains(i), segments[i].button.isEnabled else { return }
+        selectedSegment = i
+        onSelect?(i)
+    }
+
+    private func applyAppearance() {
+        layer?.backgroundColor = Theme.cgColor(Theme.fieldGround, for: self)
+        layer?.borderColor = Theme.cgColor(Theme.border, for: self)
+        for (i, seg) in segments.enumerated() {
+            let active = i == selectedSegment
+            let enabled = seg.button.isEnabled
+            seg.pill.layer?.backgroundColor = active ? Theme.cgColor(Theme.surface, for: self) : NSColor.clear.cgColor
+            seg.pill.layer?.borderColor = active ? Theme.cgColor(Theme.borderStrong, for: self) : NSColor.clear.cgColor
+            seg.button.font = active ? Theme.NSFontStyle.uiSmallSemibold : Theme.NSFontStyle.uiSmall
+            seg.button.contentTintColor = !enabled ? Theme.faint : (active ? Theme.ink : Theme.muted)
+        }
     }
 }
 
