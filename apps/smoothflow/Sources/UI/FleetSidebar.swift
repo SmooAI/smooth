@@ -13,7 +13,10 @@ struct FleetSidebar: View {
             header
             PresenceDivider()
             ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                // Not a LazyVStack: it guesses the height of rows out of view, and a
+                // picked row growing at the bottom edge kept changing the guess
+                // until the app stopped answering.
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     BoardSidebar(store: app.board, app: app) { typed = $0.name; renaming = $0 }
                     ForEach(store.grouped, id: \.project) { group in
                         Text(group.project.uppercased())

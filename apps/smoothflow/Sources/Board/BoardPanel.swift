@@ -106,7 +106,8 @@ private struct Page<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Theme.Space.md) { content }
+            // Not lazy, for the reason in FleetSidebar: these cards grow in place.
+            VStack(alignment: .leading, spacing: Theme.Space.md) { content }
                 .padding(Theme.Space.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
