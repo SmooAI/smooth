@@ -19,6 +19,8 @@ These checks cover Big Smooth. Claude Code, Codex, OpenCode and Cursor sessions,
 
 The daemon binds `127.0.0.1`. If the user turns on `tailscale.serve` (off by default) and Tailscale is up, it also runs `tailscale serve`, which publishes the web UI to the tailnet over HTTPS. The served page carries the operator token (`web_router_with_token`), so **reaching the page is enough to drive the agent**; the tailnet's own access rules are the only gate.
 
+`tailscale.phones` (off by default) is the narrow version: it shares only `/api/flow/phone`, which needs no token because it refuses everything but sealed frames from a paired phone, or the pairing itself while its QR is on screen.
+
 ## Credential vault (ADR-015)
 
 `th vault` stores logins, authenticator seeds, cards and addresses so an agent can use them without reading them. Full design: [ADR-015](../Decisions/ADR-015-smooth-vault.md).

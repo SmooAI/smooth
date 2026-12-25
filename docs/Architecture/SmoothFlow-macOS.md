@@ -274,7 +274,7 @@ completes in ~4 s instead of never; a TERM-honoring daemon is gone in ~1 s.
 | `SMOOTH_OPERATOR_DB`         | `~/.smooth/smoothflow-operator.db`     | never share Big Smooth's operator store                                             |
 | `SMOOTH_FLOW_DB`             | `~/.smooth/smoothflow-flow.db`         | a second daemon on the same `flow.db` marks our rows "process vanished" (th-4f7866) |
 | `SMOOTH_ALLOW_SECOND_DAEMON` | `1`                                    | Big Smooth may be running; we are a separate product on our own port                |
-| `SMOOTH_TAILSCALE_SERVE`     | `0`                                    | Big Smooth owns the tailnet port; phones reach SmoothFlow through the relay         |
+| `SMOOTH_TAILSCALE_SERVE`     | `0`                                    | Big Smooth owns the tailnet port; phones get their own share (`tailscale.phones`)   |
 | `SMOOTH_RELAY_DEVICE_ID`     | `~/.smooth/smoothflow-relay-device-id` | its OWN relay identity — Big Smooth's is `~/.smooth/relay-device-id` (th-a1bb12)    |
 | `SMOOTH_RELAY_LABEL`         | `<host> · SmoothFlow`                  | what a phone's device list calls this daemon                                        |
 | `SMOOTH_RELAY_KIND`          | `flow`                                 | relay presence kind: SmoothFlow phones prefer it, Big Smooth phones skip it         |

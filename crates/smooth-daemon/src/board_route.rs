@@ -170,6 +170,34 @@ pub fn board_router(state: BoardState) -> Router {
         .with_state(state)
 }
 
+/// What a client asks over the flow socket instead of HTTP: a phone behind the
+/// relay has nothing else. `what` is the path below `/api/board/`. Terminals are
+/// not among them.
+pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Value) {
+    fn read<T: serde::de::DeserializeOwned>(with: Value) -> Result<T, Failure> {
+        serde_json::from_value(with).map_err(|e| failure(StatusCode::BAD_REQUEST, &e.to_string()))
+    }
+    let st = State(st);
+    let done = async move {
+        match what {
+            "" => overview(st).await,
+            "card" => card(st, Query(read(with)?)).await,
+            "teams" => teams(st, Query(read(with)?)).await,
+            "send" => send(st, Json(read(with)?)).await,
+            "start" => start(st, Json(read(with)?)).await,
+            "create" => create(st, Json(read(with)?)).await,
+            "rename" => rename(st, Json(read(with)?)).await,
+            "team" => team(st, Json(read(with)?)).await,
+            "template" => template(st, Json(read(with)?)).await,
+            _ => Err(failure(StatusCode::NOT_FOUND, "This Mac can't do that yet. Update Smooth on it.")),
+        }
+    };
+    match done.await {
+        Ok(Json(v)) => (StatusCode::OK, v),
+        Err((status, Json(v))) => (status, v),
+    }
+}
+
 async fn gate(State(st): State<BoardState>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, req: Request, next: Next) -> Response {
     if crate::flow_route::authorized(st.token.as_deref(), &headers, &q) {
         next.run(req).await
@@ -392,7 +420,7 @@ mod tests {
     use tower::ServiceExt as _;
 
     /// Stands in for `th board`: prints the overview, or its arguments.
-    fn app(root: &str) -> Router {
+    fn state(root: &str) -> BoardState {
         let script = format!(
             r#"case "$1" in
                 all) echo '{{"repos":[{{"root":"{root}"}}]}}' ;;
@@ -402,7 +430,11 @@ mod tests {
             esac"#
         );
         let argv = ["sh", "-c", &script, "th"].map(OsString::from).to_vec();
-        board_router(BoardState::with_argv(Some(argv), Some("tok".into())))
+        BoardState::with_argv(Some(argv), Some("tok".into()))
+    }
+
+    fn app(root: &str) -> Router {
+        board_router(state(root))
     }
 
     async fn ask(app: Router, method: &str, uri: &str, token: &str, body: Value) -> (StatusCode, Value) {
@@ -492,6 +524,23 @@ mod tests {
         assert_eq!(BoardState::folder("~").ok(), std::env::var("HOME").ok());
         for bad in ["", "relative", "/no/such/folder", "~nobody"] {
             assert!(BoardState::folder(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_flow_socket_gets_the_same_answers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_str().unwrap();
+        let ask = |what: &'static str, with: Value| answer(state(root), what, with);
+        assert_eq!(ask("", Value::Null).await, (StatusCode::OK, json!({ "repos": [{ "root": root }] })));
+        let (status, said) = ask("send", json!({ "root": root, "to": "bob", "body": "hi" })).await;
+        assert_eq!((status, &said["args"]), (StatusCode::OK, &json!("send -- bob hi")));
+        let (status, said) = ask("start", json!({ "root": root, "id": "th-1", "said": "go" })).await;
+        assert_eq!((status, &said["error"]), (StatusCode::BAD_REQUEST, &json!("bob is on it already")));
+        assert_eq!(ask("card", json!({ "root": "/etc", "id": "th-1" })).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(ask("card", json!({ "root": root })).await.0, StatusCode::BAD_REQUEST, "no id");
+        for what in ["terminal", "../flow/sessions"] {
+            assert_eq!(ask(what, json!({ "agent": "bob" })).await.0, StatusCode::NOT_FOUND, "{what}");
         }
     }
 

@@ -730,18 +730,23 @@ pub fn render_qr(url: &str) -> Result<String> {
         .build())
 }
 
+/// What to say when a phone has neither way to this machine: not the tailnet
+/// (`direct_url`), not the relay.
+fn no_way_in(v: &Value) -> Option<&'static str> {
+    let relay_off = v.get("relay_enabled").and_then(Value::as_bool) == Some(false);
+    let direct = v.get("direct_url").and_then(Value::as_str).is_some();
+    (relay_off && !direct).then_some(
+        "no phone can reach this machine yet — let phones in over your tailnet with `th settings set tailscale.phones true`, then restart Big Smooth",
+    )
+}
+
 fn print_pairings(v: &Value) {
     let rows = list_of(v, "pairings");
     let device = v.get("device").and_then(Value::as_str).unwrap_or("?");
     let label = v.get("label").and_then(Value::as_str).unwrap_or("");
     println!("{} {label} ({device})", paint("this daemon", |g| g.bold().to_string()));
-    if v.get("relay_enabled").and_then(Value::as_bool) == Some(false) {
-        println!(
-            "{}",
-            paint("relay is disabled (SMOOTH_RELAY=0) — phones cannot reach this daemon", |g| g
-                .yellow()
-                .to_string())
-        );
+    if let Some(warning) = no_way_in(v) {
+        println!("{}", paint(warning, |g| g.yellow().to_string()));
     }
     if rows.is_empty() {
         println!("no paired phones — `th flow pair --qr`");
@@ -779,14 +784,8 @@ async fn cmd_pair(qr: bool, timeout_secs: u64, json: bool) -> Result<()> {
         let label = v.get("label").and_then(Value::as_str).unwrap_or("");
         let device = v.get("device").and_then(Value::as_str).unwrap_or("");
         println!("{} {label} ({device})", paint("pair a phone with", |g| g.bold().to_string()));
-        if v.get("relay_enabled").and_then(Value::as_bool) == Some(false) {
-            println!(
-                "{}",
-                paint(
-                    "relay is disabled on this daemon (SMOOTH_RELAY=0) — the phone will not be able to connect",
-                    |g| g.yellow().to_string()
-                )
-            );
+        if let Some(warning) = no_way_in(&v) {
+            println!("{}", paint(warning, |g| g.yellow().to_string()));
         }
         if qr {
             println!("{}", render_qr(&url)?);
@@ -1363,6 +1362,15 @@ mod tests {
         assert!(e.contains("SMOOTH_LOCAL_TOKEN"));
         let e = api_error(reqwest::StatusCode::NOT_FOUND, "plain text").to_string();
         assert!(e.starts_with("plain text\n") && e.contains("th flow ls"));
+    }
+
+    #[test]
+    fn a_phone_needs_the_tailnet_or_the_relay() {
+        let ask = |relay: bool, direct: Value| no_way_in(&serde_json::json!({"relay_enabled": relay, "direct_url": direct}));
+        assert!(ask(false, Value::Null).is_some());
+        assert!(ask(false, "https://m.ts.net".into()).is_none());
+        assert!(ask(true, Value::Null).is_none());
+        assert!(no_way_in(&serde_json::json!({})).is_none(), "an older daemon doesn't say");
     }
 
     #[test]

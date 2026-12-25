@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::board_route::BoardState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -48,14 +49,22 @@ const SUPERVISE_EVERY: Duration = Duration::from_secs(2);
 pub struct FlowState {
     engine: Engine,
     token: Option<Arc<String>>,
+    /// What answers `flow.board`. `None` = this server has no board.
+    board: Option<BoardState>,
 }
 
 /// The `/api/flow/*` router. `token` = the daemon's local token (`None`
 /// disables the gate — tests only).
 pub fn flow_router(engine: Engine, token: Option<String>) -> Router {
+    flow_router_with(engine, token, None)
+}
+
+/// [`flow_router`] whose socket also answers for the board.
+pub fn flow_router_with(engine: Engine, token: Option<String>, board: Option<BoardState>) -> Router {
     let state = FlowState {
         engine,
         token: token.map(Arc::new),
+        board,
     };
     Router::new()
         .route("/api/flow/ws", get(ws_upgrade))
@@ -96,7 +105,7 @@ pub fn flow_router(engine: Engine, token: Option<String>) -> Router {
 ///
 /// # Errors
 /// When the flow store cannot be opened.
-pub fn install(workspace: std::path::PathBuf, token: String, daemon_url: Option<String>) -> anyhow::Result<(Router, Engine)> {
+pub fn install(workspace: std::path::PathBuf, token: String, daemon_url: Option<String>, board: BoardState) -> anyhow::Result<(Router, Engine)> {
     let mut cfg = smooth_flow::EngineConfig {
         daemon_url,
         harness_doctor: harness_doctor_enabled(std::env::var("SMOOTH_FLOW_HARNESS_DOCTOR").ok().as_deref()),
@@ -121,7 +130,7 @@ pub fn install(workspace: std::path::PathBuf, token: String, daemon_url: Option<
     // Index now, so the first New Session dialog has rows to offer.
     engine.rescan_repos(false);
     drop(spawn_supervisor(engine.clone()));
-    Ok((flow_router(engine.clone(), Some(token)), engine))
+    Ok((flow_router_with(engine.clone(), Some(token), Some(board)), engine))
 }
 
 /// The engine-owned PTY host (ADR-011, th-dc9822).
@@ -751,12 +760,15 @@ async fn ws_upgrade(State(st): State<FlowState>, headers: HeaderMap, Query(q): Q
     if let Err(r) = gate(&st, &headers, &q) {
         return r.into_response();
     }
-    ws.on_upgrade(move |socket| ws_session(socket, st.engine))
+    ws.on_upgrade(move |socket| ws_session(socket, st.engine, st.board))
 }
 
 /// Per-client loop: `flow.hello`, then fan broadcast frames out (output
 /// only for attached ids) while handling client frames.
-async fn ws_session(mut socket: WebSocket, engine: Engine) {
+async fn ws_session(mut socket: WebSocket, engine: Engine, board: Option<BoardState>) {
+    // The board is read by running `th`, which takes a while: its answers come
+    // back here, so that output and typing don't wait for them.
+    let (answers, mut answered) = tokio::sync::mpsc::unbounded_channel::<ServerFrame>();
     let mut rx = engine.subscribe();
     let mut attached = Attachments::default();
     let hello = match engine.hello() {
@@ -795,12 +807,26 @@ async fn ws_session(mut socket: WebSocket, engine: Engine) {
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             },
+            Some(frame) = answered.recv() => {
+                if socket.send(Message::Text(frame.to_wire().into())).await.is_err() {
+                    break;
+                }
+            }
             msg = socket.recv() => {
                 let text = match msg {
                     Some(Ok(Message::Text(t))) => t.to_string(),
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                     Some(Ok(_)) => continue,
                 };
+                if let (Some(board), Some((r#ref, ask, with))) = (&board, board_question(&text)) {
+                    let (board, answers) = (board.clone(), answers.clone());
+                    // Finishes also when the phone is gone: a message half sent is worse.
+                    tokio::spawn(async move {
+                        let (status, data) = crate::board_route::answer(board, &ask, with).await;
+                        let _ = answers.send(ServerFrame::Board { r#ref, status: status.as_u16(), data });
+                    });
+                    continue;
+                }
                 let replies = handle_client_text(&engine, &text, &mut attached).await;
                 for r in replies {
                     if socket.send(Message::Text(r.to_wire().into())).await.is_err() {
@@ -885,6 +911,18 @@ impl Attachments {
 
 /// Handle one client frame; returns the direct replies (errors, screens,
 /// the created session). Broadcast side effects go through the engine.
+/// `flow.board`, taken apart. Anything else is `None`, and cheaply: this sees
+/// every key someone types.
+fn board_question(text: &str) -> Option<(Option<Value>, String, Value)> {
+    if !text.contains("flow.board") {
+        return None;
+    }
+    match parse_client_frame(text) {
+        Ok(Some(ClientFrame::Board { ask, with })) => Some((client_seq(text), ask, with)),
+        _ => None,
+    }
+}
+
 async fn handle_client_text(engine: &Engine, text: &str, attached: &mut Attachments) -> Vec<ServerFrame> {
     let r#ref = client_seq(text);
     let frame = match parse_client_frame(text) {
@@ -974,6 +1012,8 @@ async fn dispatch(engine: &Engine, frame: ClientFrame, attached: &mut Attachment
             run(engine, move |e| e.resize(&id, cols, rows)).await?;
             Ok(vec![])
         }
+        // Answered before this when there is a board.
+        ClientFrame::Board { .. } => anyhow::bail!("this server has no board"),
         ClientFrame::Snapshot { id } => Ok(vec![run(engine, move |e| e.snapshot(&id)).await?]),
         ClientFrame::New {
             kind,
@@ -1435,6 +1475,43 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
         assert!(body_json(resp).await["error"].is_string());
+    }
+
+    #[tokio::test]
+    async fn a_phone_asks_the_board_over_the_socket() {
+        type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+        async fn next(ws: &mut Ws) -> Value {
+            let m = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.unwrap().unwrap().unwrap();
+            serde_json::from_str(&m.into_text().unwrap()).unwrap()
+        }
+        async fn connect(app: Router) -> Ws {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let mut ws = tokio_tungstenite::connect_async(format!("ws://{addr}/api/flow/ws?token=tok")).await.unwrap().0;
+            assert_eq!(next(&mut ws).await["type"], "flow.hello");
+            ws
+        }
+        let say = |t: &str| tokio_tungstenite::tungstenite::Message::Text(t.into());
+        let tmp = tempfile::tempdir().unwrap();
+
+        // `th board` takes its time; what is asked after it doesn't wait.
+        let argv = ["sh", "-c", r#"sleep 1; echo '{"repos":[]}'"#].map(std::ffi::OsString::from).to_vec();
+        let board = BoardState::with_argv(Some(argv), Some("tok".into()));
+        let mut ws = connect(flow_router_with(engine(tmp.path()), Some("tok".into()), Some(board))).await;
+        ws.send(say(r#"{"channel":"flow","type":"flow.board","seq":4}"#)).await.unwrap();
+        ws.send(say(r#"{"channel":"flow","type":"flow.snapshot","id":"fs-nope","seq":5}"#))
+            .await
+            .unwrap();
+        assert_eq!(next(&mut ws).await["ref"], 5);
+        let v = next(&mut ws).await;
+        assert_eq!(v, json!({"channel":"flow","type":"flow.board","ref":4,"status":200,"data":{"repos":[]}}));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ws = connect(flow_router(engine(tmp.path()), Some("tok".into()))).await;
+        ws.send(say(r#"{"channel":"flow","type":"flow.board","seq":6}"#)).await.unwrap();
+        let v = next(&mut ws).await;
+        assert_eq!((&v["type"], &v["ref"]), (&json!("flow.error"), &json!(6)));
     }
 
     #[tokio::test]
