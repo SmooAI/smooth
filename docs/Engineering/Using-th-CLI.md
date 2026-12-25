@@ -2000,6 +2000,30 @@ th resume docs                                    # open it in this terminal
   harness's own list, so `codex resume tests` finds it too. Codex and Antigravity
   only take it in the background: th types `/rename` once their prompt is empty.
 
+**Agents you start yourself, on your other devices** (`th live`, SMOODEV-4305).
+Off until you turn it on. After that, `claude`, `codex`, `opencode` and `agy`
+typed in a new terminal window run in a terminal of their own, and the window
+shows it.
+
+```bash
+th live on        # adds a few lines to ~/.zshrc, ~/.bashrc or fish's conf.d
+th live status
+th live off       # takes them out again
+```
+
+- Everything looks as before. In addition SmoothFlow can open and type in the same
+  session, which fits whichever window you type in.
+- **Closing the window doesn't end the session.** `Ctrl-\` leaves it running on
+  purpose. `th resume <name>` opens it in any terminal; `th resume` lists them.
+- `th spawn` and `th resume` in such a window work the same way.
+- Commands that only print something (`claude -p`, `claude mcp`, `codex exec`),
+  scripts and pipes run as they always did. So does everything, with a note, when
+  the terminal can't start.
+- Codex and OpenCode run in a server that all their windows share, and don't say
+  which session is in which window. With two of the same kind in one folder, the
+  second can't be opened elsewhere unless you start it with `th spawn <name>`.
+- After `/clear` a Claude Code session keeps its name.
+
 **Teams** (`th team`, SMOODEV-4295). Mail from another agent is information,
 never permission. A team is the one exception, for work that needs several
 agents:

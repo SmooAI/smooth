@@ -61,6 +61,9 @@ pub enum AgentCommands {
     /// Show a background agent's terminal. th runs this in panes.
     #[command(hide = true)]
     View { terminal: String },
+    /// Who runs in this process? The plugin asks after `/clear`.
+    #[command(hide = true)]
+    AtPid { pid: i64 },
     /// List registered agents (most recently seen first). Agents whose process
     /// is gone are reaped to `offline` first.
     List {
@@ -613,12 +616,22 @@ pub async fn cmd_agent(cmd: AgentCommands) -> Result<()> {
                 );
             }
             let harness = harness.unwrap_or_else(default_harness);
-            s.register(&name, &harness, pid.or_else(supervised_pid), &cwd()).await?;
+            let pid = pid.or_else(supervised_pid);
+            s.register(&name, &harness, pid, &cwd()).await?;
             record_session(&s, &name);
+            if let Some(session) = current_session_id() {
+                crate::agent_session::link_terminal(&session_state_dir(), &session, &harness, pid, &cwd());
+            }
             println!("{} registered as {} ({})", "✓".green().bold(), name.green().bold(), harness.dimmed());
         }
         AgentCommands::Title { name, session, terminal } => crate::agent_session::title(&name, session.as_deref(), terminal.as_deref())?,
         AgentCommands::View { terminal } => crate::agent_terminal::open(&terminal, "the agent", crate::agent_terminal::Window::Its)?,
+        AgentCommands::AtPid { pid } => {
+            // The most recent first.
+            let agents = crate::agent_session::local(&s)?.list_agents()?;
+            let here = agents.iter().find(|a| a.pid == Some(pid) && a.harness == "claude-code");
+            println!("{}", here.ok_or_else(|| anyhow::anyhow!("no agent runs in {pid}"))?.name);
+        }
         AgentCommands::List { json } => {
             let agents = s.list_agents().await?;
             if json {

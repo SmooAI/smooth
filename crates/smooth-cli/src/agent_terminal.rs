@@ -143,6 +143,23 @@ pub fn press(name: &str, key: &str) {
     }
 }
 
+/// Names the terminal that a program runs in, for everything it starts.
+pub const TERMINAL_VAR: &str = "SMOOTH_TERMINAL";
+
+/// Run a job in a new terminal that this window shows right away. Returns its
+/// exit code, or `None` when the person left it running.
+///
+/// # Errors
+/// Returns an error when it can't start. Nothing has run then.
+pub fn run_here(name: &str, job: &Job) -> Result<Option<i32>> {
+    ours::run_here(name, job)
+}
+
+/// The terminals that `program` runs in, in this folder.
+pub fn in_folder(program: &str, dir: &Path) -> Vec<String> {
+    ours::in_folder(program, dir)
+}
+
 /// Whose window an agent's terminal is shown in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Window {
@@ -223,7 +240,7 @@ mod view;
 /// A build that can't run them can't reach them either.
 #[cfg(not(all(unix, feature = "pty-host")))]
 mod ours {
-    use super::{Job, Result, Screen, Window};
+    use super::{Job, Path, Result, Screen, Window};
 
     const MISSING: &str = "this build of th has no terminal for agents. Update it: brew upgrade SmooAI/tools/th";
 
@@ -232,6 +249,12 @@ mod ours {
     }
     pub fn open(_: &str, _: &str, _: Window) -> Result<()> {
         anyhow::bail!(MISSING)
+    }
+    pub fn run_here(_: &str, _: &Job) -> Result<Option<i32>> {
+        anyhow::bail!(MISSING)
+    }
+    pub const fn in_folder(_: &str, _: &Path) -> Vec<String> {
+        Vec::new()
     }
     pub const fn find(_: &str) -> Option<i64> {
         None

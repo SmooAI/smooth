@@ -530,7 +530,16 @@ fn open_db(path: &Path) -> Option<Connection> {
     Some(db)
 }
 
-fn codex(home: &Path, id: &str) -> Option<Session> {
+/// The newest Codex session that somebody gave this name.
+pub fn codex_named(home: &Path, name: &str) -> Option<String> {
+    open_db(&codex_db(home)?)?
+        .query_row("SELECT id FROM threads WHERE name = ?1 ORDER BY created_at DESC LIMIT 1", [name], |r| r.get(0))
+        .optional()
+        .ok()?
+}
+
+/// The highest-numbered state file is the live one.
+fn codex_db(home: &Path) -> Option<PathBuf> {
     let db = std::fs::read_dir(home.join(".codex"))
         .ok()?
         .flatten()
@@ -540,7 +549,11 @@ fn codex(home: &Path, id: &str) -> Option<Session> {
         })
         .max()?
         .1;
-    let (title, rollout): (String, String) = open_db(&db)?
+    Some(db)
+}
+
+fn codex(home: &Path, id: &str) -> Option<Session> {
+    let (title, rollout): (String, String) = open_db(&codex_db(home)?)?
         .query_row("SELECT title, rollout_path FROM threads WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
         .ok()??;
@@ -855,6 +868,11 @@ mod tests {
         let s = codex(&d.home, "c1").unwrap();
         assert_eq!((s.title.as_str(), s.last_words(), s.turns.len()), ("Add retries", "Added retries", 2));
         assert!(codex(&d.home, "nope").is_none());
+        assert!(codex_named(&d.home, "tests").is_none(), "an older Codex has no names");
+        let db = Connection::open(d.home.join(".codex/state_10.sqlite")).unwrap();
+        db.execute_batch("ALTER TABLE threads ADD name TEXT; ALTER TABLE threads ADD created_at INTEGER; INSERT INTO threads VALUES ('a', '', '', 'tests', 1), ('b', '', '', 'tests', 2)")
+            .unwrap();
+        assert_eq!(codex_named(&d.home, "tests").as_deref(), Some("b"));
     }
 
     #[test]

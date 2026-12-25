@@ -50,6 +50,7 @@ mod harness_doctor;
 /// th-7f1da8: the branded top-level help + the universal `ai` explainer.
 mod help;
 mod limits;
+mod live;
 /// th-374f85: `th agent` / `th msg` / `th inbox` on the machine-level
 /// SQLite mail store (ADR-010), separate from the pearl store.
 mod mail;
@@ -626,6 +627,14 @@ enum Commands {
     /// Works for closed sessions and for ones running in the background. With no
     /// name it lists them.
     Resume(agent_session::ResumeArgs),
+    /// Open the agents you start on your other devices too: `th live on`
+    ///
+    /// With it on, `claude`, `codex`, `opencode` and `agy` typed in a new
+    /// terminal window run in a terminal of their own, and the window shows it.
+    /// SmoothFlow can open and type in the same session, and closing the window
+    /// doesn't end it.
+    #[command(subcommand)]
+    Live(live::LiveCommands),
     /// One agent leads others on shared work, once you approve the team
     Team {
         #[command(subcommand)]
@@ -2367,6 +2376,7 @@ async fn run_main() -> Result<()> {
         Some(Commands::Agent { cmd }) => mail::cmd_agent(cmd).await,
         Some(Commands::Msg { cmd }) => mail::cmd_msg(cmd).await,
         Some(Commands::Spawn(args)) => agent_session::cmd_spawn(args).await,
+        Some(Commands::Live(cmd)) => live::cmd(cmd),
         Some(Commands::Resume(args)) => agent_session::cmd_resume(args).await,
         Some(Commands::Team { cmd }) => team::cmd_team(cmd).await,
         Some(Commands::Board(args)) => board::cmd(args).await,

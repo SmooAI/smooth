@@ -27,7 +27,8 @@ use crate::mail_roster::{commands, is_harness, with_closed, Dirs};
 pub const TOKEN_VAR: &str = "TH_SPAWN_TOKEN";
 const REOPENED: &str = "This session was reopened in the background so that other agents can reach it. Say \"ready\" and wait for a message.";
 /// Says which session a process belongs to. A new agent must not inherit it.
-const OUTER_SESSION_VARS: [&str; 21] = [
+const OUTER_SESSION_VARS: [&str; 22] = [
+    agent_terminal::TERMINAL_VAR,
     "SMOOTH_AGENT_HANDLE",
     "SMOOTH_AGENT",
     "SMOOTH_AGENT_PID",
@@ -215,11 +216,17 @@ pub async fn cmd_spawn(args: SpawnArgs) -> Result<()> {
         ..seat.engine()
     };
     if !args.background && !args.pane && has_person() {
-        let (launch, session) = prepare(store, name, &harness, &engine.starting_in(&dir), dir, &prompt, None)?;
+        let terminal = crate::live::is_on().then(|| agent_terminal::new_name(name));
+        let (launch, session) = prepare(store, name, &harness, &engine.starting_in(&dir), dir, &prompt, terminal.as_deref())?;
         if let Some(id) = session.filter(|_| harness.name == "opencode") {
             title_later(name, &["--session", &id], false);
         }
-        return Err(launch.here());
+        if let Some(t) = &terminal {
+            if matches!(harness.name.as_str(), "codex" | "antigravity") {
+                title_later(name, &["--terminal", t], true);
+            }
+        }
+        return launch.in_front(terminal.as_deref(), name);
     }
     let started = start_in_background(store, name, &harness, &engine, dir, &prompt)?;
     println!("{} started {} on {} in the background", "✓".green().bold(), name.green().bold(), seat.runs_on());
@@ -379,7 +386,9 @@ pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
 
     let launch = reopening(&harness, &Engine::default(), folder(&dirs, &agent, &session)?, &session)?;
     if person {
-        return Err(launch.here());
+        let terminal = crate::live::is_on().then(|| agent_terminal::new_name(&name));
+        remember_terminal(&dirs.sessions, &session, terminal.as_deref())?;
+        return launch.in_front(terminal.as_deref(), &name);
     }
     let terminal = reopen(store, &dirs, &agent, &session, &harness, launch)?;
     println!(
@@ -599,13 +608,18 @@ fn starting(state: &Path, name: &str) -> Option<String> {
 }
 
 fn waiting_names(state: &Path) -> Vec<(String, String)> {
+    waiting_tokens(state).into_iter().map(|(_, n, t)| (n, t)).collect()
+}
+
+/// Each token with the name and the terminal it stands for.
+fn waiting_tokens(state: &Path) -> Vec<(String, String, String)> {
     std::fs::read_dir(state.join("spawned"))
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-        .filter_map(|note| note.split_once('\n').map(|(n, t)| (n.to_string(), t.to_string())))
-        .filter(|(_, t)| !t.is_empty())
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, std::fs::read_to_string(e.path()).ok()?)))
+        .filter_map(|(token, note)| note.split_once('\n').map(|(n, t)| (token, n.to_string(), t.to_string())))
+        .filter(|(_, _, t)| !t.is_empty())
         .collect()
 }
 
@@ -614,6 +628,62 @@ fn waiting_names(state: &Path) -> Vec<(String, String)> {
 pub fn claim_name(state: &Path, session: &str, store: &MailStore) -> Option<String> {
     let token = std::env::var(TOKEN_VAR).ok()?;
     claim_name_with(&token, state, session, store)
+}
+
+/// Record which terminal a session runs in, when it starts or when the person
+/// goes on to another one in the same window. Returns it.
+pub fn link_terminal(state: &Path, session: &str, harness: &str, pid: Option<i64>, dir: &Path) -> Option<String> {
+    if let Some(known) = terminal_in(state, session).filter(|t| agent_terminal::exists(t)) {
+        return Some(known);
+    }
+    let linked = |t: &str| {
+        sessions_in(state)
+            .into_iter()
+            .filter(|(_, other)| other == t)
+            .map(|(s, _)| s)
+            .collect::<Vec<_>>()
+    };
+    let terminal = if matches!(harness, "codex" | "opencode") {
+        // These run their hooks in a server that all their windows share, so
+        // the environment says nothing. Better none than the wrong one.
+        let mut free = agent_terminal::in_folder(harness, dir);
+        free.retain(|t| linked(t).is_empty());
+        (free.len() == 1).then(|| free.remove(0))?
+    } else {
+        let terminal = std::env::var(agent_terminal::TERMINAL_VAR).ok()?;
+        // Whatever the agent starts inherits the variable. Only the agent
+        // itself is what the terminal shows.
+        agent_terminal::pid(&terminal).filter(|p| Some(*p) == pid)?;
+        // `/clear` and `/resume` leave the session that was open here.
+        for left in linked(&terminal) {
+            let _ = remember_terminal(state, &left, None);
+        }
+        terminal
+    };
+    remember_terminal(state, session, Some(&terminal)).ok()?;
+    Some(terminal)
+}
+
+/// Each session with the terminal it was last in.
+fn sessions_in(state: &Path) -> Vec<(String, String)> {
+    let files = std::fs::read_dir(state.join("tmux")).into_iter().flatten().flatten();
+    files
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, std::fs::read_to_string(e.path()).ok()?.trim().to_string())))
+        .collect()
+}
+
+/// The name that waits for whoever runs in this terminal. For Codex, whose
+/// hooks don't get the token.
+pub fn claim_name_in(terminal: &str, state: &Path, session: &str, store: &MailStore) -> Option<String> {
+    let token = waiting_tokens(state).into_iter().find(|(_, _, t)| t == terminal)?.0;
+    claim_name_with(&token, state, session, store)
+}
+
+/// Whose terminal it is, once its session has registered.
+pub fn agent_in(terminal: &str) -> Option<String> {
+    let state = session_state_dir();
+    let session = sessions_in(&state).into_iter().find(|(_, t)| t == terminal)?.0;
+    Some(std::fs::read_to_string(state.join(session)).ok()?.trim().to_string()).filter(|n| !n.is_empty())
 }
 
 // ── The name inside the harness itself ────────────────────────────────
@@ -659,30 +729,68 @@ pub fn title(name: &str, session: Option<&str>, terminal: Option<&str>) -> Resul
         }
     }
     let Some(terminal) = terminal else { return Ok(()) };
+    let mut has_started = false;
     let mut has_typed = false;
+    let mut is_codex = false;
     // The person may first have to answer a question, so be patient.
     let mut looks = 800;
     while looks > 0 {
         looks -= 1;
         std::thread::sleep(every);
-        let Some(shown) = agent_terminal::screen(terminal) else { return Ok(()) };
+        let Some(shown) = agent_terminal::screen(terminal) else {
+            // It may not have started yet.
+            if has_started || looks < 700 {
+                return Ok(());
+            }
+            continue;
+        };
+        has_started = true;
         let screen = shown.text;
+        if has_typed && is_codex {
+            let _ = take_codex_name(name, terminal);
+        }
         if !can_type(&screen, shown.cursor) || (has_typed && is_titled(&screen, name)) {
             continue;
         }
+        is_codex = screen.contains('›');
         agent_terminal::type_text(terminal, &format!("/rename {name}"));
         // Text and Enter at once would look like a paste.
         std::thread::sleep(every);
         agent_terminal::press(terminal, "Enter");
         // Codex thinks of a title of its own after its first turn, and that
         // replaces this one. So look again until the time is up.
-        if has_typed || !screen.contains('›') {
+        if has_typed || !is_codex {
             return Ok(());
         }
         has_typed = true;
         looks = 200;
         std::thread::sleep(every);
     }
+    Ok(())
+}
+
+/// Codex may run its hooks where they can't tell which of several new agents they
+/// belong to. Once a session has the title, its own list says which one it is.
+fn take_codex_name(name: &str, terminal: &str) -> Result<()> {
+    let state = session_state_dir();
+    if starting(&state, name).as_deref() != Some(terminal) {
+        return Ok(());
+    }
+    let home = dirs_next::home_dir().unwrap_or_default();
+    let Some(session) = crate::mail_roster::codex_named(&home, name) else {
+        return Ok(());
+    };
+    let store = MailStore::open_default()?;
+    let Some(name) = claim_name_in(terminal, &state, &session, &store) else {
+        return Ok(());
+    };
+    let before = std::fs::read_to_string(state.join(&session)).unwrap_or_default();
+    // It has mail under the first name already, perhaps.
+    if store.get_agent(before.trim())?.is_some() {
+        store.rename(before.trim(), &name)?;
+    }
+    store.set_session(&name, &session)?;
+    std::fs::write(state.join(&session), &name)?;
     Ok(())
 }
 
@@ -979,6 +1087,35 @@ struct Launch {
 impl Launch {
     fn cleared() -> impl Iterator<Item = &'static str> {
         OUTER_SESSION_VARS.into_iter().chain(SESSION_ID_VARS).chain([TOKEN_VAR])
+    }
+
+    /// In this window: in a terminal of its own that other devices can open too
+    /// when there is a name for one, else instead of this process.
+    fn in_front(&self, terminal: Option<&str>, name: &str) -> Result<()> {
+        let Some(terminal) = terminal else { return Err(self.here()) };
+        let own = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+        let mut env: Vec<_> = own.filter(|(k, _)| !Self::cleared().any(|v| v == k)).collect();
+        env.extend(self.token.clone().map(|t| (TOKEN_VAR.to_string(), t)));
+        let program = self.program.to_string_lossy().into_owned();
+        let job = agent_terminal::Job {
+            dir: &self.dir,
+            command: std::iter::once(program).chain(self.argv.iter().cloned()).collect(),
+            env,
+            pane_command: Vec::new(),
+        };
+        let code = match agent_terminal::run_here(terminal, &job) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("Its own terminal could not start, so it runs in this one alone: {e:#}");
+                return Err(self.here());
+            }
+        };
+        match code {
+            None => println!("{name} is still running. Open it again: th resume {name}"),
+            Some(0) => {}
+            Some(code) => std::process::exit(code),
+        }
+        Ok(())
     }
 
     /// Returns only when it fails.
