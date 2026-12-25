@@ -708,15 +708,21 @@ pub struct Transcript {
     pub is_working: bool,
 }
 
+/// Where a session's log is. OpenCode keeps none.
+pub fn log_of(dirs: &Dirs, harness: &str, id: &str) -> Option<PathBuf> {
+    match harness {
+        "codex" => codex_rollout(&dirs.home, id),
+        "antigravity" => Some(antigravity_log(&dirs.home, id)),
+        "opencode" => None,
+        _ => claude_transcript(&dirs.home, id),
+    }
+}
+
 /// `None` when there is no log. Not for OpenCode, whose sessions any number of
 /// windows can open.
 pub fn transcript(dirs: &Dirs, harness: &str, id: &str) -> Option<Transcript> {
-    let (path, (_, session)) = match harness {
-        "codex" => (codex_rollout(&dirs.home, id)?, read_session(dirs, harness, &[id.to_string()])),
-        "antigravity" => (antigravity_log(&dirs.home, id), read_session(dirs, harness, &[id.to_string()])),
-        "opencode" => return None,
-        _ => (claude_transcript(&dirs.home, id)?, read_session(dirs, harness, &[id.to_string()])),
-    };
+    let path = log_of(dirs, harness, id)?;
+    let (_, session) = read_session(dirs, harness, &[id.to_string()]);
     let mut said = Vec::new();
     for l in &tail(&path)?.0 {
         match harness {

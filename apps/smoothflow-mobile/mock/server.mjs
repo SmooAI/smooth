@@ -477,6 +477,18 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             const say = (status, data) => ws.send(frame('flow.board', { ref: m.seq ?? null, status, data }));
             const w = m.with ?? {};
             if (!m.ask) return say(200, board);
+            // An agent by itself: what it wrote down while it worked.
+            if (m.ask === 'card' && board.agents.some((a) => a.name === w.id))
+                return say(200, {
+                    ...card,
+                    id: w.id,
+                    about: '',
+                    tasks: [
+                        { id: 'step-1', title: 'Read the login code', is_done: true },
+                        { id: 'step-2', title: 'Measure it', is_done: false },
+                    ],
+                    docs: [{ name: 'findings.md', by: `${w.id}, 10:05 AM`, content: '# Findings\n\nTwo calls can go.' }],
+                });
             if (m.ask === 'card') return say(200, card);
             if (m.ask === 'graph') return say(200, graph);
             const who = board.agents.find((a) => a.name === w.to);

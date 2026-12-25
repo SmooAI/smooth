@@ -54,6 +54,12 @@ struct Story: Decodable, Equatable, Sendable {
         }
     }
 
+    /// The documents on an agent's work, then the files it wrote itself.
+    static func docs(of work: Story?, and own: Story?) -> [Doc] {
+        let shared = work?.docs ?? []
+        return shared + (own?.docs ?? []).filter { d in !shared.contains { $0.name == d.name } }
+    }
+
     /// Away from the main thread: a long story takes a moment.
     static func read(_ data: Data) async throws -> Story { try decode(data) }
 

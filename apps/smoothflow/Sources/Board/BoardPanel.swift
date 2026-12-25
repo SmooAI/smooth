@@ -151,7 +151,7 @@ struct ProjectPanel: View {
             switch tab {
             case .tasks, .task: TasksPage(project: project, board: board, story: story, actions: actions)
             case .team: Page { TeamPage(project: project, story: story, lead: lead, actions: actions) }
-            case .docs: DocsPage(story: story)
+            case .docs: DocsPage(docs: story?.docs)
             case .changes: ChangesPage(story: story)
             case .chat: chat(story)
             }
@@ -270,9 +270,10 @@ struct AgentPanel: View {
         Tabs(all: [.chat, leads == nil ? .task : .tasks, .docs, .changes]) { tab in
             switch tab {
             case .tasks where leads != nil: TasksPage(project: leads!, board: board, story: done, actions: actions)
-            case .task, .tasks, .team: task(done)
-            case .docs: DocsPage(story: done)
-            case .changes: ChangesPage(story: done)
+            case .task, .tasks, .team: task(done, steps: story?.tasks ?? [])
+            case .docs: DocsPage(docs: done == nil && story == nil ? nil : Story.docs(of: done, and: story))
+            // Without a pearl, what it changed where it works.
+            case .changes: ChangesPage(story: work == nil ? story : done)
             case .chat: chat(story)
             }
         }
@@ -296,7 +297,7 @@ struct AgentPanel: View {
 
     /// One agent's task: what it is, and what has happened on it.
     @ViewBuilder
-    private func task(_ story: Story?) -> some View {
+    private func task(_ story: Story?, steps: [Story.Task]) -> some View {
         if let card = job.card {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
@@ -312,11 +313,31 @@ struct AgentPanel: View {
                 .padding(.horizontal, Theme.Space.lg)
                 .padding(.vertical, Theme.Space.md)
                 PresenceDivider()
-                StoryLog(about: story?.about ?? "", lines: story?.events) {}
+                StoryLog(about: story?.about ?? "", lines: story?.events) { self.steps(steps) }
             }
+        } else if steps.isEmpty {
+            none("It isn't on a pearl, and hasn't written down any steps. Ask for either in the chat.").padding(Theme.Space.lg)
         } else {
-            none("It has no task on the board right now.").padding(Theme.Space.lg)
+            Page { self.steps(steps) }
         }
+    }
+
+    /// The list it keeps for itself.
+    private func steps(_ steps: [Story.Task]) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            ForEach(steps) { s in
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                    Image(systemName: s.isDone ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(Color(s.isDone ? Theme.online : Theme.faint))
+                        .accessibilityLabel(s.isDone ? "Done" : "To do")
+                    Text(s.title)
+                        .font(Theme.TextStyle.body)
+                        .foregroundStyle(Color(s.isDone ? Theme.muted : Theme.ink))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -418,13 +439,14 @@ struct TasksPage: View {
 }
 
 private struct DocsPage: View {
-    let story: Story?
+    /// Nil while they are being read.
+    let docs: [Story.Doc]?
     @State private var toggled: Set<String> = []
 
     var body: some View {
         Page {
-            let docs = story?.docs ?? []
-            if docs.isEmpty { none(story == nil ? "Reading…" : "Plans and notes the agents share show up here.") }
+            let known = docs, docs = docs ?? []
+            if docs.isEmpty { none(known == nil ? "Reading…" : "Markdown files the agents write show up here.") }
             ForEach(docs) { d in
                 let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 // One document is open, several are a list to pick from.

@@ -40,6 +40,14 @@ final class BoardPanelTests: XCTestCase {
         XCTAssertNil(s.team?.trust)
     }
 
+    func testAnAgentsOwnFilesComeAfterTheDocumentsOnItsWork() throws {
+        var work = try Story.decode(Data(story.utf8)), own = work
+        work.docs = [.init(name: "plan", by: "ada", content: "shared")]
+        own.docs = [.init(name: "plan", by: "ada", content: "own"), .init(name: "notes.md", by: "ada", content: "n")]
+        XCTAssertEqual(Story.docs(of: work, and: own).map(\.content), ["shared", "n"], "names stay apart")
+        XCTAssertEqual(Story.docs(of: nil, and: own), own.docs)
+    }
+
     func testOwnMessagesLeaveOutWhatIsOnScreenAlready() throws {
         let s = try Story.decode(Data(story.replacingOccurrences(of: "(Login (new))", with: "(Login)").utf8))
         XCTAssertEqual(s.lines.first { $0.id == "m1" }?.text, "go on\nplease")

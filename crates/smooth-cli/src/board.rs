@@ -8,6 +8,7 @@
 //! little: those go under "Left unfinished".
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, Duration, Local, Utc};
@@ -727,6 +728,29 @@ pub fn detail(pearls: &PearlStore, mail: Option<&MailStore>, id: &str, now: Date
     Ok(out)
 }
 
+/// What an agent wrote down for itself: its steps and its documents.
+fn own_work(out: &mut Detail, agent: &Entry, root: &Path, now: DateTime<Utc>) {
+    let dirs = Dirs::real();
+    let session = agent
+        .session
+        .clone()
+        .or_else(|| crate::mail_roster::recorded_session(&dirs, &agent.harness, &agent.name));
+    let Some(session) = session.filter(|s| crate::mail_delivery::is_safe_id(s)) else {
+        return;
+    };
+    let work = crate::agent_work::of(&dirs, &agent.harness, &session, root);
+    out.docs.extend(work.docs(root).into_iter().map(|d| Doc {
+        by: format!("{}, {}", agent.name, when(d.written.into(), now)),
+        name: d.name,
+        content: d.content,
+    }));
+    out.tasks.extend(work.steps.into_iter().enumerate().map(|(i, s)| Task {
+        id: format!("step-{}", i + 1),
+        title: one_line(&s.title),
+        is_done: s.is_done,
+    }));
+}
+
 /// Background agents that sit at a question: nobody sees it unless they look.
 pub fn asking(roster: &Roster) -> HashSet<String> {
     roster
@@ -881,7 +905,7 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             let mut people = people(&board, &id);
             // Also an agent by itself, on no card.
             people.extend(roster.agents.iter().map(|a| a.name.as_str()).filter(|n| *n == id));
-            let detail = detail(&pearls, mail.local(), &id, Utc::now())?;
+            let mut detail = detail(&pearls, mail.local(), &id, Utc::now())?;
             let ids: Vec<&str> = std::iter::once(id.as_str()).chain(detail.tasks.iter().map(|t| t.id.as_str())).collect();
             let agents = mail.local().map(MailStore::list_agents).transpose()?.unwrap_or_default();
             let places = agents
@@ -889,9 +913,14 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
                 .filter(|a| people.contains(a.name.as_str()))
                 .filter_map(|a| a.worktree.as_deref())
                 .collect();
+            let changes = changes(pearls.project_root(), &ids, &places);
+            if let Some(a) = roster.agents.iter().find(|a| a.name == id) {
+                let place = agents.iter().find(|k| k.name == id).and_then(|k| k.worktree.as_deref());
+                own_work(&mut detail, a, place.map_or(pearls.project_root(), Path::new), Utc::now());
+            }
             let messages = roster.messages.iter().filter(|m| people.contains(m.peer.as_str())).cloned().collect();
             serde_json::to_string(&Story {
-                changes: changes(pearls.project_root(), &ids, &places),
+                changes,
                 team: project_team::of(&pearls, &id)?,
                 seats: pearls.seat_agents(&id)?.into_iter().map(|(role, _, agent)| (role, agent)).collect(),
                 detail,
