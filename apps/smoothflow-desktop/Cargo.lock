@@ -6304,7 +6304,7 @@ dependencies = [
 
 [[package]]
 name = "smooai-smooth-flow-client"
-version = "0.104.0"
+version = "0.105.0"
 dependencies = [
  "serde",
  "serde_json",
