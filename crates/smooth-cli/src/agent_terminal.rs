@@ -206,7 +206,7 @@ pub fn run_host() -> bool {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     match args.as_slice() {
         [host, flag, id] if host == "flow-host" && flag == "--id" => {
-            smooth_flow::session_host::server::run(id);
+            let _ = smooth_flow::session_host::server::run(id);
             true
         }
         _ => false,
