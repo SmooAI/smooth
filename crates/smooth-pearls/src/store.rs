@@ -271,6 +271,7 @@ impl PearlStore {
         )
         .context("apply pearl schema")?;
         conn.execute_batch(crate::project_store::SCHEMA).context("apply project schema")?;
+        conn.execute_batch(crate::links::SCHEMA).context("apply link schema")?;
         // SQLite has no `ADD COLUMN IF NOT EXISTS`; columns added after the
         // first release heal here, gated on `column_exists` (a bare ALTER
         // errors "duplicate column" on an already-migrated db).
@@ -583,6 +584,7 @@ impl PearlStore {
         tx.execute("DELETE FROM pearl_comments WHERE project = ?1 AND pearl_id = ?2", p)?;
         tx.execute("DELETE FROM pearl_dependencies WHERE project = ?1 AND (pearl_id = ?2 OR depends_on = ?2)", p)?;
         tx.execute("DELETE FROM pearl_history WHERE project = ?1 AND pearl_id = ?2", p)?;
+        tx.execute("DELETE FROM pearl_links WHERE from_id = ?1 OR to_id = ?1", [id])?;
         tx.execute("DELETE FROM pearls WHERE project = ?1 AND id = ?2", p)?;
         tx.commit()?;
         Ok(())
@@ -660,7 +662,7 @@ impl PearlStore {
             Ok(PearlDependency {
                 pearl_id: r.get(0)?,
                 depends_on: r.get(1)?,
-                dep_type: if dep_type == "related" { PearlDepType::Related } else { PearlDepType::Blocks },
+                dep_type: if dep_type == "blocks" { PearlDepType::Blocks } else { PearlDepType::Related },
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

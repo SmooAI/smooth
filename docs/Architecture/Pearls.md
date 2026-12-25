@@ -53,12 +53,39 @@ th pearls update <id> --status=in_progress
 th pearls close <id1> <id2> …
 th pearls ready                       # open, no blockers
 th pearls blocked                     # open, unmet deps
-th pearls projects                    # all registered projects
+th pearls projects [--json]           # every project, under the one it is part of
+th pearls projects set <p> --part-of <p>   # or --name "…"; `none` = it is yours
+th pearls link add <id> part-of <id>  # or follows, duplicate, related
+th pearls link list <id>              # both ways round
+th pearls graph                       # every pearl and link on the machine, as JSON
 th pearls push / pull                 # exit-0 notice: sync is pearl th-19cca5
 th db path                            # where pearls.db lives
 ```
 
 There is no `th issues` or `th beads` alias. The naming lineage is beads → issues → **pearls**; only "pearls" is current.
+
+## Links and the project tree
+
+A dependency (`th pearls dep`) says what a pearl waits for, and decides what is
+ready. A **link** decides nothing. It says that a pearl is `part-of` a bigger
+one, `follows` another, is a `duplicate`, or is `related`, and it can cross
+projects. Two pearls have one link at most, and a pearl is part of one thing.
+
+Links have a table of their own, `pearl_links`, because an older `th` reads any
+dependency type it doesn't know as "blocks" and would hold pearls back. Being
+part of a pearl is also not being in a project of the board: that is `parent_id`
+(`th project add`), which agents act on. `th pearls graph` shows the two alike.
+
+`th pearls link import <files> --name <name>` adds many at once, from lines of
+`{"from","to","kind","why","sure"}`. Try it with `--dry-run`; take it back with
+`th pearls link undo <name>`. Links less sure than `--min-sure` (2 of 3) stay out.
+
+`pearl_projects` gives projects a name and a place. One that is part of nothing
+belongs to you. `group:<word>` is a group of projects without a folder. Circles
+are refused, and a refused change leaves everything as it was.
+
+`GET /api/board/graph` on the daemon answers with the same graph, without
+descriptions, for the view that flies through it.
 
 ## History
 

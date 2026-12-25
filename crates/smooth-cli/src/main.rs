@@ -63,6 +63,7 @@ mod mcp_install;
 mod mcp_serve;
 mod onboard_provider;
 mod operator_serve;
+mod pearl_links;
 mod pearls_handoff;
 /// th-55b2c7: `th pkg` — one package, N harness renderings.
 mod pkg;
@@ -1892,8 +1893,22 @@ enum PearlCommands {
     Push,
     /// Pearls are local SQLite now — prints where sync is headed.
     Pull,
-    /// List all registered pearl projects
-    Projects,
+    /// How pearls belong together: part of, follows, duplicate, related
+    #[command(visible_alias = "links")]
+    Link {
+        #[command(subcommand)]
+        cmd: pearl_links::LinkCommands,
+    },
+    /// Every project with pearls, under the project it is part of
+    #[command(args_conflicts_with_subcommands = true)]
+    Projects {
+        #[arg(long)]
+        json: bool,
+        #[command(subcommand)]
+        cmd: Option<pearl_links::ProjectsCommands>,
+    },
+    /// Every pearl on this machine and what connects them, as JSON
+    Graph,
     /// Record a persistent project memory (an insight to recall later).
     /// Surfaced by `th pearls prime`. Pearl th-202885.
     Remember {
@@ -2376,32 +2391,6 @@ async fn run_main() -> Result<()> {
         Some(Commands::InstallPrompt { copy }) => install_prompt::cmd_install_prompt(copy),
         Some(Commands::Project { cmd }) => project::cmd(cmd).await,
     }
-}
-
-/// Print every project in `~/.smooth/registry.json`. For
-/// `th pearls projects`.
-fn print_registered_projects() -> Result<()> {
-    let registry = smooth_pearls::Registry::load()?;
-    let projects = registry.list();
-    if projects.is_empty() {
-        println!("No pearl projects registered yet.");
-        println!("Run {} in a project to register it.", "th pearls init".bold());
-        return Ok(());
-    }
-    println!("{}", "Registered Pearl Projects".bold().cyan());
-    println!();
-    for entry in &projects {
-        let exists = entry.path.exists();
-        let status = if exists {
-            "✓".green().bold().to_string()
-        } else {
-            "✗".red().bold().to_string()
-        };
-        println!("  {} {} {}", status, entry.name.bold(), entry.path.display().to_string().dimmed());
-        println!("    Last accessed: {}", entry.last_accessed.format("%Y-%m-%d %H:%M").to_string().dimmed());
-    }
-    println!("\n{} project(s)", projects.len());
-    Ok(())
 }
 
 // ── Command implementations ────────────────────────────────
@@ -5106,6 +5095,12 @@ async fn cmd_pearls(cmd: PearlCommands) -> Result<()> {
                 }
             }
 
+            let links = store.links_of(&issue.id)?;
+            if !links.is_empty() {
+                println!("\n{}", "Links:".dimmed());
+                anstream::print!("{}", pearl_links::lines(&links));
+            }
+
             // Show comments — checkpoint records render as a compact log
             // instead of raw JSON (`--handoff` has the full packet).
             let comments = store.get_comments(&issue.id)?;
@@ -5337,7 +5332,9 @@ async fn cmd_pearls(cmd: PearlCommands) -> Result<()> {
             }
         },
 
-        PearlCommands::Projects => print_registered_projects()?,
+        PearlCommands::Link { cmd } => pearl_links::run(&store, cmd)?,
+        PearlCommands::Projects { json, cmd } => pearl_links::projects(&store, cmd, json)?,
+        PearlCommands::Graph => println!("{}", serde_json::to_string(&store.graph()?)?),
 
         // ── Memory + prime (pearl th-202885) ─────────────────────────
         PearlCommands::Remember { text, source } => {
