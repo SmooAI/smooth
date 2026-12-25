@@ -721,6 +721,24 @@ Two settings open it, both off by default:
   it (`help_url`).
 - `tailscale.serve` shares the whole daemon, so phones too.
 
+**Finding this machine without a QR** (`flow_nearby.rs`, SMOODEV-4312) works
+like Bluetooth: only while the phones screen is open, which means while someone
+polls `GET /api/flow/pairings?nearby=1`; it ends 10 s after the last poll.
+
+- Same network: Bonjour, `_smoothflow._tcp`, with `u=<address>` in the TXT record.
+- Tailnet: there is no broadcast, and iOS tells an app nothing about the other
+  machines. But this machine sees the phones, so it sends the owner's own ones
+  `{"smoothflow":1,"name":"marvin","url":"https://…"}` by UDP to `:8449`, where the
+  app listens while it searches.
+
+The phone then opens the route and sends `flow.knock {label, platform}`. It gets
+`flow.knock {number}`; the phones screen shows the same number, and
+`PUT /api/flow/knock {id, allow}` answers. After Allow the phone gets
+`flow.knock {url}`, an ordinary pairing link, over TLS that ends on this machine,
+and pairs with it as if it had scanned the code. One phone can ask at a time, for
+two minutes. The app accepts only `.ts.net` names that resolve inside the tailnet,
+so nobody on the same Wi-Fi can pose as the Mac.
+
 Anyone on the tailnet can dial the route, so it is stricter than the relay. The
 first frame must be a `flow.pair` for a QR that is on screen now, or a
 `flow.e2e.open` from a paired phone; anything else gets one `flow.error` and

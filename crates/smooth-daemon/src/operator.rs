@@ -1417,6 +1417,7 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
         relay_identity.label.clone(),
         crate::flow_e2e::PairingState::required_from_env(),
     ));
+    let nearby = Arc::new(crate::flow_nearby::Nearby::new(pairing.clone()));
     let phone_share = Arc::new(crate::flow_phone_share::PhoneShare::new(pairing.clone()));
 
     // The gateway is read ONCE here; `llm_provider` remembers whether it had a
@@ -1500,10 +1501,11 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
                     Some(token.clone()),
                     relay_status.clone(),
                     phone_share.clone(),
+                    nearby.clone(),
                 ))
                 // GET /api/flow/phone — a paired phone's own socket, for the
                 // tailnet: same sealed frames as the relay, no token, no account.
-                .merge(crate::flow_phone_route::phone_router(pairing.clone(), engine_ws.clone()))
+                .merge(crate::flow_phone_route::phone_router(pairing.clone(), engine_ws.clone(), nearby))
                 // GET /api/skills — the one skill catalog every face renders
                 // (the web SPA has no disk access; th code prefers this over
                 // its local discover). Pearl th-a5952d.

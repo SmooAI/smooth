@@ -17,6 +17,10 @@
 //!   Refused with 409 `{error, help_url}` when Tailscale can't. The pairings
 //!   list reports `tailnet` too: `on` | `off` | `all` (the whole daemon is
 //!   shared by `tailscale.serve`, so there is nothing to switch)
+//! - `GET /api/flow/pairings?nearby=1` → the same plus `knock`: `{id, label,
+//!   platform, number}` or null. Asking keeps this machine findable for phones
+//!   (`flow_nearby`), so only ask while the phones screen is open
+//! - `PUT /api/flow/knock {id, allow}` → `{answered: bool}`
 //! - `DELETE /api/flow/pairings/{device}` → `{revoked: bool}`
 //!
 //! All gated by the daemon's local token, like every other flow route.
@@ -31,6 +35,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use crate::flow_e2e::PairingState;
+use crate::flow_nearby::Nearby;
 use crate::flow_phone_share::{PhoneShare, SETTING_KEY};
 use crate::flow_route::authorized;
 use crate::relay_status::{RelayPhase, RelayStatusHandle};
@@ -44,6 +49,7 @@ pub struct PairRouteState {
     token: Option<Arc<String>>,
     relay: RelayStatusHandle,
     share: Arc<PhoneShare>,
+    nearby: Arc<Nearby>,
 }
 
 impl PairRouteState {
@@ -53,18 +59,20 @@ impl PairRouteState {
 }
 
 /// The router. `token = None` disables the gate (tests only).
-pub fn pair_router(pairing: Arc<PairingState>, token: Option<String>, relay: RelayStatusHandle, share: Arc<PhoneShare>) -> Router {
+pub(crate) fn pair_router(pairing: Arc<PairingState>, token: Option<String>, relay: RelayStatusHandle, share: Arc<PhoneShare>, nearby: Arc<Nearby>) -> Router {
     let state = PairRouteState {
         pairing,
         token: token.map(Arc::new),
         relay,
         share,
+        nearby,
     };
     Router::new()
         .route("/api/flow/pair", post(begin))
         .route("/api/flow/pair/{id}", get(status))
         .route("/api/flow/pairings", get(list))
         .route("/api/flow/phones", put(switch_tailnet))
+        .route("/api/flow/knock", put(answer_knock))
         .route("/api/flow/pairings/{device}", delete(revoke))
         .with_state(state)
 }
@@ -114,7 +122,7 @@ async fn status(
 
 async fn list(State(st): State<PairRouteState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Result<Json<Value>, ApiErr> {
     gate(&st, &headers, &q)?;
-    Ok(Json(json!({
+    let mut answer = json!({
         "device": st.pairing.daemon_device(),
         "label": st.pairing.daemon_label(),
         "relay_enabled": st.relay_enabled(),
@@ -122,7 +130,27 @@ async fn list(State(st): State<PairRouteState>, headers: HeaderMap, Query(q): Qu
         "direct_url": st.pairing.direct(),
         "tailnet": tailnet(&st).await,
         "pairings": st.pairing.list(),
-    })))
+    });
+    if q.contains_key("nearby") {
+        answer["knock"] = json!(st.nearby.look());
+    }
+    Ok(Json(answer))
+}
+
+#[derive(serde::Deserialize)]
+struct KnockBody {
+    id: String,
+    allow: bool,
+}
+
+async fn answer_knock(
+    State(st): State<PairRouteState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    Json(body): Json<KnockBody>,
+) -> Result<Json<Value>, ApiErr> {
+    gate(&st, &headers, &q)?;
+    Ok(Json(json!({ "answered": st.nearby.answer(&body.id, body.allow) })))
 }
 
 /// `all` | `on` | `off`.
@@ -196,7 +224,8 @@ mod tests {
 
     fn router_of(pairing: Arc<PairingState>, token: Option<String>, relay: RelayStatusHandle) -> Router {
         let share = Arc::new(PhoneShare::new(pairing.clone()));
-        pair_router(pairing, token, relay, share)
+        let nearby = Arc::new(Nearby::new(pairing.clone()));
+        pair_router(pairing, token, relay, share, nearby)
     }
 
     #[tokio::test]

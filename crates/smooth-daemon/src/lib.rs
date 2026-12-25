@@ -40,6 +40,7 @@ pub mod configure_provider;
 pub mod cwd_route;
 mod flow_addr;
 pub mod flow_e2e;
+mod flow_nearby;
 pub mod flow_pair_route;
 pub mod flow_phone_route;
 mod flow_phone_share;

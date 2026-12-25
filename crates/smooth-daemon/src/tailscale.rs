@@ -114,6 +114,44 @@ pub(crate) fn cli() -> &'static str {
     })
 }
 
+#[derive(Deserialize)]
+struct PeersJson {
+    #[serde(rename = "Self")]
+    me: Peer,
+    #[serde(rename = "Peer", default)]
+    peers: Option<std::collections::HashMap<String, Peer>>,
+}
+
+#[derive(Deserialize)]
+struct Peer {
+    #[serde(rename = "OS", default)]
+    os: String,
+    #[serde(rename = "UserID")]
+    user: u64,
+    #[serde(rename = "TailscaleIPs", default)]
+    ips: Option<Vec<std::net::IpAddr>>,
+}
+
+/// The tailnet addresses of the phones that belong to this machine's owner.
+/// Not only those marked online: a phone that just woke up isn't yet.
+fn parse_own_phones(status_json: &str) -> Vec<std::net::IpAddr> {
+    let Ok(status) = serde_json::from_str::<PeersJson>(status_json) else {
+        return Vec::new();
+    };
+    let me = status.me.user;
+    status
+        .peers
+        .into_iter()
+        .flat_map(std::collections::HashMap::into_values)
+        .filter(|p| p.user == me && matches!(p.os.to_ascii_lowercase().as_str(), "ios" | "android"))
+        .filter_map(|p| p.ips?.into_iter().find(std::net::IpAddr::is_ipv4))
+        .collect()
+}
+
+pub(crate) fn own_phones() -> Vec<std::net::IpAddr> {
+    status_json().as_deref().map(parse_own_phones).unwrap_or_default()
+}
+
 /// `https://<machine>.<tailnet>.ts.net` while the node is up.
 pub(crate) fn node_url() -> Option<String> {
     status_json().filter(|json| parse_node_up(json)).as_deref().and_then(parse_tailnet_url)
@@ -383,6 +421,18 @@ mod tests {
     fn serve_args_uses_given_local_and_https_ports() {
         // Coexistence: a custom tailnet port (e.g. 8443) + a custom local port.
         assert_eq!(serve_args(8788, 8443), vec!["serve", "--bg", "--https=8443", "http://127.0.0.1:8788"]);
+    }
+
+    #[test]
+    fn only_the_owners_phones_are_told() {
+        let status = r#"{"Self":{"OS":"macOS","UserID":1,"TailscaleIPs":["100.1.1.1"]},"Peer":{
+            "a":{"OS":"iOS","UserID":1,"Online":false,"TailscaleIPs":["100.1.1.2","fd7a::2"]},
+            "b":{"OS":"iOS","UserID":2,"TailscaleIPs":["100.1.1.3"]},
+            "c":{"OS":"linux","UserID":1,"TailscaleIPs":["100.1.1.4"]},
+            "d":{"OS":"android","UserID":1,"TailscaleIPs":null}}}"#;
+        assert_eq!(parse_own_phones(status), ["100.1.1.2".parse::<std::net::IpAddr>().unwrap()]);
+        assert!(parse_own_phones(r#"{"Self":{"UserID":1},"Peer":null}"#).is_empty());
+        assert!(parse_own_phones("nonsense").is_empty());
     }
 
     #[test]

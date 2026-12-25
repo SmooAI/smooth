@@ -11,6 +11,10 @@
 //! After that [`FlowGuard::sealed`] passes nothing but frames that open with
 //! that phone's key; plaintext never does, whatever `SMOOTH_FLOW_E2E_REQUIRED`
 //! says. `device` is only a claim about which key to try.
+//!
+//! A phone without a QR may ask instead: `flow.knock {label, platform}`, see
+//! `flow_nearby`. The answers are `flow.knock {number}`, then `flow.knock {url}`
+//! with the pairing link, or a `flow.error`, and the socket closes either way.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -25,6 +29,7 @@ use serde::Deserialize;
 use tokio::sync::mpsc;
 
 use crate::flow_e2e::{self, Inbound, PairingState};
+use crate::flow_nearby::{Answer, Nearby, KNOCK_TTL};
 use crate::relay::{spawn_bridge_with, FlowGuard};
 
 /// How long a new socket may take to say who it is.
@@ -37,6 +42,7 @@ struct PhoneState {
     pairing: Arc<PairingState>,
     /// The daemon's own flow WS, known once the server listens.
     engine_ws: Arc<OnceLock<String>>,
+    nearby: Arc<Nearby>,
 }
 
 #[derive(Deserialize)]
@@ -45,10 +51,10 @@ struct Who {
 }
 
 /// The router. Deliberately without the token gate: see the module docs.
-pub fn phone_router(pairing: Arc<PairingState>, engine_ws: Arc<OnceLock<String>>) -> Router {
+pub(crate) fn phone_router(pairing: Arc<PairingState>, engine_ws: Arc<OnceLock<String>>, nearby: Arc<Nearby>) -> Router {
     Router::new()
         .route("/api/flow/phone", get(upgrade))
-        .with_state(PhoneState { pairing, engine_ws })
+        .with_state(PhoneState { pairing, engine_ws, nearby })
 }
 
 async fn upgrade(State(st): State<PhoneState>, Query(who): Query<Who>, ws: WebSocketUpgrade) -> Response {
@@ -60,7 +66,7 @@ async fn upgrade(State(st): State<PhoneState>, Query(who): Query<Who>, ws: WebSo
         return (StatusCode::SERVICE_UNAVAILABLE, "still starting").into_response();
     };
     ws.max_message_size(MAX_FRAME)
-        .on_upgrade(move |socket| phone_session(socket, who.device, st.pairing, engine_ws))
+        .on_upgrade(move |socket| phone_session(socket, who.device, st.pairing, engine_ws, st.nearby))
 }
 
 /// `Err` = the refusal to send back.
@@ -95,10 +101,51 @@ async fn next_frame(socket: &mut WebSocket) -> Option<String> {
     }
 }
 
-async fn phone_session(mut socket: WebSocket, device: String, pairing: Arc<PairingState>, engine_ws: String) {
+#[derive(Deserialize)]
+struct Knocking {
+    r#type: String,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    platform: String,
+}
+
+/// A phone asks to pair: show it the number, wait for the click, hand it the link.
+async fn knock(socket: &mut WebSocket, who: &Knocking, pairing: &PairingState, nearby: &Nearby) {
+    let (shown, mut answer) = match nearby.knock(&who.label, &who.platform) {
+        Ok(asking) => asking,
+        Err(why) => {
+            let _ = socket.send(Message::Text(flow_e2e::error_frame("knock_closed", why).into())).await;
+            return;
+        }
+    };
+    let number = serde_json::json!({"channel": "flow", "type": "flow.knock", "number": shown.number});
+    if socket.send(Message::Text(number.to_string().into())).await.is_err() {
+        return;
+    }
+    let decided = tokio::select! {
+        d = answer.wait_for(|a| *a != Answer::Waiting) => d.map_or(Answer::Refused, |a| *a),
+        // Gone, or saying something it shouldn't: dropping `answer` takes the question off the screen.
+        _ = next_frame(socket) => return,
+        () = tokio::time::sleep(KNOCK_TTL) => Answer::Waiting,
+    };
+    let reply = match decided {
+        Answer::Allowed => serde_json::json!({"channel": "flow", "type": "flow.knock", "url": pairing.begin().to_url()}).to_string(),
+        Answer::Refused => flow_e2e::error_frame("knock_refused", "The Mac said no."),
+        Answer::Waiting => flow_e2e::error_frame("knock_timeout", "Nobody answered on the Mac."),
+    };
+    let _ = socket.send(Message::Text(reply.into())).await;
+}
+
+async fn phone_session(mut socket: WebSocket, device: String, pairing: Arc<PairingState>, engine_ws: String, nearby: Arc<Nearby>) {
     let Ok(Some(first)) = tokio::time::timeout(FIRST_FRAME, next_frame(&mut socket)).await else {
         return;
     };
+    if let Some(who) = serde_json::from_str::<Knocking>(&first).ok().filter(|k| k.r#type == "flow.knock") {
+        knock(&mut socket, &who, &pairing, &nearby).await;
+        let _ = socket.send(Message::Close(None)).await;
+        return;
+    }
     if let Err(refusal) = admit(&pairing, &device, &first) {
         tracing::debug!(%device, "flow phone: turned away");
         let _ = socket.send(Message::Text(refusal.into())).await;
@@ -147,6 +194,11 @@ mod tests {
 
     /// An engine that says hello and repeats what it is told, behind the route.
     async fn serve(pairing: Arc<PairingState>) -> String {
+        let nearby = Arc::new(Nearby::new(pairing.clone()));
+        serve_with(pairing, nearby).await
+    }
+
+    async fn serve_with(pairing: Arc<PairingState>, nearby: Arc<Nearby>) -> String {
         async fn engine(ws: WebSocketUpgrade) -> Response {
             ws.on_upgrade(|mut s| async move {
                 let _ = s.send(Message::Text(r#"{"channel":"flow","type":"flow.hello"}"#.into())).await;
@@ -161,7 +213,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let ws = Arc::new(OnceLock::new());
         ws.set(format!("ws://{addr}/engine")).unwrap();
-        let app = phone_router(pairing, ws).route("/engine", get(engine));
+        let app = phone_router(pairing, ws, nearby).route("/engine", get(engine));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         format!("ws://{addr}/api/flow/phone?device=")
     }
@@ -250,6 +302,56 @@ mod tests {
             assert!(hear(&mut p).await.is_none(), "hung up after {first}");
         }
         assert!(st.list().is_empty());
+    }
+
+    #[tokio::test]
+    async fn knocking_needs_the_open_screen_and_the_click() {
+        const KNOCK: &str = r#"{"channel":"flow","type":"flow.knock","label":"iPhone","platform":"ios"}"#;
+        let st = Arc::new(state());
+        let nearby = Arc::new(Nearby::new(st.clone()));
+        let base = serve_with(st.clone(), nearby.clone()).await;
+        let ask = || async {
+            let mut p = dial(&base, PHONE_DEVICE).await;
+            say(&mut p, KNOCK).await;
+            let v = hear(&mut p).await.unwrap();
+            (p, v)
+        };
+
+        let (mut p, v) = ask().await;
+        assert_eq!(v["code"], "knock_closed");
+        assert!(hear(&mut p).await.is_none());
+
+        nearby.look();
+        let (mut p, v) = ask().await;
+        let shown = nearby.look().unwrap();
+        assert_eq!(v["number"], shown.number);
+        assert!(v.get("url").is_none(), "nothing to use before the click");
+        nearby.answer(&shown.id, false);
+        assert_eq!(hear(&mut p).await.unwrap()["code"], "knock_refused");
+
+        let (mut p, _) = ask().await;
+        nearby.answer(&nearby.look().unwrap().id, true);
+        let link = hear(&mut p).await.unwrap();
+        let qr = flow_e2e::QrPayload::parse(link["url"].as_str().unwrap()).unwrap();
+        assert!(hear(&mut p).await.is_none(), "a link, not a session");
+        assert!(!st.is_paired(PHONE_DEVICE));
+        // From here it is the ordinary pairing.
+        let (frame, _) = phone_pair_frame(&qr, r#"{"type":"flow.pair.hello","label":"iPhone","platform":"ios"}"#);
+        let mut p = dial(&base, PHONE_DEVICE).await;
+        say(&mut p, &frame).await;
+        assert_eq!(hear(&mut p).await.unwrap()["type"], "flow.pair");
+        assert!(st.is_paired(PHONE_DEVICE));
+
+        // A phone that gives up takes its question along.
+        let (mut p, _) = ask().await;
+        p.close(None).await.unwrap();
+        for _ in 0..50 {
+            if nearby.look().is_none() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("still asking");
     }
 
     #[tokio::test]
