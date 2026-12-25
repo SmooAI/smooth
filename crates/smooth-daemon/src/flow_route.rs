@@ -863,6 +863,8 @@ struct Attached {
     replay: bool,
     /// Its `replay_max_bytes`.
     budget: Option<usize>,
+    /// How big its window is.
+    window: Option<(u16, u16)>,
     /// The latest replay's `seq`: output at or below it is already in it.
     baseline: Option<u64>,
 }
@@ -874,6 +876,7 @@ impl Attachments {
             Attached {
                 replay,
                 budget,
+                window: None,
                 baseline: None,
             },
         );
@@ -881,6 +884,12 @@ impl Attachments {
 
     fn remove(&mut self, id: &str) -> bool {
         self.0.remove(id).is_some()
+    }
+
+    fn sized(&mut self, id: &str, cols: u16, rows: u16) {
+        if let Some(a) = self.0.get_mut(id) {
+            a.window = Some((cols, rows));
+        }
     }
 
     fn ids(&self) -> Vec<String> {
@@ -992,6 +1001,7 @@ async fn dispatch(engine: &Engine, frame: ClientFrame, attached: &mut Attachment
                 }
                 return Err(e);
             }
+            attached.sized(&id, cols, rows);
             let mut out = Vec::new();
             // th-dc9822: a session with a snapshot (the pty host) opens with
             // it — `flow.replay`, or one legacy `flow.output`.
@@ -1016,10 +1026,12 @@ async fn dispatch(engine: &Engine, frame: ClientFrame, attached: &mut Attachment
         }
         ClientFrame::Input { id, data_b64 } => {
             let data = base64::engine::general_purpose::STANDARD.decode(data_b64)?;
-            run(engine, move |e| e.input(&id, &data)).await?;
+            let window = attached.0.get(&id).and_then(|a| a.window);
+            run(engine, move |e| e.input_from(&id, &data, window)).await?;
             Ok(vec![])
         }
         ClientFrame::Resize { id, cols, rows } => {
+            attached.sized(&id, cols, rows);
             run(engine, move |e| e.resize(&id, cols, rows)).await?;
             Ok(vec![])
         }

@@ -117,7 +117,9 @@ Big Smooth.app / th up ──► smooth-daemon ──► smooth_flow::Engine
   client, and an EOF only evicts the bridge it belongs to (bridges carry a
   generation). One bridge means one geometry: the latest attach or resize wins,
   as with tmux's `window-size latest`, so the phone and the Mac take turns
-  rather than sizing to the smaller one (th-87cbca).
+  rather than sizing to the smaller one (th-87cbca). Typing takes the turn too:
+  `flow.input` from a client whose window has another size resizes the terminal
+  to it first. Focus reports and other things a terminal says by itself don't.
 - **Disposing a bridge must never type into the pane (tmux host).** `portable-pty`'s unix
   writer writes `\n` + `VEOF` into the PTY when dropped. Our child is a
   raw-mode tmux client, so those arrive in the pane as a blank line and `^D`,
