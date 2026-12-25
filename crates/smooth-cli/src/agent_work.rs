@@ -224,8 +224,8 @@ mod tests {
         w
     }
 
-    fn paths(w: &Work) -> Vec<&str> {
-        w.files.iter().filter_map(|p| p.to_str()).collect()
+    fn paths(w: &Work) -> Vec<String> {
+        w.files.iter().map(|p| p.to_string_lossy().replace('\\', "/")).collect()
     }
 
     #[test]
