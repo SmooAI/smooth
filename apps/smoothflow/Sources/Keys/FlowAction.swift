@@ -48,6 +48,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
 
     // View
     case overview
+    case pearls
     case newProject
     case inbox
     case viewTerminal
@@ -156,7 +157,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown,
              .zoomPane, .equalizePanes:
             .splits
-        case .overview, .newProject, .inbox, .viewTerminal, .viewDiff, .viewPR, .viewActivity, .toggleSidebar, .togglePearlRail, .settings, .commandPalette:
+        case .overview, .pearls, .newProject, .inbox, .viewTerminal, .viewDiff, .viewPR, .viewActivity, .toggleSidebar, .togglePearlRail, .settings, .commandPalette:
             .view
         case .find, .findNext, .findPrevious:
             .terminal
@@ -201,6 +202,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         case .focusPaneDown: return "Focus Pane Down"
         case .zoomPane: return "Zoom Pane"
         case .overview: return "Projects Overview"
+        case .pearls: return "Pearls"
         case .newProject: return "New Project…"
         case .equalizePanes: return "Equalize Panes"
         case .inbox: return "Inbox"
@@ -304,6 +306,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         case .equalizePanes: return KeyChord("=", command: true, option: true)
 
         case .overview: return KeyChord("0", command: true)
+        case .pearls: return KeyChord("0", command: true, option: true)
         case .newProject: return nil
         case .inbox: return KeyChord("i", command: true)
         case .viewTerminal: return KeyChord("1", command: true, option: true)
@@ -359,6 +362,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         case .closeOut: return "Ends the session for good: closes its pearl, removes the merged worktree and branch, drops the row. A running session is killed first."
         case .steerAll: return "Sends the steer bar's text to every working session."
         case .overview: return "Every project, and what waits for you."
+        case .pearls: return "Every pearl of every project, to fly through."
         case .zoomPane: return "The focused pane fills the tab; again restores the layout. In a project, that is one agent or the whole team."
         case .equalizePanes: return "Resets every divider in the focused tab to an even split."
         case .openBrowser: return "A web page beside the focused pane, or in it if that pane is empty."

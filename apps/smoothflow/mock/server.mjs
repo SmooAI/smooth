@@ -211,6 +211,31 @@ const story = (id) => ({
     team: null,
     seats: {},
 });
+/** Every pearl on the machine and what connects them. */
+const graphPearl = (id, project, title, status) => ({
+    id,
+    project,
+    title,
+    status,
+    priority: 2,
+    kind: 'task',
+    parent: null,
+    created: '2026-12-20',
+    updated: '2026-12-24',
+});
+const graph = {
+    projects: [
+        { name: 'smooth', partOf: null, path: `${HOME}/dev/smooai/smooth` },
+        { name: 'flow', partOf: 'smooth', path: `${HOME}/dev/smooai/flow` },
+    ],
+    pearls: [
+        graphPearl('th-login1', 'smooth', 'Faster login', 'in_progress'),
+        graphPearl('th-cache1', 'smooth', 'Cache the keys', 'in_progress'),
+        graphPearl('th-later1', 'flow', 'Quieter alerts', 'open'),
+        graphPearl('th-old1', 'smooth', 'Log out everywhere', 'closed'),
+    ],
+    links: [{ from: 'th-cache1', to: 'th-login1', kind: 'part-of', why: '' }],
+};
 const teams = {
     models: { claude: [{ id: 'claude-opus-5-6', efforts: ['low', 'high'] }], codex: [{ id: 'gpt-6.3-astra', efforts: ['low', 'high'] }] },
     templates: [
@@ -648,6 +673,7 @@ const server = http.createServer((req, res) => {
     let m;
     if (url.pathname === '/api/board') return json(200, board());
     if (url.pathname === '/api/board/card') return json(200, story(url.searchParams.get('id')));
+    if (url.pathname === '/api/board/graph') return json(200, graph);
     if (url.pathname === '/api/board/teams') return json(200, teams);
     if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/board\/(rename|send|start|create|team|template)$/))) {
         let raw = '';

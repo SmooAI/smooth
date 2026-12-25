@@ -141,6 +141,9 @@ final class PairingTests: XCTestCase {
         let projects = Task { await client.board.follow() }
         try await eventually("projects", timeout: 40) { client.board.board != nil }
         projects.cancel()
+        // Every pearl there is, in one sealed frame.
+        let pearls = try await client.board.graph().get().pearls.count
+        print("read \(pearls) pearls")
 
         // A new launch finds its way back without the link.
         client.reconnect()

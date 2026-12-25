@@ -7,6 +7,8 @@ struct ProjectView: View {
     let board: BoardStore
     let root: String
     let projectId: String
+    /// Set for a pearl opened from the 3D view, which the board may not list.
+    var loose: LoosePearl?
     var onBigSmooth: (() -> Void)?
 
     @State private var tab: Tab = .chat
@@ -92,11 +94,14 @@ struct ProjectView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            FlowHairline()
-            composer
+            // Nothing starts on what is finished.
+            if project != nil || loose?.isFinished != true {
+                FlowHairline()
+                composer
+            }
         }
         .background(FlowTheme.ground.ignoresSafeArea())
-        .navigationTitle(showNavTitle ? (project?.title ?? projectId) : "")
+        .navigationTitle(showNavTitle ? (title) : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let project {
@@ -138,7 +143,7 @@ struct ProjectView: View {
                 if let project {
                     StateIndicator(kind: FlowTheme.indicator(for: project))
                 }
-                Text(project?.title ?? projectId)
+                Text(title)
                     .font(FlowTheme.TextStyle.heroTitle)
                     .foregroundStyle(FlowTheme.ink)
                     .lineLimit(2)
@@ -157,8 +162,10 @@ struct ProjectView: View {
         .padding(.bottom, FlowTheme.Space.sm)
     }
 
+    private var title: String { project?.title ?? loose.map { WorkName.of($0.title) } ?? projectId }
+
     private var metaSummary: String? {
-        guard let project else { return nil }
+        guard let project else { return loose.map { "\($0.id) · \($0.isFinished ? "finished" : "nobody is on it")" } }
         var parts = [project.card.references, project.repo, project.card.tasksDone]
         if let lead = project.lead { parts.append("led by \(lead)") }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -505,7 +512,7 @@ struct ProjectView: View {
         if let target = activeTarget {
             return "Message \(target.name)…"
         }
-        return "Say what to start on this project…"
+        return loose == nil ? "Say what to start on this project…" : "Anything it should know? Or just: go"
     }
 
     private var trimmedDraft: String {
@@ -513,7 +520,7 @@ struct ProjectView: View {
     }
 
     private var canSend: Bool {
-        !trimmedDraft.isEmpty && !sending && (activeTarget != nil || project != nil)
+        !trimmedDraft.isEmpty && !sending && (activeTarget != nil || project != nil || loose != nil)
     }
 
     private func submitComposer() {
@@ -526,8 +533,8 @@ struct ProjectView: View {
             if let target = activeTarget {
                 if target.needsYou { FlowHaptics.answer() }
                 result = await board.send(text, to: target)
-            } else if let project {
-                result = await board.start(project, saying: text, on: activeHarness)
+            } else if project != nil || loose != nil {
+                result = await board.start(key, saying: text, on: activeHarness)
             } else {
                 sending = false
                 return

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// What takes the whole center: the overview, or the form for a new project.
+/// What takes the whole center: the overview, the pearls, or the form for a new
+/// project.
 struct BoardPage: View {
     @MainActor
     @Observable
@@ -10,8 +11,13 @@ struct BoardPage: View {
     @ObservedObject var store: BoardStore
     let actions: BoardActions
     let form: NewProject
+    var leave: () -> Void = {}
 
     var body: some View {
+        if shown.page == .pearls { PearlsPage(store: store, actions: actions, leave: leave) } else { page }
+    }
+
+    private var page: some View {
         VStack(spacing: 0) {
             ScrollView {
                 Group {

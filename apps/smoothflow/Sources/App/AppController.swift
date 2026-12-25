@@ -66,7 +66,7 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     @Published private(set) var shown: Shown = .session
 
     enum Shown: Equatable {
-        case home, new
+        case home, pearls, new
         case team(BoardPlace)
         case agent(String)
         case session

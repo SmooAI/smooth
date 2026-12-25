@@ -88,6 +88,16 @@ final class BoardStore: ObservableObject {
         }
     }
 
+    /// Every pearl and what connects them.
+    func graph() async -> Result<SpaceData, Refusal> {
+        do {
+            let data = try await ask("graph")
+            return .success(try await Task.detached { try JSONDecoder().decode(SpaceData.self, from: data) }.value)
+        } catch {
+            return .failure(Self.refusal(error))
+        }
+    }
+
     // MARK: doing something
 
     struct RenameBody: Encodable { var root, id, name: String }

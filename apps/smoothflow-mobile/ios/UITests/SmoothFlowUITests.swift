@@ -342,6 +342,39 @@ final class SmoothFlowUITests: XCTestCase {
         _ = waitFor("agent.composer.field", timeout: 5)
     }
 
+    /// Fly to a pearl nobody is on, put an agent on it, and come back to the pearls.
+    func testAPearlIsFoundInTheSpaceAndStarted() throws {
+        scrollTo("home.pearls").tap()
+        let search = app.textFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitUntil(timeout: 10) { self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'smooth, '")).firstMatch.exists }, "no project has its name")
+        shoot("pearls-far")
+        search.tap()
+        search.typeText("Quieter\n")
+        let open = app.buttons["Open Quieter alerts"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        // The flight there takes 0.7 s.
+        XCTAssertTrue(waitUntil(timeout: 5) { self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Quieter alerts, '")).firstMatch.exists }, "the pearl has no name")
+        shoot("pearls-card")
+        open.tap()
+        waitFor("project.composer.field").tap()
+        shoot("pearls-start")
+        element("project.composer.field").typeText("go")
+        waitFor("project.composer.send").tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { (self.element("project.composer.field").value as? String)?.contains("go") != true || self.element("project.composer.field").value as? String == "Anything it should know? Or just: go" })
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "the pearls are where they were")
+        app.buttons["Done"].firstMatch.tap()
+        _ = waitFor("sessions.list")
+    }
+
+    private func shoot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// Steering sends `flow.send`: the mock echoes the text as a user event card,
     /// flips the row to working, then replies as the agent.
     func testSteerSendsFlowSend() {

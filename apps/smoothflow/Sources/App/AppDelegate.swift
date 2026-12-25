@@ -119,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         view.addItem(item(.commandPalette))
         view.addItem(.separator())
         view.addItem(item(.overview))
+        view.addItem(item(.pearls))
         view.addItem(item(.inbox))
         view.addItem(.separator())
         view.addItem(item(.viewTerminal))
@@ -282,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard !action.needsSession || app.shown == .session else { return NSSound.beep() }
         switch action {
         case .overview: app.showBoard(.home)
+        case .pearls: app.showBoard(.pearls)
         case .newProject: app.showBoard(.new)
         case .settings: app.showSettings()
         case .commandPalette: showCommandPalette()

@@ -30,6 +30,24 @@ final class BoardStoreTests: XCTestCase {
         XCTAssertEqual(asked[1].1, .object(["root": .string("/r"), "to": .string("bob"), "body": .string("the blue one"), "about": .string("p")]))
     }
 
+    func testThePearlsAndWhereEachOneOpens() async throws {
+        var asked: [(String, JSONValue)] = []
+        let store = BoardStore { what, with in
+            asked.append((what, with))
+            let graph = #"{"projects":[{"name":"r","partOf":null,"path":"/r"}],"pearls":[{"id":"x","project":"r","title":"Quieter","status":"open","priority":2,"kind":"task","parent":null,"created":"2026-12-20","updated":"2026-12-24"}],"links":[]}"#
+            return Data((what == "graph" ? graph : what.isEmpty ? Self.overview : #"{"note":"started"}"#).utf8)
+        }
+        await store.refresh()
+        let data = try await store.graph().get()
+        XCTAssertEqual(data.pearls.map(\.title), ["Quieter"])
+        XCTAssertEqual(data.roots, ["r": "/r"])
+        XCTAssertEqual(store.board?.place(ofPearl: "p"), .project(root: "/r", id: "p"))
+        XCTAssertNil(store.board?.place(ofPearl: "x"), "nobody is on it")
+        _ = await store.start(.init(root: "/r", id: "x"), saying: "go", on: "claude")
+        let start = try XCTUnwrap(asked.first { $0.0 == "start" })
+        XCTAssertEqual(start.1, .object(["root": .string("/r"), "id": .string("x"), "said": .string("go"), "on": .string("claude")]))
+    }
+
     func testARefusalIsToldAndALostConnectionKeepsWhatWasKnown() async throws {
         var fails: Error?
         let store = BoardStore { _, _ in

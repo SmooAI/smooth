@@ -117,6 +117,7 @@ The sidebar starts with your projects and the agents on them, the same ones the
 | an agent                           | that agent alone, with the whole tab, and its task and messages beside it |
 | **Only this**, **Show all** or ⌘⇧↩ | from the team to one agent, and back                                      |
 | Overview (⌘0)                      | every question that waits for you, and all projects                       |
+| Pearls (⌥⌘0)                       | every pearl of every project, in 3D                                       |
 | New project…                       | a form for the goal, the folder and who works on it                       |
 
 Agents that join or leave get and lose their pane by themselves. **Closing a pane
@@ -140,6 +141,21 @@ How it is built, in `Sources/Board/`:
 - **Actions on a session** (Allow, Kill, Steer, …) are off while a project is on
   screen, because the session they would reach is out of sight.
 - A saved layout keeps a project's tab as a place, not as panes.
+
+### The pearls in 3D (SMOODEV-4313)
+
+**Pearls** shows You in the middle, every project as a sphere of its own pearls, and
+the links between them. A project that is part of another one hangs on it, the rest
+hang on You (`th pearls projects`). Drag to look around, scroll or use WASD to fly,
+type to find a pearl. **Open** on a pearl goes to the project or agent that has it. If
+nobody does, a card tells what it is about and can start an agent.
+
+- `PearlsPage` reads `GET /api/board/graph` once each time it opens. Amber is only for
+  pearls whose agent waits for you, never for a high priority.
+- `Sources/PearlSpace/` has no part of the app in it, and the iPhone app builds it too: `Space` places everything, and
+  the same pearls always get the same places. `SpaceRenderer` (Metal) draws only when
+  something moves. `SpaceView` has the controls, for Mac and iPhone.
+- The far view is computed from the window's shape, so every project is in sight.
 
 ## Browser pane (SMOODEV-4270)
 
@@ -652,6 +668,7 @@ any app chord that still reaches it back to the app
 | ⌘N                    | new shell, in a new tab, at the focused pane's directory       |
 | ⌃⌘N / ⌘⇧N             | new agent session (the dialog) / fan out                       |
 | ⌘0                    | overview of your projects                                      |
+| ⌥⌘0                   | every pearl, in 3D                                             |
 | ⌘I                    | inbox                                                          |
 | ⌘↩ / ⌘⌥↩              | steer focused / steer all working                              |
 | ⌘1…9                  | focus session N                                                |
