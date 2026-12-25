@@ -154,7 +154,7 @@ final class MockServerUITests: FlowUITestCase {
     /// names the dirty files → confirm removes the row.
     func testSidebarContextMenuClosesALiveSession() {
         waitForState("fs-1b8e05bb") { $0 == "working" }
-        app.staticTexts["sidebar.title.fs-1b8e05bb"].rightClick()
+        sessionRow("fs-1b8e05bb").rightClick()
         // Identifier, not title: "Close Out…" also names the Session menu item.
         let closeOut = app.menuItems["sidebar.closeOut.fs-1b8e05bb"]
         XCTAssertTrue(closeOut.waitForExistence(timeout: 10), "context menu on the row; tree: \(dump())")
@@ -185,7 +185,7 @@ final class MockServerUITests: FlowUITestCase {
     /// engine's reason verbatim — and Keep it leaves the session exactly alone.
     func testSidebarCloseRefusalLeavesTheSessionAlone() {
         waitForState("fs-3034dddd") { $0 == "done" }
-        app.staticTexts["sidebar.title.fs-3034dddd"].rightClick()
+        sessionRow("fs-3034dddd").rightClick()
         let closeOut = app.menuItems["sidebar.closeOut.fs-3034dddd"]
         XCTAssertTrue(closeOut.waitForExistence(timeout: 10))
         closeOut.click()

@@ -196,6 +196,11 @@ class FlowUITestCase: XCTestCase {
     /// Click a session in the sidebar. On a small screen the list is longer than
     /// the window, and a click below its end lands on what is under the list.
     func clickSession(_ id: String) {
+        sessionRow(id).click()
+    }
+
+    /// The row in the sidebar, scrolled to where it can be clicked.
+    func sessionRow(_ id: String) -> XCUIElement {
         let row = app.staticTexts["sidebar.title.\(id)"]
         XCTAssertTrue(row.waitForExistence(timeout: 15), "no row for \(id); tree: \(dump())")
         let list = app.scrollViews.containing(.any, identifier: "sidebar.title.\(id)").firstMatch
@@ -204,7 +209,7 @@ class FlowUITestCase: XCTestCase {
             app.windows["SmoothFlow"].coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: 100, dy: 200)).scroll(byDeltaX: 0, deltaY: -40)
         }
-        row.click()
+        return row
     }
 
     // MARK: waiting
