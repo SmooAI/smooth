@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Base Info.plist: SmoothFlow's own keys; Xcode merges the generated standard
+     keys on top (GENERATE_INFOPLIST_FILE=YES). -->
+<plist version="1.0">
+<dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<!-- No encryption beyond the OS's TLS — the exempt category (SMOODEV-2411). -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!-- Pair a Mac (SMOODEV-3141): the QR on the Mac's screen. The pairing itself
+	     uses CryptoKit (OS-provided X25519 / HKDF / ChaCha20-Poly1305), which is
+	     the same exempt category as TLS. -->
+	<key>NSCameraUsageDescription</key>
+	<string>SmoothFlow scans the pairing QR shown on your Mac so the two can talk privately.</string>
+	<!-- smoothflow://pair?… (the code on the Mac) and smoothflow://session/<id>
+	     (a tapped notification). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>ai.smoo.smoothflow.deeplink</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>smoothflow</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Dev mode dials the mock flow server over plain ws:// on the LAN/simulator. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SmoothFlow looks for your Mac on this network, so you can tap it to connect.</string>
+	<!-- Macs with Settings ▸ Phones open (SMOODEV-4312). -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_smoothflow._tcp</string>
+	</array>
+</dict>
+</plist>

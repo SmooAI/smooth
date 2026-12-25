@@ -1,0 +1,20 @@
+{
+    "id": "th-login1",
+    "about": "Logging in takes under a second.",
+    "log": [{ "time": "2026-12-24T10:00:00Z", "at": "10:00", "text": "opened th-login1" }],
+    "tasks": [{ "id": "th-cache1", "title": "Cache the keys", "is_done": false }],
+    "docs": [{ "name": "plan", "by": "ada", "content": "# Plan\n\nKeys first." }],
+    "messages": [
+        {
+            "id": "m1",
+            "peer": "ada",
+            "is_mine": false,
+            "body": "I split it in **two** tasks:\n\n1. cache the keys\n2. `measure` it",
+            "at": "10:02",
+            "time": "2026-12-24T10:02:00Z"
+        }
+    ],
+    "changes": [{ "branch": "th-login1-cache", "files": [{ "path": "src/login.rs", "added": 12, "removed": 3 }] }],
+    "team": null,
+    "seats": {}
+}

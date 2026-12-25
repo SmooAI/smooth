@@ -1,0 +1,69 @@
+# SmoothFlow for iPhone → TestFlight, whenever the version in
+# apps/smoothflow-mobile/package.json changes on main, or by hand.
+# What to set up once: docs/Engineering/SmoothFlow-iOS.md.
+name: smoothflow-ios-release
+
+on:
+    push:
+        branches: [main]
+        paths: ['apps/smoothflow-mobile/package.json']
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: smoothflow-ios-release
+    cancel-in-progress: false
+
+jobs:
+    testflight:
+        if: github.ref == 'refs/heads/main'
+        # App Store Connect takes only builds made with the iOS 26 SDK or newer.
+        runs-on: macos-26
+        timeout-minutes: 60
+        env:
+            ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+            ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+            ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+            APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+            MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+            MATCH_DEPLOY_KEY: ${{ secrets.MATCH_DEPLOY_KEY }}
+        steps:
+            - name: Is everything set up?
+              id: ready
+              run: |
+                  missing=""
+                  for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID MATCH_PASSWORD MATCH_DEPLOY_KEY; do
+                      [ -n "${!name}" ] || missing="$missing $name"
+                  done
+                  if [ -z "$missing" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+                  echo "::warning::Nothing was sent to TestFlight. Missing secrets:$missing. See docs/Engineering/SmoothFlow-iOS.md."
+
+            - uses: actions/checkout@v4
+              if: steps.ready.outputs.run == 'true'
+
+            - name: Tools
+              if: steps.ready.outputs.run == 'true'
+              run: |
+                  brew install xcodegen
+                  command -v fastlane || brew install fastlane
+
+            - name: Access to the certificates
+              if: steps.ready.outputs.run == 'true'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  mkdir -p ~/.ssh
+                  (umask 077; printf '%s\n' "$MATCH_DEPLOY_KEY" > ~/.ssh/certificates)
+                  gh api meta --jq '.ssh_keys[] | "github.com " + .' >> ~/.ssh/known_hosts
+                  printf 'Host github.com\n  IdentityFile ~/.ssh/certificates\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+
+            - name: Build and upload
+              if: steps.ready.outputs.run == 'true'
+              working-directory: apps/smoothflow-mobile/ios
+              env:
+                  BUILD_NUMBER: ${{ github.run_number }}
+              run: |
+                  scripts/ensure-ghosttykit.sh
+                  fastlane beta

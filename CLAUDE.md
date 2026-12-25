@@ -34,7 +34,7 @@ Smooth is the Smoo AI CLI and orchestration platform — a **single Rust binary*
 | `smooth-api-client` | Generated api.smoo.ai client + auth wrapper                                               |
 | `smooth-web`        | Embedded Vite SPA (`web/`, React + TS) via rust-embed                                     |
 
-Also: `apps/smoothflow/` (macOS SmoothFlow app), `rustfmt.toml` (160 width), `install.sh`.
+Also: `apps/smoothflow/` (macOS SmoothFlow app), `apps/smoothflow-mobile/` (iPhone app, [`docs/Engineering/SmoothFlow-iOS.md`](docs/Engineering/SmoothFlow-iOS.md)), `rustfmt.toml` (160 width), `install.sh`.
 
 ## 2. Using `th`
 

@@ -1,0 +1,103 @@
+# XcodeGen spec — the .xcodeproj is generated, never checked in.
+#   brew install xcodegen && cd apps/smoothflow-mobile/ios && scripts/ensure-ghosttykit.sh && xcodegen generate && open SmoothFlow.xcodeproj
+name: SmoothFlow
+options:
+    bundleIdPrefix: ai.smoo
+    deploymentTarget:
+        iOS: '18.0'
+    createIntermediateGroups: true
+
+# The live terminal (th-a33f6a) is libghostty: the pinned prebuilt
+# GhosttyKit.xcframework the Mac app uses, fetched into Vendor/ (gitignored) by
+# scripts/ensure-ghosttykit.sh. Module paths are project-level because the test
+# targets `@testable import` an app module that imports GhosttyKit.
+settings:
+    base:
+        SWIFT_INCLUDE_PATHS: '$(SRCROOT)/Vendor/GhosttyKit.xcframework/ios-arm64/Headers'
+        HEADER_SEARCH_PATHS: '$(SRCROOT)/Vendor/GhosttyKit.xcframework/ios-arm64/Headers'
+
+targets:
+    SmoothFlow:
+        type: application
+        platform: iOS
+        sources:
+            - App
+        dependencies:
+            - sdk: Metal.framework
+            - sdk: QuartzCore.framework
+            - sdk: CoreText.framework
+            - sdk: CoreGraphics.framework
+            - sdk: IOSurface.framework
+        preBuildScripts:
+            # CI fetches before xcodegen; this keeps a local build (and the release
+            # lane) from ever linking a missing or stale archive. No-op when stamped.
+            - name: Ensure GhosttyKit
+              script: bash "$SRCROOT/scripts/ensure-ghosttykit.sh"
+              basedOnDependencyAnalysis: false
+        configFiles:
+            Release: Config/Release.xcconfig
+        settings:
+            base:
+                PRODUCT_BUNDLE_IDENTIFIER: ai.smoo.smoothflow
+                MARKETING_VERSION: '0.1.0'
+                CURRENT_PROJECT_VERSION: '1'
+                SWIFT_VERSION: '6.0'
+                SWIFT_STRICT_CONCURRENCY: complete
+                GENERATE_INFOPLIST_FILE: 'YES'
+                INFOPLIST_KEY_UILaunchScreen_Generation: 'YES'
+                INFOPLIST_KEY_UIApplicationSceneManifest_Generation: 'YES'
+                INFOPLIST_KEY_CFBundleDisplayName: SmoothFlow
+                INFOPLIST_KEY_CFBundleName: SmoothFlow
+                INFOPLIST_FILE: Config/Info.plist
+                TARGETED_DEVICE_FAMILY: '1,2'
+                ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+                DEVELOPMENT_TEAM: DTX9733844
+                # GhosttyKit links as the raw static archive, per SDK, NOT as an
+                # xcframework dependency: Xcode's build description rejects the fork's
+                # xcframework ("There is no XCFramework found at") — as in the Mac app.
+                # -lc++: the archive carries C++ objects (glslang/SPIRV-Cross).
+                'OTHER_LDFLAGS[sdk=iphoneos*]': ['$(inherited)', '-lc++', '$(SRCROOT)/Vendor/GhosttyKit.xcframework/ios-arm64/libghostty-internal.a']
+                'OTHER_LDFLAGS[sdk=iphonesimulator*]':
+                    ['$(inherited)', '-lc++', '$(SRCROOT)/Vendor/GhosttyKit.xcframework/ios-arm64-simulator/libghostty-internal.a']
+                # The fetch script writes into Vendor/ from the pre-build phase.
+                ENABLE_USER_SCRIPT_SANDBOXING: 'NO'
+
+    SmoothFlowTests:
+        type: bundle.unit-test
+        platform: iOS
+        sources:
+            - AppTests
+        dependencies:
+            - target: SmoothFlow
+        settings:
+            base:
+                SWIFT_VERSION: '6.0'
+                GENERATE_INFOPLIST_FILE: 'YES'
+
+    # UI tests against the mock flow server (SMOODEV-3139). The runner forwards
+    # SMOOTHFLOW_MOCK_URL / SMOOTHFLOW_UI_TEST into the app's launch environment;
+    # without SMOOTHFLOW_MOCK_URL every test XCTSkips.
+    SmoothFlowUITests:
+        type: bundle.ui-testing
+        platform: iOS
+        sources:
+            - UITests
+        dependencies:
+            - target: SmoothFlow
+        settings:
+            base:
+                SWIFT_VERSION: '6.0'
+                GENERATE_INFOPLIST_FILE: 'YES'
+                TEST_TARGET_NAME: SmoothFlow
+
+schemes:
+    SmoothFlow:
+        build:
+            targets:
+                SmoothFlow: all
+                SmoothFlowTests: [test]
+                SmoothFlowUITests: [test]
+        test:
+            targets:
+                - SmoothFlowTests
+                - SmoothFlowUITests

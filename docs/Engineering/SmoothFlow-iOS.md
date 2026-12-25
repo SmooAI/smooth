@@ -1,0 +1,84 @@
+# SmoothFlow for iPhone
+
+Source: `apps/smoothflow-mobile`. `ios/` is the app (SwiftUI, iOS 18 and later),
+`mock/` the server it is tested against. The Android app is not in this repository.
+
+## How it connects
+
+You pair the phone with a Mac once. After that it dials the Mac by itself, at the
+Mac's own Tailscale address. There is no account and no server in between.
+
+- **Pairing.** Open Settings, Phones on the Mac. The phone lists that Mac; tap it, check
+  that both show the same number, and press Allow on the Mac. Or scan the code the Mac
+  shows. Either way the phone ends up with a `smoothflow://pair?…` link that carries the
+  Mac's address, and makes a key with the Mac that only the two of them have.
+- **Every frame is encrypted** with that key (`FlowCrypto.swift`, `flow_e2e.rs` on the
+  Mac's side). The key is in the phone's Keychain and never leaves the device. The app
+  sends nothing readable to a Mac's address, and the Mac turns readable frames away.
+- `MacSocket` is the WebSocket (`/api/flow/phone?device=<phone>`). It dials again by
+  itself after a drop. `FlowClient` opens the encrypted channel on each connect.
+- `MacFinder` looks for Macs: Bonjour on the same network, and a UDP packet over the
+  tailnet. It accepts only `.ts.net` names that resolve inside the tailnet.
+- Projects and their agents come over the same socket: `flow.board` asks the Mac what
+  its `/api/board` would answer (`BoardStore`).
+
+Big Smooth's dot stays hidden until something answers it (`RootView.onBigSmoothSend`).
+
+## Running it
+
+```bash
+brew install xcodegen
+cd apps/smoothflow-mobile
+npm install && node mock/server.mjs           # ws://localhost:8787/ws
+cd ios && scripts/ensure-ghosttykit.sh && xcodegen generate && open SmoothFlow.xcodeproj
+```
+
+Connect, Developer, **Use mock server** points the app at the mock. The Xcode project is
+generated, so it is never checked in. The terminal is the Mac app's libghostty, from the
+same pin (`apps/smoothflow/scripts/ghosttykit.lock`).
+
+## Tests
+
+```bash
+npm test                                      # the mock speaks the protocol
+cd ios && TEST_RUNNER_SMOOTHFLOW_MOCK_URL=ws://127.0.0.1:8787/ws \
+  xcodebuild test -scheme SmoothFlow -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGNING_ALLOWED=NO
+```
+
+`SmoothFlowTests` replays `spec/vectors/*.json`, as the Mac app does, and the daemon's
+`flow-e2e-v1.json` for the encryption. `SmoothFlowUITests` taps through the app against
+the mock and skips itself without the address. `smoothflow-ios.yml` runs all of it on
+every pull request that touches the app or that data. `scripts/capture-screenshots.sh`
+takes the pictures in `screenshots/` again.
+
+To pair with a real daemon in a test, set `TEST_RUNNER_SMOOTHFLOW_PAIR_LINK` (from
+`th flow pair --json`) and `TEST_RUNNER_SMOOTHFLOW_DIRECT` (`http://127.0.0.1:<port>`).
+
+## Releasing
+
+Raise `version` in `apps/smoothflow-mobile/package.json` (and in its
+`package-lock.json`) and add a part to its `CHANGELOG.md`, which becomes TestFlight's
+"What to Test". When that lands on `main`, `smoothflow-ios-release.yml` builds, signs and
+uploads. The phones with TestFlight then get the update by themselves. A TestFlight build
+stops working after 90 days.
+
+Once, before the first upload:
+
+1. In App Store Connect: My Apps, **+**, New App, iOS, name SmoothFlow, bundle ID and SKU
+   `ai.smoo.smoothflow`. Apple's API can't do this step.
+2. Add the repository secrets. Until all six are there the workflow says which are
+   missing and uploads nothing.
+
+| Secret             | What it is                                          |
+| ------------------ | --------------------------------------------------- |
+| `ASC_KEY_ID`       | App Store Connect API key: its ID                   |
+| `ASC_ISSUER_ID`    | the issuer of that key                              |
+| `ASC_KEY_P8`       | the key itself, the whole `.p8` file                |
+| `APPLE_TEAM_ID`    | the Apple developer team                            |
+| `MATCH_PASSWORD`   | opens the certificates in the private repository    |
+| `MATCH_DEPLOY_KEY` | an SSH key that may read that repository, read-only |
+
+## Not there yet
+
+- Notifications while the app is closed. Alerts the app raises itself work.
+- Android with this connection.

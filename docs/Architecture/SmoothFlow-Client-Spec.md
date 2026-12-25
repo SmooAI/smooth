@@ -11,7 +11,7 @@
 | -------------------------- | -------------- | -------------------------------------------------------- | ------------------------------------------------------------------------- |
 | **SmoothFlow for Mac**     | macOS          | Swift/AppKit (`apps/smoothflow`)                         | libghostty, Metal                                                         |
 | **SmoothFlow Desktop**     | Linux, Windows | Rust + GPUI (`apps/smoothflow-desktop`)                  | libghostty-vt (static, from source), GPUI GPU renderer (Vulkan / DirectX) |
-| **SmoothFlow for iOS**     | iPhone, iPad   | SwiftUI (`smooai/apps/smoothflow-mobile/ios`)            | libghostty, Metal: live `flow.output` over the relay                      |
+| **SmoothFlow for iOS**     | iPhone, iPad   | SwiftUI (`apps/smoothflow-mobile/ios`)                   | libghostty, Metal: live `flow.output` from the Mac                        |
 | **SmoothFlow for Android** | Android        | Kotlin/Compose (`smooai/apps/smoothflow-mobile/android`) | libghostty-vt + hardware-accelerated grid (planned; text snapshot today)  |
 
 **Every client renders its terminals on the GPU.** The four clients above follow

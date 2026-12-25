@@ -1,0 +1,5 @@
+# The signing certificate and profile, encrypted, in a private repository.
+git_url("git@github.com:SmooAI/certificates.git")
+storage_mode("git")
+type("appstore")
+app_identifier(["ai.smoo.smoothflow"])
