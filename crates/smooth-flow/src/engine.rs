@@ -4690,7 +4690,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(done.repos.len(), 3);
-        assert_eq!(e.repos("cmux", 20).unwrap().repos.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["cmux"]);
+        // Only the first: the letters may also turn up in the temp dir's random name.
+        assert_eq!(e.repos("cmux", 20).unwrap().repos[0].name, "cmux");
 
         // A session working in smooai ranks it first on an empty query.
         e.with_store(|st| {
