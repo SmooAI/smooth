@@ -415,6 +415,14 @@ fn who(name: &str, live: &HashMap<&str, &Entry>, asking: &Asking) -> Who {
     )
 }
 
+/// Whoever said something last comes first. Whole minutes, as shown, then the
+/// name: busy agents would otherwise trade places on every refresh.
+fn newest_first<'a>(live: &HashMap<&'a str, &Entry>) -> Vec<&'a str> {
+    let mut names: Vec<&str> = live.keys().copied().collect();
+    names.sort_by_key(|n| (live[n].idle_secs.max(0) / 60, *n));
+    names
+}
+
 /// `text` names this pearl: not `th-ab12cd` inside `th-ab12cdef`.
 fn mentions(text: &str, id: &str) -> bool {
     text.match_indices(id)
@@ -858,8 +866,7 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             let live: HashMap<&str, &Entry> = roster.agents.iter().filter(|a| !a.is_closed).map(|a| (a.name.as_str(), a)).collect();
             let known = mail.local().map(MailStore::list_agents).transpose()?.unwrap_or_default();
             let asking = asked(&known, &live, &asking);
-            let mut agents: Vec<Who> = live.keys().map(|n| who(n, &live, &asking)).collect();
-            agents.sort_by(|a, b| a.name.cmp(&b.name));
+            let agents = newest_first(&live).into_iter().map(|n| who(n, &live, &asking)).collect();
             serde_json::to_string(&Overview {
                 agents,
                 harnesses: crate::board_screen::usable_harnesses(),
@@ -1051,6 +1058,24 @@ mod tests {
             is_closed,
             ..Entry::default()
         }
+    }
+
+    #[test]
+    fn agents_are_listed_most_recent_first_and_hold_still_within_a_minute() {
+        let idle = |name: &str, idle_secs| Entry {
+            idle_secs,
+            ..entry(name, false)
+        };
+        let all = [
+            idle("ancient", 99 * 86_400),
+            idle("bob", 5),
+            idle("ada", 50),
+            idle("hours", 9 * 3_600),
+            idle("ahead", -30),
+        ];
+        let live: HashMap<&str, &Entry> = all.iter().map(|e| (e.name.as_str(), e)).collect();
+        assert_eq!(newest_first(&live), ["ada", "ahead", "bob", "hours", "ancient"]);
+        assert!(newest_first(&HashMap::new()).is_empty());
     }
 
     fn lane(b: &Board, id: &str) -> Lane {
