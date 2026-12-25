@@ -11,9 +11,15 @@ struct InboxView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Inbox · what needs you, in order").font(.title3.bold())
-                Text("⌘I toggles · every attention behavior is a setting").font(.caption).foregroundStyle(Color(Theme.muted))
+            VStack(alignment: .leading, spacing: Theme.Space.xl) {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text("Inbox · what needs you, in order")
+                        .font(Theme.TextStyle.sectionTitle)
+                        .foregroundStyle(Color(Theme.ink))
+                    Text("⌘I toggles · every attention behavior is a setting")
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.muted))
+                }
 
                 group("NEEDS YOU · \(store.needsYou.count)") {
                     if store.needsYou.isEmpty { quiet("Nothing needs you.") }
@@ -27,21 +33,41 @@ struct InboxView: View {
                 }
 
                 group("WORKING · \(store.working.count) · quiet") {
-                    ForEach(store.working) { s in
-                        HStack {
-                            StateDot(session: s)
-                            Text(s.tabTitle).font(.caption)
-                            Spacer()
-                            Text(Theme.relative(s.updatedAt)).font(.caption2).foregroundStyle(Color(Theme.faint))
+                    if store.working.isEmpty {
+                        quiet("Nothing working right now.")
+                    } else {
+                        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(store.working.enumerated()), id: \.element.id) { idx, s in
+                                if idx > 0 { PresenceDivider() }
+                                HStack(spacing: Theme.Space.sm) {
+                                    StateDot(session: s)
+                                    Text(s.tabTitle)
+                                        .font(Theme.TextStyle.callout)
+                                        .foregroundStyle(Color(Theme.ink))
+                                    Spacer()
+                                    Text(Theme.relative(s.updatedAt))
+                                        .font(Theme.TextStyle.micro)
+                                        .monospacedDigit()
+                                        .foregroundStyle(Color(Theme.faint))
+                                }
+                                .padding(.horizontal, Theme.Space.md)
+                                .padding(.vertical, Theme.Space.sm)
+                            }
                         }
+                        .background(Color(Theme.surface), in: shape)
+                        .overlay(shape.strokeBorder(Color(Theme.border), lineWidth: 1))
                     }
                 }
+
                 Text("State comes from Claude Code hooks (Stop, Notification, PermissionRequest, PreCompact), not from watching the screen.")
-                    .font(.caption2).foregroundStyle(Color(Theme.faint))
+                    .font(Theme.TextStyle.micro)
+                    .foregroundStyle(Color(Theme.faint))
             }
-            .padding(20)
+            .padding(Theme.Space.xl)
         }
-        .frame(minWidth: 520, minHeight: 400)
+        .frame(minWidth: 540, minHeight: 420)
+        .background(Color(Theme.ground))
         .sheet(item: $closing) { s in
             CloseSessionSheet(session: s, handoff: app.handoffs[s.id]) { closePearl, removeWorktree in
                 app.close(s, closePearl: closePearl, removeWorktree: removeWorktree)
@@ -50,73 +76,139 @@ struct InboxView: View {
     }
 
     private func group<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.caption.bold()).foregroundStyle(Color(Theme.muted))
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            Text(title)
+                .font(Theme.TextStyle.sectionHeader)
+                .tracking(0.7)
+                .foregroundStyle(Color(Theme.faint))
             c()
         }
     }
 
-    private func quiet(_ t: String) -> some View { Text(t).font(.caption).foregroundStyle(Color(Theme.faint)) }
+    private func quiet(_ t: String) -> some View {
+        Text(t)
+            .font(Theme.TextStyle.callout)
+            .foregroundStyle(Color(Theme.faint))
+    }
 
     @ViewBuilder
     private func attentionCard(_ s: Session) -> some View {
         let a = s.attention
-        card(accent: Theme.amber, id: "inbox.card.\(s.id)") {
+        card(isAttention: true, id: "inbox.card.\(s.id)") {
             switch a?.reason {
             case .permission:
-                title("Permission request", s)
-                Text(a?.detail ?? "").font(Theme.mono(.body))
-                HStack {
-                    Button("Allow") { app.approve(s, .allow) }.keyboardShortcut("a", modifiers: []).accessibilityIdentifier("inbox.allow.\(s.id)")
-                    Button("Deny") { app.approve(s, .deny) }.keyboardShortcut("d", modifiers: []).accessibilityIdentifier("inbox.deny.\(s.id)")
-                    Button("Allow for session") { app.approve(s, .allowSession) }.accessibilityIdentifier("inbox.allowSession.\(s.id)")
+                title("Permission request", s, indicator: .ask)
+                codeBlock(a?.detail ?? "")
+                HStack(spacing: Theme.Space.sm) {
+                    Button("Allow") { app.approve(s, .allow) }
+                        .buttonStyle(PresencePrimaryButtonStyle())
+                        .keyboardShortcut("a", modifiers: [])
+                        .accessibilityIdentifier("inbox.allow.\(s.id)")
+                    Button("Deny") { app.approve(s, .deny) }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                        .keyboardShortcut("d", modifiers: [])
+                        .accessibilityIdentifier("inbox.deny.\(s.id)")
+                    Button("Allow for session") { app.approve(s, .allowSession) }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                        .accessibilityIdentifier("inbox.allowSession.\(s.id)")
+                    Spacer()
                     Button("Open session") { app.focus(s.id); app.toggleInbox() }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
                 }
             case .question:
-                title("Question", s)
-                Text(a?.detail ?? "").font(.body)
-                HStack { Button("Open session") { app.focus(s.id); app.toggleInbox() } }
-            case .usageLimit:
-                title("Usage limit" + (a?.resumeDate.map { " · resumes itself at \(AttentionNotifier.timeFormatter.string(from: $0))" } ?? ""), s)
-                Text("Claude Code hit the usage limit. The session resumes on its own when the limit resets. Nothing to do unless you want it sooner.")
-                    .font(.caption)
-                HStack { Button("Open session") { app.focus(s.id); app.toggleInbox() } }
-            case .held:
-                title("FYI · idle session held by another process", s)
-                Text(a?.detail ?? "owned by pid \(a?.pid.map(String.init) ?? "?")").font(Theme.mono(.caption))
+                title("Question", s, indicator: .ask)
+                Text(a?.detail ?? "")
+                    .font(Theme.TextStyle.body)
+                    .foregroundStyle(Color(Theme.ink))
                 HStack {
+                    Button("Open session") { app.focus(s.id); app.toggleInbox() }
+                        .buttonStyle(PresencePrimaryButtonStyle())
+                }
+            case .usageLimit:
+                title("Usage limit" + (a?.resumeDate.map { " · resumes itself at \(AttentionNotifier.timeFormatter.string(from: $0))" } ?? ""), s, indicator: .ask)
+                Text("Claude Code hit the usage limit. The session resumes on its own when the limit resets. Nothing to do unless you want it sooner.")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Open session") { app.focus(s.id); app.toggleInbox() }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                }
+            case .held:
+                title("FYI · idle session held by another process", s, indicator: .ask)
+                codeBlock(a?.detail ?? "owned by pid \(a?.pid.map(String.init) ?? "?")")
+                HStack(spacing: Theme.Space.sm) {
                     Button("Kill and resume here") { app.kill(s, resume: true) }
+                        .buttonStyle(PresenceDestructiveButtonStyle())
                     Button("Leave it") { app.markRead(s.id) }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
                 }
             case .crashed:
-                title("Crashed", s)
-                Text(a?.detail ?? "gave up after 3 relaunches").font(.caption)
-                HStack {
+                title("Crashed", s, indicator: .dead)
+                Text(a?.detail ?? "gave up after 3 relaunches")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+                HStack(spacing: Theme.Space.sm) {
                     Button("Resume") { app.kill(s, resume: true) }
+                        .buttonStyle(PresencePrimaryButtonStyle())
                     Button("Open session") { app.focus(s.id); app.toggleInbox() }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
                 }
             case .restorable:
-                title("Waiting for you to resume it", s)
-                Text(a?.detail ?? "").font(.caption)
-                HStack {
+                title("Waiting for you to resume it", s, indicator: .ask)
+                Text(a?.detail ?? "")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+                HStack(spacing: Theme.Space.sm) {
                     Button("Resume") { app.kill(s, resume: true) }
+                        .buttonStyle(PresencePrimaryButtonStyle())
                     Button("Open session") { app.focus(s.id); app.toggleInbox() }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
                 }
             default:
-                title("Needs you", s)
-                HStack { Button("Open session") { app.focus(s.id); app.toggleInbox() } }
+                title("Needs you", s, indicator: .ask)
+                HStack {
+                    Button("Open session") { app.focus(s.id); app.toggleInbox() }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                }
             }
         }
     }
 
+    private func codeBlock(_ text: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+        return Text(text)
+            .font(Theme.mono(.callout))
+            .foregroundStyle(Color(Theme.ink))
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.vertical, Theme.Space.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(Theme.fieldGround), in: shape)
+            .overlay(shape.strokeBorder(Color(Theme.border), lineWidth: 1))
+    }
+
     private func finishedCard(_ s: Session) -> some View {
         let h = app.handoffs[s.id]
-        return card(accent: Theme.ink, id: "inbox.finished.\(s.id)") {
-            title(s.tabTitle, s)
-            if let pr = h?.pr, let n = pr.number { Text("PR #\(n)" + (pr.ci.map { " · CI \($0)" } ?? "")).font(.caption) }
-            if let dirty = h?.handoff?.dirty, !dirty.isEmpty { Text("\(dirty.count) dirty files").font(.caption) }
-            if s.state == .dead { Text("died · exit \(s.exitCode.map(String.init) ?? "?")").font(.caption).foregroundStyle(.red) }
-            HStack {
+        return card(isAttention: false, id: "inbox.finished.\(s.id)") {
+            title(s.tabTitle, s, indicator: Theme.indicator(for: s))
+            if let pr = h?.pr, let n = pr.number {
+                Text("PR #\(n)" + (pr.ci.map { " · CI \($0)" } ?? ""))
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.muted))
+            }
+            if let dirty = h?.handoff?.dirty, !dirty.isEmpty {
+                Text("\(dirty.count) dirty files")
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.muted))
+            }
+            if s.state == .dead {
+                Text("died · exit \(s.exitCode.map(String.init) ?? "?")")
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.danger))
+            }
+            HStack(spacing: Theme.Space.sm) {
                 Button("Review diff") { app.focus(s.id); app.showTab(.diff); app.toggleInbox() }
                 Button("Merge") { app.merge(s) }.disabled(h?.pr?.url == nil)
                 Button("Open session") { app.focus(s.id); app.toggleInbox() }
@@ -125,6 +217,7 @@ struct InboxView: View {
                 // (th-883ce9). Quiet, at the end: the affirmative act is on the sheet.
                 Button("Close…") { closing = s }.accessibilityIdentifier("inbox.close.\(s.id)")
             }
+            .buttonStyle(PresenceSecondaryButtonStyle())
             if let r = app.closeRefusals[s.id] { refusal(s, r) }
         }
         .task { await app.loadHandoff(for: s.id) }
@@ -134,42 +227,80 @@ struct InboxView: View {
     /// why in its words, and offer force — the one destructive path, and only
     /// after the reason was read. Amber is for "needs you"; this is not that.
     private func refusal(_ s: Session, _ r: CloseRefusal) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Not closed: \(r.message)").font(.caption).foregroundStyle(Color(Theme.ink)).accessibilityIdentifier("inbox.close.refusal.\(s.id)")
-            HStack {
-                Button("Force close") { app.forceClose(s) }.accessibilityIdentifier("inbox.close.force.\(s.id)")
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        return VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            Text("Not closed: \(r.message)")
+                .font(Theme.TextStyle.caption)
+                .foregroundStyle(Color(Theme.ink))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("inbox.close.refusal.\(s.id)")
+            HStack(spacing: Theme.Space.sm) {
+                Button("Force close") { app.forceClose(s) }
+                    .buttonStyle(PresenceDestructiveButtonStyle())
+                    .accessibilityIdentifier("inbox.close.force.\(s.id)")
                 Button("Keep it") { app.dismissCloseRefusal(s.id) }
+                    .buttonStyle(PresenceSecondaryButtonStyle())
             }
         }
-        .padding(.top, 2)
+        .padding(Theme.Space.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(Theme.dangerWash), in: shape)
+        .overlay(shape.strokeBorder(Color(Theme.danger).opacity(0.4), lineWidth: 1))
+        .padding(.top, Theme.Space.xxs)
     }
 
     private func fanOutCard(_ f: FanOut) -> some View {
         let cands = (store.fanOutCandidates[f.id] ?? []).compactMap { store.sessions[$0] }
         let done = cands.filter { $0.state == .done }.count
-        return card(accent: Theme.teal) {
-            Text("Fan-out: \(f.prompt.prefix(60))").font(.headline)
-            Text("\(done) of \(cands.count) candidates done").font(.caption)
-            HStack { Button("Compare") { app.showFanOut(existing: f.id) } }
+        return card(isAttention: false) {
+            Text("Fan-out: \(f.prompt.prefix(60))")
+                .font(Theme.TextStyle.cardTitle)
+                .foregroundStyle(Color(Theme.ink))
+            Text("\(done) of \(cands.count) candidates done")
+                .font(Theme.TextStyle.caption)
+                .foregroundStyle(Color(Theme.muted))
+            HStack {
+                Button("Compare") { app.showFanOut(existing: f.id) }
+                    .buttonStyle(PresenceSecondaryButtonStyle())
+            }
         }
     }
 
-    private func title(_ t: String, _ s: Session) -> some View {
-        HStack {
-            Text(t).font(.headline)
+    private func title(_ t: String, _ s: Session, indicator: Theme.Indicator) -> some View {
+        HStack(spacing: Theme.Space.sm) {
+            StateIndicator(kind: indicator)
+            Text(t)
+                .font(Theme.TextStyle.cardTitle)
+                .foregroundStyle(Color(Theme.ink))
             Spacer()
-            Text("\(s.pearlId ?? s.projectName) · \(Theme.relative(s.updatedAt))").font(.caption).foregroundStyle(Color(Theme.muted))
+            Text("\(s.pearlId ?? s.projectName) · \(Theme.relative(s.updatedAt))")
+                .font(Theme.TextStyle.caption)
+                .monospacedDigit()
+                .foregroundStyle(Color(Theme.muted))
         }
     }
 
-    private func card<C: View>(accent: NSColor, id: String? = nil, @ViewBuilder _ c: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) { c() }
+    private func card<C: View>(isAttention: Bool, id: String? = nil, @ViewBuilder _ c: () -> C) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+        return VStack(alignment: .leading, spacing: Theme.Space.md) { c() }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(id ?? "inbox.card")
-            .padding(12)
+            .padding(Theme.Space.lg)
+            .padding(.leading, isAttention ? Theme.Space.xxs : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(accent).opacity(0.5)))
+            .background {
+                ZStack {
+                    shape.fill(Color(Theme.surface))
+                    if isAttention { shape.fill(Color(Theme.amberWash)) }
+                }
+            }
+            .overlay(alignment: .leading) {
+                if isAttention {
+                    Rectangle().fill(Color(Theme.amber)).frame(width: 3)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color(isAttention ? Theme.amberBorder : Theme.border), lineWidth: 1))
             .controlSize(.small)
     }
 }
@@ -206,45 +337,93 @@ struct CloseSessionSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(plan.title).font(.headline)
-            Text("This finishes the session for good. It leaves the fleet; its scrollback stays until you quit.").font(.caption).foregroundStyle(Color(Theme.muted))
+        let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Text(plan.title)
+                    .font(Theme.TextStyle.panelTitle)
+                    .foregroundStyle(Color(Theme.ink))
+                Text("This finishes the session for good. It leaves the fleet; its scrollback stays until you quit.")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let w = plan.liveWarning {
-                Text(w).font(.caption).foregroundStyle(Color(Theme.amber)).accessibilityIdentifier("session.close.live")
+                Text(w)
+                    .font(Theme.TextStyle.caption.weight(.medium))
+                    .foregroundStyle(Color(Theme.danger))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Theme.Space.md)
+                    .padding(.vertical, Theme.Space.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(Theme.dangerWash), in: cardShape)
+                    .overlay(cardShape.strokeBorder(Color(Theme.danger).opacity(0.4), lineWidth: 1))
+                    .accessibilityIdentifier("session.close.live")
             }
-            if let label = plan.pearlLabel {
-                Toggle(isOn: $closePearl) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(label).font(Theme.mono(.body))
-                        if let t = plan.pearlDetail { Text(t).font(.caption).foregroundStyle(Color(Theme.muted)).lineLimit(2) }
+            VStack(alignment: .leading, spacing: Theme.Space.md) {
+                if let label = plan.pearlLabel {
+                    Toggle(isOn: $closePearl) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(label).font(Theme.mono(.callout)).foregroundStyle(Color(Theme.ink))
+                            if let t = plan.pearlDetail {
+                                Text(t).font(Theme.TextStyle.caption).foregroundStyle(Color(Theme.muted)).lineLimit(2)
+                            }
+                        }
                     }
-                }.accessibilityIdentifier("inbox.close.pearl")
-            } else if let note = plan.pearlNote {
-                Text(note).font(.caption).foregroundStyle(Color(Theme.faint))
-            }
-            if let label = plan.worktreeLabel {
-                Toggle(isOn: $removeWorktree) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(label).font(Theme.mono(.body))
-                        if let b = plan.branchLabel { Text(b).font(Theme.mono(.caption)).foregroundStyle(Color(Theme.muted)) }
-                    }
-                }.accessibilityIdentifier("inbox.close.worktree")
-                Text(plan.worktreeNote).font(.caption).foregroundStyle(Color(Theme.muted))
-                if let d = plan.dirtyLabel {
-                    Text(d).font(.caption).foregroundStyle(Color(Theme.ink)).accessibilityIdentifier("session.close.dirty")
+                    .toggleStyle(PresenceCheckboxToggleStyle())
+                    .accessibilityIdentifier("inbox.close.pearl")
+                } else if let note = plan.pearlNote {
+                    Text(note).font(Theme.TextStyle.caption).foregroundStyle(Color(Theme.faint))
                 }
-            } else {
-                Text(plan.worktreeNote).font(.caption).foregroundStyle(Color(Theme.faint))
+                if let label = plan.worktreeLabel {
+                    Toggle(isOn: $removeWorktree) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(label).font(Theme.mono(.callout)).foregroundStyle(Color(Theme.ink))
+                            if let b = plan.branchLabel {
+                                Text(b).font(Theme.mono(.caption)).foregroundStyle(Color(Theme.muted))
+                            }
+                        }
+                    }
+                    .toggleStyle(PresenceCheckboxToggleStyle())
+                    .accessibilityIdentifier("inbox.close.worktree")
+                    Text(plan.worktreeNote)
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let d = plan.dirtyLabel {
+                        Text(d)
+                            .font(Theme.TextStyle.caption.weight(.medium))
+                            .foregroundStyle(Color(Theme.ink))
+                            .accessibilityIdentifier("session.close.dirty")
+                    }
+                } else {
+                    Text(plan.worktreeNote)
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.faint))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            HStack {
+            .padding(Theme.Space.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(Theme.surface), in: cardShape)
+            .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
+
+            HStack(spacing: Theme.Space.sm) {
                 Spacer()
-                Button("Cancel") { close() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("inbox.close.cancel")
+                Button("Cancel") { close() }
+                    .buttonStyle(PresenceSecondaryButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("inbox.close.cancel")
                 Button(plan.confirmTitle) { confirm(closePearl, removeWorktree); close() }
-                    .keyboardShortcut(.defaultAction).accessibilityIdentifier("inbox.close.confirm")
+                    .buttonStyle(PresenceDestructiveButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("inbox.close.confirm")
             }
+            .padding(.top, Theme.Space.xxs)
         }
-        .padding(20)
-        .frame(width: 460)
+        .padding(Theme.Space.xl)
+        .frame(width: 480)
+        .background(Color(Theme.panelGround))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("inbox.close.sheet")
     }
@@ -264,20 +443,39 @@ struct CloseRefusedSheet: View {
     let keep: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Not closed · \(session.tabTitle)").font(.headline)
-            Text(refusal.message).font(Theme.mono(.caption)).textSelection(.enabled)
+        let boxShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            Text("Not closed · \(session.tabTitle)")
+                .font(Theme.TextStyle.panelTitle)
+                .foregroundStyle(Color(Theme.ink))
+            Text(refusal.message)
+                .font(Theme.mono(.caption))
+                .foregroundStyle(Color(Theme.ink))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(Theme.Space.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(Theme.dangerWash), in: boxShape)
+                .overlay(boxShape.strokeBorder(Color(Theme.danger).opacity(0.4), lineWidth: 1))
                 .accessibilityIdentifier("session.close.refusal")
             Text("Nothing was touched. Force removes the worktree and its branch anyway — the uncommitted work goes with it.")
-                .font(.caption).foregroundStyle(Color(Theme.muted))
-            HStack {
+                .font(Theme.TextStyle.caption)
+                .foregroundStyle(Color(Theme.muted))
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: Theme.Space.sm) {
                 Spacer()
-                Button("Keep it") { keep() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("session.close.keep")
-                Button("Force close") { force() }.accessibilityIdentifier("session.close.force")
+                Button("Keep it") { keep() }
+                    .buttonStyle(PresenceSecondaryButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("session.close.keep")
+                Button("Force close") { force() }
+                    .buttonStyle(PresenceDestructiveButtonStyle())
+                    .accessibilityIdentifier("session.close.force")
             }
         }
-        .padding(20)
-        .frame(width: 460)
+        .padding(Theme.Space.xl)
+        .frame(width: 480)
+        .background(Color(Theme.panelGround))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session.close.refused.sheet")
     }
@@ -286,8 +484,10 @@ struct CloseRefusedSheet: View {
 @MainActor
 final class InboxWindowController: NSWindowController {
     init(app: AppController) {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 560), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 580), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.title = "Inbox"
+        w.backgroundColor = Theme.ground
+        w.titlebarAppearsTransparent = true
         w.contentView = NSHostingView(rootView: InboxView(store: app.store, app: app))
         w.center()
         super.init(window: w)

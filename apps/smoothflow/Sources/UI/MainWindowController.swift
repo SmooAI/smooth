@@ -17,26 +17,47 @@ final class MainWindowController: NSWindowController {
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "SmoothFlow"
-        w.titlebarAppearsTransparent = false
+        w.backgroundColor = Theme.ground
+        w.titlebarAppearsTransparent = true
         w.setFrameAutosaveName("SmoothFlow.main")
         w.minSize = NSSize(width: 900, height: 500)
         super.init(window: w)
 
-        let sidebar = NSSplitViewItem(sidebarWithViewController: NSHostingController(rootView: FleetSidebar(store: app.store, app: app)))
-        sidebar.minimumThickness = 220
+        let sidebarHost = NSHostingController(rootView: FleetSidebar(store: app.store, app: app))
+        sidebarHost.sizingOptions = []
+        // Plain split item instead of `.sidebarWithViewController` so macOS vibrancy
+        // never tints the warm Presence rail with desktop wallpaper colours.
+        let sidebar = NSSplitViewItem(viewController: sidebarHost)
+        sidebar.minimumThickness = Theme.Chrome.sidebarMinWidth
+        sidebar.maximumThickness = 360
+        sidebar.holdingPriority = .defaultHigh
         sidebar.canCollapse = true
         let main = NSSplitViewItem(viewController: center)
         main.minimumThickness = 420
-        rail.pearl = NSHostingController(rootView: PearlRail(store: app.store, app: app))
+        let pearlHost = NSHostingController(rootView: PearlRail(store: app.store, app: app))
+        pearlHost.sizingOptions = []
+        rail.pearl = pearlHost
         rail.board = NSHostingController(rootView: BoardPanel(subject: rail.subject, store: app.board, actions: app.boardActions))
         let railItem = NSSplitViewItem(viewController: rail)
-        railItem.minimumThickness = 240
+        railItem.minimumThickness = Theme.Chrome.railMinWidth
+        railItem.holdingPriority = .defaultHigh
         railItem.canCollapse = true
+        splitVC.splitView.dividerStyle = .thin
         splitVC.addSplitViewItem(sidebar)
         splitVC.addSplitViewItem(main)
         splitVC.addSplitViewItem(railItem)
         w.contentViewController = splitVC
         if !w.setFrameUsingName("SmoothFlow.main") { w.setFrame(NSRect(x: 60, y: 120, width: 1320, height: 820), display: true) }
+        if let screen = w.screen ?? .main { w.setFrame(Self.fitted(w.frame, in: screen.visibleFrame), display: true) }
+    }
+
+    /// The window whole on the screen: a small display, or one that was unplugged,
+    /// must not leave the panel or the end of the list out of reach.
+    static func fitted(_ frame: NSRect, in screen: NSRect) -> NSRect {
+        let size = NSSize(width: min(frame.width, screen.width), height: min(frame.height, screen.height))
+        return NSRect(x: min(max(frame.minX, screen.minX), screen.maxX - size.width),
+                      y: min(max(frame.minY, screen.minY), screen.maxY - size.height),
+                      width: size.width, height: size.height)
     }
 
     @available(*, unavailable)
@@ -58,7 +79,7 @@ final class MainWindowController: NSWindowController {
         }
         guard shown != .home, shown != .new else { return }
         // A chat needs more room than a list of facts.
-        item.minimumThickness = shown == .session ? 240 : 340
+        item.minimumThickness = shown == .session ? Theme.Chrome.railMinWidth : Theme.Chrome.boardRailMinWidth
         item.isCollapsed = isRailOff
     }
     func toggleSidebar() { splitVC.splitViewItems.first?.animator().isCollapsed.toggle() }
@@ -70,7 +91,7 @@ final class RailViewController: NSViewController {
     var board: NSHostingController<BoardPanel>?
     let subject = BoardPanel.Subject()
 
-    override func loadView() { view = NSView() }
+    override func loadView() { view = ThemedView(fill: Theme.panelGround) }
 
     override func viewDidLoad() {
         super.viewDidLoad()

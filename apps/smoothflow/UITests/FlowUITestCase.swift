@@ -130,7 +130,9 @@ class FlowUITestCase: XCTestCase {
     /// `-surfaceLayout none` shadows the saved layout: every launch starts with
     /// one empty pane. Defaults written by an earlier test outlive its temp HOME
     /// on CI, so without this its splits come back in the next test.
-    static let launchArguments = ["-onboarded", "YES", "-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO", "-surfaceLayout", "none"]
+    /// Scroll bars stay on, as on a Mac with a mouse: they take room, which is
+    /// where a panel that never settles shows up.
+    static let launchArguments = ["-AppleShowScrollBars", "Always", "-onboarded", "YES", "-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO", "-surfaceLayout", "none"]
 
     func launchApp() throws {
         // XCUIApplication.launch() kills any running instance of the bundle id — that
@@ -189,6 +191,20 @@ class FlowUITestCase: XCTestCase {
     func settingsTab(_ title: String, in window: XCUIElement) -> XCUIElement {
         let candidates = [window.tabs[title], window.radioButtons[title], window.buttons[title]]
         return candidates.first(where: { $0.exists }) ?? window.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+    }
+
+    /// Click a session in the sidebar. On a small screen the list is longer than
+    /// the window, and a click below its end lands on what is under the list.
+    func clickSession(_ id: String) {
+        let row = app.staticTexts["sidebar.title.\(id)"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "no row for \(id); tree: \(dump())")
+        let list = app.scrollViews.containing(.any, identifier: "sidebar.title.\(id)").firstMatch
+        let area = list.frame
+        for _ in 0 ..< 20 where row.exists && row.frame.maxY > area.maxY - 8 {
+            app.windows["SmoothFlow"].coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: 100, dy: 200)).scroll(byDeltaX: 0, deltaY: -40)
+        }
+        row.click()
     }
 
     // MARK: waiting

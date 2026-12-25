@@ -21,7 +21,8 @@
 #              /exit [code]   SessionEnd hook, then exit (default 0)
 #              /crash [code]  exit without any hook (default 3)
 #              anything else  echoed back as `echo: <line>`
-#   screen   `fake-claude ready sid=<id> resume=<0|1>` so a test can prove a
+#   screen   `fake-claude ready sid=<id>`, then `resume=<0|1>` on its own line,
+#            where a narrow pane cannot break it. A test proves with it that a
 #            relaunch used `--resume`, then a `> ` prompt after every line.
 set -u
 
@@ -56,7 +57,7 @@ hook() {
 }
 
 hook SessionStart '{"source":"startup"}' >/dev/null
-printf 'fake-claude ready sid=%s resume=%s\n> ' "$sid" "$resume"
+printf 'fake-claude ready sid=%s\nresume=%s\n> ' "$sid" "$resume"
 
 while IFS= read -r line; do
     case "$line" in

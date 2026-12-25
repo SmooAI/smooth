@@ -74,5 +74,8 @@
     <true/>
     <key>SUScheduledCheckInterval</key>
     <integer>3600</integer>
+    <!-- Shown when macOS asks for local network access: the daemon announces itself to phones. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>So your iPhone can find this Mac and pair with SmoothFlow.</string>
 </dict>
 </plist>

@@ -17,6 +17,7 @@ struct BoardPanel: View {
             if let place = subject.place { page(place).id(place) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(Theme.panelGround))
         .overlay(alignment: .top) { NoticeBar(actions: actions) }
     }
 
@@ -39,7 +40,12 @@ struct BoardPanel: View {
     }
 
     private func gone(_ what: String) -> some View {
-        Text(what).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(24).frame(maxHeight: .infinity)
+        Text(what)
+            .font(Theme.TextStyle.callout)
+            .foregroundStyle(Color(Theme.muted))
+            .multilineTextAlignment(.center)
+            .padding(Theme.Space.xl)
+            .frame(maxHeight: .infinity)
     }
 }
 
@@ -53,21 +59,45 @@ private struct Tabs<Content: View>: View {
     var body: some View {
         // An agent has a task where a project has tasks.
         let shown = all.contains(picked) ? picked : picked == .task || picked == .tasks ? all[1] : .chat
-        HStack(spacing: 16) {
+        HStack(spacing: Theme.Space.lg) {
             ForEach(all, id: \.self) { tab in
-                Button { picked = tab } label: {
-                    Text(tab.rawValue).font(.callout).fontWeight(tab == shown ? .semibold : nil).foregroundStyle(tab == shown ? .primary : .secondary)
-                        .padding(.vertical, 6)
-                        .overlay(alignment: .bottom) { if tab == shown { Rectangle().fill(Color(Theme.teal)).frame(height: 2) } }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("panel.tab.\(tab.rawValue)").accessibilityAddTraits(tab == shown ? .isSelected : [])
+                PanelTabButton(title: tab.rawValue, isSelected: tab == shown) { picked = tab }
+                    .accessibilityIdentifier("panel.tab.\(tab.rawValue)")
+                    .accessibilityAddTraits(tab == shown ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading)
-        Divider()
+        .padding(.horizontal, Theme.Space.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        PresenceDivider()
         content(shown).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct PanelTabButton: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(isSelected ? Theme.TextStyle.label.weight(.semibold) : Theme.TextStyle.label)
+                .foregroundStyle(Color(isSelected || isHovered ? Theme.ink : Theme.muted))
+                .padding(.vertical, Theme.Space.sm)
+                .overlay(alignment: .bottom) {
+                    if isSelected {
+                        Capsule()
+                            .fill(Color(Theme.ink))
+                            .frame(height: 2)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(Theme.transition(reduceMotion: reduceMotion), value: isHovered)
     }
 }
 
@@ -75,11 +105,21 @@ private struct Tabs<Content: View>: View {
 private struct Page<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
-        ScrollView { LazyVStack(alignment: .leading, spacing: 12) { content }.padding(12).frame(maxWidth: .infinity, alignment: .leading) }
+        ScrollView {
+            // Not lazy, for the reason in FleetSidebar: these cards grow in place.
+            VStack(alignment: .leading, spacing: Theme.Space.md) { content }
+                .padding(Theme.Space.lg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
-private func none(_ text: String) -> some View { Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+private func none(_ text: String) -> some View {
+    Text(text)
+        .font(Theme.TextStyle.callout)
+        .foregroundStyle(Color(Theme.muted))
+        .fixedSize(horizontal: false, vertical: true)
+}
 
 struct ProjectPanel: View {
     let project: Project
@@ -91,12 +131,21 @@ struct ProjectPanel: View {
     var body: some View {
         let card = project.card
         let story = actions.store.stories.known[key]
-        VStack(alignment: .leading, spacing: 2) {
-            ProjectName(project: project, actions: actions)
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            HStack(alignment: .top, spacing: Theme.Space.sm) {
+                StateGlyph(project.needsYou ? .ask : project.isWorking ? .on : .quiet)
+                    .padding(.top, 4)
+                ProjectName(project: project, actions: actions)
+            }
             Text([card.references, project.repo, card.tasksDone, card.isDone ? "finished" : lead.map { "led by \($0)" } ?? "nobody is on it"].joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                .font(Theme.TextStyle.caption)
+                .foregroundStyle(Color(Theme.muted))
+                .textSelection(.enabled)
         }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Theme.Space.lg)
+        .padding(.top, Theme.Space.lg)
+        .padding(.bottom, Theme.Space.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task { await actions.store.follow(key) }
         Tabs(all: [.chat, .tasks, .team, .docs, .changes]) { tab in
             switch tab {
@@ -118,7 +167,7 @@ struct ProjectPanel: View {
                 if story == nil, let problem = actions.store.stories.problem { none(problem) }
                 ForEach(board.asks.filter { $0.project?.id == project.card.id }) { QuestionCard(ask: $0, actions: actions, reread: [key]) }
             }
-            Divider()
+            PresenceDivider()
             Composer(crew: project.crew, actions: actions, draftId: "to:\(project.card.id)", start: "Tell a new leader how to go on", own: story?.team?.lead.runsOn,
                      send: { to, said in
                          await actions.act("send", BoardStore.SendBody(root: project.root, to: to, body: said, about: project.card.id), then: [key]) != nil
@@ -126,7 +175,7 @@ struct ProjectPanel: View {
                      begin: { said, on in
                          await actions.act("start", BoardStore.StartBody(root: project.root, id: project.card.id, said: said, on: on), then: [key]) != nil
                      })
-                     .padding(12)
+                     .padding(Theme.Space.md)
         }
     }
 }
@@ -141,13 +190,29 @@ private struct ProjectName: View {
     var body: some View {
         if typed == nil {
             Button { typed = project.title } label: {
-                Text(project.title).font(.headline).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Text(project.title)
+                    .font(Theme.TextStyle.panelTitle)
+                    .foregroundStyle(Color(Theme.ink))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(.plain).help("Rename").accessibilityIdentifier("panel.name")
+            .buttonStyle(.plain)
+            .help("Rename")
+            .accessibilityIdentifier("panel.name")
         } else {
+            let shape = RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
             TextField("Name of the project", text: Binding { typed ?? "" } set: { typed = $0 })
-                .font(.headline).focused($isTyping).onAppear { isTyping = true }
-                .onSubmit(save).onExitCommand { typed = nil }
+                .textFieldStyle(.plain)
+                .font(Theme.TextStyle.panelTitle)
+                .foregroundStyle(Color(Theme.ink))
+                .padding(.horizontal, Theme.Space.sm)
+                .padding(.vertical, Theme.Space.xxs)
+                .background(Color(Theme.fieldGround), in: shape)
+                .overlay(shape.strokeBorder(Color(Theme.borderFocused), lineWidth: 1))
+                .focused($isTyping)
+                .onAppear { isTyping = true }
+                .onSubmit(save)
+                .onExitCommand { typed = nil }
                 .onChange(of: isTyping) { _, now in if !now { typed = nil } }
                 .accessibilityIdentifier("panel.name.field")
         }
@@ -174,17 +239,32 @@ struct AgentPanel: View {
         let story = said.flatMap { actions.store.stories.known[$0] }
         let done = work.flatMap { actions.store.stories.known[$0] }
         let leads = board.projects.first { $0.card.id == job.card?.id && $0.root == job.root }
-        VStack(alignment: .leading, spacing: 2) {
-            Text(who.name).font(.headline).accessibilityIdentifier("panel.name")
-            HStack(spacing: 4) {
-                Text("\(who.harnessName) · \(who.doing)" + (job.project == nil ? "" : leads == nil ? " · on" : " · leads")).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            HStack(spacing: Theme.Space.sm) {
+                StateGlyph(who)
+                Text(who.name)
+                    .font(Theme.TextStyle.panelTitle)
+                    .foregroundStyle(Color(Theme.ink))
+                    .accessibilityIdentifier("panel.name")
+            }
+            HStack(spacing: Theme.Space.xxs) {
+                Text("\(who.harnessName) · \(who.doing)" + (job.project == nil ? "" : leads == nil ? " · on" : " · leads"))
+                    .foregroundStyle(Color(who.needsYou ? Theme.amber : Theme.muted))
                 if let p = job.project, let root = job.root {
-                    Button(WorkName.of(p.title)) { actions.open(.project(root: root, id: p.id)) }.buttonStyle(.plain).foregroundStyle(Color(Theme.teal)).lineLimit(1)
+                    Button(WorkName.of(p.title)) { actions.open(.project(root: root, id: p.id)) }
+                        .buttonStyle(.plain)
+                        .font(Theme.TextStyle.caption.weight(.medium))
+                        .foregroundStyle(Color(Theme.ink))
+                        .underline()
+                        .lineLimit(1)
                 }
             }
-            .font(.caption)
+            .font(Theme.TextStyle.caption)
         }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Theme.Space.lg)
+        .padding(.top, Theme.Space.lg)
+        .padding(.bottom, Theme.Space.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: said) { await actions.store.follow(said) }
         .task(id: work) { await actions.store.follow(work) }
         Tabs(all: [.chat, leads == nil ? .task : .tasks, .docs, .changes]) { tab in
@@ -205,12 +285,12 @@ struct AgentPanel: View {
                 if !job.who.summary.isEmpty { none(job.who.summary) }
                 if job.who.needsYou { QuestionCard(ask: job, actions: actions, reread: [said, work]) }
             }
-            Divider()
+            PresenceDivider()
             Composer(crew: [job.who], actions: actions, draftId: "to:\(job.who.name)") { to, text in
                 guard let root else { return false }
                 return await actions.act("send", BoardStore.SendBody(root: root, to: to, body: text, about: job.card?.id), then: [said, work]) != nil
             }
-            .padding(12)
+            .padding(Theme.Space.md)
         }
     }
 
@@ -219,15 +299,23 @@ struct AgentPanel: View {
     private func task(_ story: Story?) -> some View {
         if let card = job.card {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(WorkName.of(card.title)).font(.headline).fixedSize(horizontal: false, vertical: true)
-                    Text(card.references).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text(WorkName.of(card.title))
+                        .font(Theme.TextStyle.cardTitle)
+                        .foregroundStyle(Color(Theme.ink))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(card.references)
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.muted))
+                        .textSelection(.enabled)
                 }
-                .padding([.horizontal, .top], 12)
+                .padding(.horizontal, Theme.Space.lg)
+                .padding(.vertical, Theme.Space.md)
+                PresenceDivider()
                 StoryLog(about: story?.about ?? "", lines: story?.events) {}
             }
         } else {
-            none("It has no task on the board right now.").padding(12)
+            none("It has no task on the board right now.").padding(Theme.Space.lg)
         }
     }
 }
@@ -263,15 +351,31 @@ struct TasksPage: View {
             if story == nil { none(actions.store.stories.problem ?? "Reading…") }
             if story != nil, rows.isEmpty { none("No tasks yet. The agent that leads the project makes them.") }
             ForEach(rows) { r in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                let isAsking = r.state == .ask
+                HStack(alignment: .top, spacing: Theme.Space.sm) {
                     StateGlyph(r.state)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(WorkName.of(r.task.title)).strikethrough(r.task.isDone).foregroundStyle(r.task.isDone ? .secondary : .primary)
-                            .fixedSize(horizontal: false, vertical: true).help("\(r.task.title) · \(r.id)")
+                        .padding(.top, 3)
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        Text(WorkName.of(r.task.title))
+                            .font(Theme.TextStyle.body.weight(r.task.isDone ? .regular : .medium))
+                            .strikethrough(r.task.isDone)
+                            .foregroundStyle(Color(r.task.isDone ? Theme.muted : Theme.ink))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .help("\(r.task.title) · \(r.id)")
                         note(r)
                         if r.state == .quiet, let card = r.card, card.waitsFor.isEmpty { starter(r) }
                     }
                 }
+                .padding(Theme.Space.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    ZStack {
+                        shape.fill(Color(Theme.surface))
+                        if isAsking { shape.fill(Color(Theme.amberWash)) }
+                    }
+                }
+                .overlay(shape.strokeBorder(Color(isAsking ? Theme.amberBorder : Theme.border), lineWidth: 1))
             }
         }
     }
@@ -279,13 +383,20 @@ struct TasksPage: View {
     @ViewBuilder
     private func note(_ r: Row) -> some View {
         if let who = r.who, !r.task.isDone {
-            HStack(spacing: 4) {
-                Button(who.name) { actions.open(.agent(who.name)) }.buttonStyle(.plain).foregroundStyle(Color(Theme.teal))
-                Text("on \(who.harnessName)" + (who.needsYou ? " · waiting for you" : who.summary.isEmpty ? "" : " · \(who.summary)")).foregroundStyle(.secondary)
+            HStack(spacing: Theme.Space.xxs) {
+                Button(who.name) { actions.open(.agent(who.name)) }
+                    .buttonStyle(.plain)
+                    .font(Theme.TextStyle.caption.weight(.medium))
+                    .foregroundStyle(Color(Theme.ink))
+                    .underline()
+                Text("on \(who.harnessName)" + (who.needsYou ? " · waiting for you" : who.summary.isEmpty ? "" : " · \(who.summary)"))
+                    .foregroundStyle(Color(who.needsYou ? Theme.amber : Theme.muted))
             }
-            .font(.caption)
+            .font(Theme.TextStyle.caption)
         } else {
-            Text(r.task.isDone ? "Done" : r.card?.waitsFor.isEmpty == false ? "Waits for another task" : "Nobody is on it").font(.caption).foregroundStyle(.secondary)
+            Text(r.task.isDone ? "Done" : r.card?.waitsFor.isEmpty == false ? "Waits for another task" : "Nobody is on it")
+                .font(Theme.TextStyle.caption)
+                .foregroundStyle(Color(Theme.faint))
         }
     }
 
@@ -296,8 +407,12 @@ struct TasksPage: View {
                 let key = Stories.Key(root: project.root, id: project.card.id)
                 return await actions.act("start", BoardStore.StartBody(root: project.root, id: r.id, said: said, on: on), then: [key]) != nil
             })
+            .padding(.top, Theme.Space.xxs)
         } else {
-            Button("Put an agent on it") { starting = r.id }.controlSize(.small)
+            Button("Put an agent on it") { starting = r.id }
+                .buttonStyle(PresenceSecondaryButtonStyle())
+                .controlSize(.small)
+                .padding(.top, Theme.Space.xxs)
         }
     }
 }
@@ -311,13 +426,29 @@ private struct DocsPage: View {
             let docs = story?.docs ?? []
             if docs.isEmpty { none(story == nil ? "Reading…" : "Plans and notes the agents share show up here.") }
             ForEach(docs) { d in
+                let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 // One document is open, several are a list to pick from.
                 let isOpen = Binding { (docs.count == 1) != toggled.contains(d.id) } set: { _ in toggled.formSymmetricDifference([d.id]) }
                 DisclosureGroup(isExpanded: isOpen) {
-                    Prose(d.content).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+                    PresenceDivider()
+                        .padding(.top, Theme.Space.sm)
+                    Prose(d.content)
+                        .padding(.top, Theme.Space.sm)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } label: {
-                    HStack { Text(d.name).fontWeight(.medium); Text(d.by).font(.caption).foregroundStyle(.secondary) }
+                    HStack(spacing: Theme.Space.sm) {
+                        Text(d.name)
+                            .font(Theme.TextStyle.cardTitle)
+                            .foregroundStyle(Color(Theme.ink))
+                        Spacer()
+                        Text(d.by)
+                            .font(Theme.TextStyle.micro)
+                            .foregroundStyle(Color(Theme.muted))
+                    }
                 }
+                .padding(Theme.Space.md)
+                .background(Color(Theme.surface), in: shape)
+                .overlay(shape.strokeBorder(Color(Theme.border), lineWidth: 1))
             }
         }
     }
@@ -331,16 +462,38 @@ private struct ChangesPage: View {
             let changes = story?.changes ?? []
             if changes.isEmpty { none(story == nil ? "Reading…" : "Files changed on the branch for this work show up here.") }
             ForEach(changes) { c in
-                Text(c.branch).font(Theme.mono(.callout)).bold().textSelection(.enabled)
-                ForEach(c.files, id: \.path) { f in
-                    HStack(spacing: 8) {
-                        Text(f.path).lineLimit(1).truncationMode(.head).help(f.path)
-                        Spacer(minLength: 4)
-                        Text("+\(f.added)").foregroundStyle(.green)
-                        Text("−\(f.removed)").foregroundStyle(.red)
+                let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Text(c.branch)
+                        .font(Theme.mono(.callout).weight(.semibold))
+                        .foregroundStyle(Color(Theme.ink))
+                        .textSelection(.enabled)
+                    PresenceDivider()
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        ForEach(c.files, id: \.path) { f in
+                            HStack(spacing: Theme.Space.sm) {
+                                Text(f.path)
+                                    .foregroundStyle(Color(Theme.muted))
+                                    .lineLimit(1)
+                                    .truncationMode(.head)
+                                    .help(f.path)
+                                Spacer(minLength: Theme.Space.xs)
+                                Text("+\(f.added)")
+                                    .foregroundStyle(Color(Theme.added))
+                                    .monospacedDigit()
+                                Text("−\(f.removed)")
+                                    .foregroundStyle(Color(Theme.danger))
+                                    .monospacedDigit()
+                            }
+                            .font(Theme.mono(.caption))
+                            .textSelection(.enabled)
+                        }
                     }
-                    .font(Theme.mono(.caption)).textSelection(.enabled)
                 }
+                .padding(Theme.Space.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(Theme.surface), in: shape)
+                .overlay(shape.strokeBorder(Color(Theme.border), lineWidth: 1))
             }
         }
     }

@@ -98,6 +98,27 @@ enum TerminalFont {
         return keys
     }
 
+    /// Whether the user's own config picks colours. Then all of them are
+    /// theirs: half a theme of each would be unreadable.
+    static func userPicksColors(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        userConfigURLs(home: home).contains { (try? String(contentsOf: $0, encoding: .utf8)).map(picksColors) ?? false }
+    }
+
+    static func picksColors(in text: String) -> Bool {
+        let colors: Set<String> = ["theme", "background", "foreground", "palette"]
+        return text.split(whereSeparator: \.isNewline).contains { raw in
+            let parts = raw.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            return parts.count == 2 && colors.contains(parts[0]) && !parts[1].isEmpty
+        }
+    }
+
+    /// The app's own colours as ghostty config lines.
+    static func colorOverrides(_ p: Theme.TerminalPalette) -> String {
+        let named = [("background", p.background), ("foreground", p.foreground), ("cursor-color", p.cursor), ("cursor-text", p.cursorText),
+                     ("selection-background", p.selectionBackground), ("selection-foreground", p.selectionForeground)]
+        return (named.map { "\($0) = \($1)" } + p.palette.enumerated().map { "palette = \($0.offset)=\($0.element)" }).joined(separator: "\n") + "\n"
+    }
+
     /// Pure: the `font-*` keys assigned in one Ghostty config text. Comments
     /// and blank values are ignored (`font-family =` alone is Ghostty's "reset
     /// the list", not a choice).

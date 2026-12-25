@@ -91,7 +91,7 @@ final class PaneTreeView: NSView, NSSplitViewDelegate {
             p.removeFromSuperview()
             return p
         case let .split(horizontal, a, b, _):
-            let sv = NSSplitView()
+            let sv = PresenceSplitView()
             sv.isVertical = horizontal
             sv.dividerStyle = .thin
             sv.delegate = self
@@ -130,4 +130,9 @@ final class PaneTreeView: NSView, NSSplitViewDelegate {
         node = node?.settingFraction(fraction, between: pair.first, and: pair.second)
         onFractionChanged?(fraction, pair.first, pair.second)
     }
+}
+
+/// Split view whose thin divider uses warm `Theme.border` instead of hard black.
+private final class PresenceSplitView: NSSplitView {
+    override var dividerColor: NSColor { Theme.border }
 }

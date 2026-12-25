@@ -127,39 +127,47 @@ enum DiffLayout {
     }
 }
 
-/// Catppuccin Mocha, for the engine's token kinds (by legend name).
+/// Presence-harmonized diff palette (warm Mocha dark, warm alabaster Latte light).
 enum DiffPalette {
     static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: a)
     }
 
-    static let base = hex(0x1e1e2e)
-    static let mantle = hex(0x181825)
-    static let crust = hex(0x11111b)
-    static let surface0 = hex(0x313244)
-    static let surface1 = hex(0x45475a)
-    static let overlay0 = hex(0x6c7086)
-    static let overlay2 = hex(0x9399b2)
-    static let subtext = hex(0xa6adc8)
-    static let text = hex(0xcdd6f4)
-    static let green = hex(0xa6e3a1)
-    static let red = hex(0xf38ba8)
-    static let mauve = hex(0xcba6f7)
-    static let peach = hex(0xfab387)
-    static let yellow = hex(0xf9e2af)
-    static let blue = hex(0x89b4fa)
-    static let sky = hex(0x89dceb)
-    static let lavender = hex(0xb4befe)
-    static let pink = hex(0xf5c2e7)
-    static let rosewater = hex(0xf5e0dc)
-    static let teal = hex(0x94e2d5)
+    private static func dynamic(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return hex(isDark ? dark : light, isDark ? darkAlpha : lightAlpha)
+        }
+    }
 
-    static let addLine = hex(0xa6e3a1, 0.10)
-    static let delLine = hex(0xf38ba8, 0.10)
-    static let addWord = hex(0xa6e3a1, 0.32)
-    static let delWord = hex(0xf38ba8, 0.32)
-    static let cursor = hex(0x89b4fa, 0.16)
-    static let selected = hex(0x89b4fa, 0.10)
+    static let base = Theme.ground
+    static let mantle = Theme.sidebarGround
+    static let crust = dynamic(dark: 0x131110, light: 0xE7E2D8)
+    static let surface0 = Theme.surface
+    static let surface1 = Theme.surfaceElevated
+    static let overlay0 = Theme.faint
+    static let overlay2 = Theme.muted
+    static let subtext = Theme.muted
+    static let text = Theme.ink
+
+    static let green = dynamic(dark: 0x7FD69E, light: 0x1D7A4C)
+    static let red = dynamic(dark: 0xEE7F8E, light: 0xB83232)
+    static let mauve = dynamic(dark: 0xCBA6F7, light: 0x7C3AED)
+    static let peach = dynamic(dark: 0xF5AE7E, light: 0xB8561A)
+    static let yellow = dynamic(dark: 0xF3D998, light: 0x9A6008)
+    static let blue = dynamic(dark: 0x89B4FA, light: 0x2353B5)
+    static let sky = dynamic(dark: 0x83CFE0, light: 0x0D7A7E)
+    static let lavender = dynamic(dark: 0xB4BEFE, light: 0x4F46B5)
+    static let pink = dynamic(dark: 0xF2B5DF, light: 0xA83279)
+    static let rosewater = dynamic(dark: 0xF5DDD5, light: 0x9E4739)
+    static let teal = Theme.online
+
+    static let addLine = dynamic(dark: 0x52C17A, light: 0x1C8A4B, darkAlpha: 0.11, lightAlpha: 0.10)
+    static let delLine = dynamic(dark: 0xE05A5A, light: 0xC43434, darkAlpha: 0.11, lightAlpha: 0.09)
+    static let addWord = dynamic(dark: 0x52C17A, light: 0x1C8A4B, darkAlpha: 0.30, lightAlpha: 0.24)
+    static let delWord = dynamic(dark: 0xE05A5A, light: 0xC43434, darkAlpha: 0.30, lightAlpha: 0.22)
+    static let cursor = dynamic(dark: 0xF5EFE6, light: 0x1F1B18, darkAlpha: 0.08, lightAlpha: 0.065)
+    static let selected = dynamic(dark: 0xF5EFE6, light: 0x1F1B18, darkAlpha: 0.05, lightAlpha: 0.04)
 
     /// The color for a token kind name, nil for plain text.
     static func color(forToken name: String) -> NSColor? {

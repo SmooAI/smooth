@@ -34,18 +34,44 @@ struct HarnessFixLine: View {
     @State private var copied = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(fix).font(Theme.mono(.caption)).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+        HStack(spacing: Theme.Space.sm) {
+            Text(fix)
+                .font(Theme.mono(.caption))
+                .foregroundStyle(Color(Theme.ink))
+                .textSelection(.enabled)
+                .lineLimit(2)
+                .truncationMode(.middle)
+            Spacer(minLength: Theme.Space.xs)
             Button(copied ? "Copied" : "Copy") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(fix, forType: .string)
                 copied = true
             }
-            .buttonStyle(.link).font(.caption)
+            .buttonStyle(PresenceSecondaryButtonStyle())
+            .controlSize(.small)
             .accessibilityIdentifier("harness-fix-copy")
         }
+        .padding(.horizontal, Theme.Space.sm + 2)
+        .padding(.vertical, Theme.Space.xs)
+        .background(Color(Theme.fieldGround), in: shape)
+        .overlay(shape.strokeBorder(Color(Theme.border), lineWidth: 1))
         .accessibilityIdentifier("harness-fix")
         .onChange(of: fix) { _, _ in copied = false }
+    }
+}
+
+private struct SheetTextField: ViewModifier {
+    var focused: Bool
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        content
+            .textFieldStyle(.plain)
+            .foregroundStyle(Color(Theme.ink))
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.vertical, Theme.Space.sm)
+            .background(Color(Theme.fieldGround), in: shape)
+            .overlay(shape.strokeBorder(Color(focused ? Theme.borderFocused : Theme.borderStrong), lineWidth: 1))
     }
 }
 
@@ -68,13 +94,16 @@ struct DirectoryField: View {
     private var effective: String { chosen.isEmpty ? current : chosen }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Image(systemName: "folder").foregroundStyle(Color(Theme.muted))
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "folder")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+                    .frame(width: 16)
                 TextField(effective.isEmpty ? "Directory — type to search your repos" : DirectoryPicking.abbreviate(effective), text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Theme.mono(.body))
+                    .font(Theme.mono(.callout))
                     .focused($focused)
+                    .modifier(SheetTextField(focused: focused))
                     .onSubmit(pickHighlighted)
                     .onKeyPress(.downArrow) { highlighted = DirectoryPicking.moved(highlighted, by: 1, count: results.repos.count); return .handled }
                     .onKeyPress(.upArrow) { highlighted = DirectoryPicking.moved(highlighted, by: -1, count: results.repos.count); return .handled }
@@ -84,7 +113,9 @@ struct DirectoryField: View {
                         return .handled
                     }
                     .accessibilityIdentifier("newsession.directory")
-                Button("Browse…", action: browse).accessibilityIdentifier("newsession.directory.browse")
+                Button("Browse…", action: browse)
+                    .buttonStyle(PresenceSecondaryButtonStyle())
+                    .accessibilityIdentifier("newsession.directory.browse")
             }
             if focused || !query.isEmpty { matches }
         }
@@ -98,31 +129,52 @@ struct DirectoryField: View {
     }
 
     @ViewBuilder private var matches: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let boxShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        let rowShape = RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+        VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(results.repos.prefix(8).enumerated()), id: \.element.id) { i, repo in
                 Button { pick(repo.path) } label: {
-                    HStack(spacing: 8) {
-                        Text(repo.name).font(.body.weight(.medium))
-                        if let b = repo.branch { Text(b).font(Theme.mono(.caption)).foregroundStyle(Color(Theme.muted)) }
+                    HStack(spacing: Theme.Space.sm) {
+                        Text(repo.name)
+                            .font(Theme.TextStyle.body.weight(.medium))
+                            .foregroundStyle(Color(Theme.ink))
+                        if let b = repo.branch {
+                            Text(b)
+                                .font(Theme.mono(.caption))
+                                .foregroundStyle(Color(Theme.muted))
+                        }
                         Spacer()
-                        Text(repo.shortPath).font(Theme.mono(.caption)).foregroundStyle(Color(Theme.faint)).lineLimit(1).truncationMode(.head)
+                        Text(repo.shortPath)
+                            .font(Theme.mono(.caption))
+                            .foregroundStyle(Color(Theme.faint))
+                            .lineLimit(1)
+                            .truncationMode(.head)
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .padding(.horizontal, Theme.Space.sm)
+                    .padding(.vertical, Theme.Space.xs)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(i == highlighted ? Color.accentColor.opacity(0.18) : .clear))
+                    .background(i == highlighted ? Color(Theme.selection) : .clear, in: rowShape)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("newsession.directory.match.\(repo.name)")
             }
             if results.repos.isEmpty {
-                Text(emptyNote).font(.caption).foregroundStyle(Color(Theme.faint)).padding(.horizontal, 8).padding(.vertical, 4)
+                Text(emptyNote)
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.faint))
+                    .padding(.horizontal, Theme.Space.sm)
+                    .padding(.vertical, Theme.Space.xs)
             } else if results.scanning {
-                Text("indexing ~ — more may appear").font(.caption2).foregroundStyle(Color(Theme.faint)).padding(.horizontal, 8)
+                Text("indexing ~ — more may appear")
+                    .font(Theme.TextStyle.micro)
+                    .foregroundStyle(Color(Theme.faint))
+                    .padding(.horizontal, Theme.Space.sm)
             }
         }
-        .padding(4)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
+        .padding(Theme.Space.xs)
+        .background(Color(Theme.surface), in: boxShape)
+        .overlay(boxShape.strokeBorder(Color(Theme.border), lineWidth: 1))
     }
 
     private var emptyNote: String {
@@ -164,16 +216,23 @@ struct RemoteFields: View {
     @Binding var host: String
     @Binding var directory: String
     @State private var recent = RecentHosts.load()
+    @FocusState private var hostFocused: Bool
+    @FocusState private var dirFocused: Bool
 
     private var isRemote: Bool { !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Image(systemName: "network").foregroundStyle(Color(Theme.muted))
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "network")
+                    .font(Theme.TextStyle.callout)
+                    .foregroundStyle(Color(Theme.muted))
+                    .frame(width: 16)
                 TextField("SSH host (optional): a ~/.ssh/config alias or user@host", text: $host)
-                    .textFieldStyle(.roundedBorder)
+                    .font(Theme.TextStyle.body)
                     .autocorrectionDisabled()
+                    .focused($hostFocused)
+                    .modifier(SheetTextField(focused: hostFocused))
                     .accessibilityIdentifier("newsession.ssh.host")
                 if !recent.isEmpty {
                     Menu("Recent") {
@@ -184,14 +243,18 @@ struct RemoteFields: View {
             }
             if isRemote {
                 if let problem = RemoteTarget.problem(host) {
-                    Text(problem).font(.caption).foregroundStyle(Color(Theme.amber)).accessibilityIdentifier("newsession.ssh.problem")
+                    Text(problem)
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.danger))
+                        .accessibilityIdentifier("newsession.ssh.problem")
                 }
                 TextField("Directory on that machine (optional, ~ is its home)", text: $directory)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Theme.mono(.body))
+                    .font(Theme.mono(.callout))
+                    .focused($dirFocused)
+                    .modifier(SheetTextField(focused: dirFocused))
                     .accessibilityIdentifier("newsession.ssh.directory")
                 Text(RemoteTarget.survivalNote)
-                    .font(.caption)
+                    .font(Theme.TextStyle.caption)
                     .foregroundStyle(Color(Theme.muted))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("newsession.ssh.survival")
@@ -220,13 +283,17 @@ struct NewShellSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("New shell in directory").font(.title3.bold())
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            Text("New shell in directory")
+                .font(Theme.TextStyle.sectionTitle)
+                .foregroundStyle(Color(Theme.ink))
             if !isRemote { DirectoryField(app: app, chosen: $directory, current: current) { _ in } }
             RemoteFields(host: $sshHost, directory: $remoteDirectory)
-            HStack {
+            HStack(spacing: Theme.Space.sm) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(PresenceSecondaryButtonStyle())
+                    .keyboardShortcut(.cancelAction)
                 Button("Open Shell") {
                     if isRemote {
                         guard let target = RemoteTarget.from(host: sshHost, cwd: remoteDirectory) else { return }
@@ -239,13 +306,16 @@ struct NewShellSheet: View {
                     dismiss()
                     start(dir)
                 }
+                .buttonStyle(PresencePrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(isRemote && RemoteTarget.problem(sshHost) != nil)
                 .accessibilityIdentifier("newshell.start")
             }
+            .padding(.top, Theme.Space.xxs)
         }
-        .padding(20)
-        .frame(width: 520)
+        .padding(Theme.Space.xl)
+        .frame(width: 540)
+        .background(Color(Theme.panelGround))
     }
 }
 
@@ -265,6 +335,9 @@ struct NewSessionSheet: View {
     @State private var title = ""
     @State private var sshHost = ""
     @State private var remoteDirectory = ""
+    @FocusState private var promptFocused: Bool
+    @FocusState private var pearlFocused: Bool
+    @FocusState private var titleFocused: Bool
     var dismiss: () -> Void = {}
 
     private var selected: HarnessInfo? { app.store.harnesses.first { $0.name == kind } }
@@ -277,25 +350,36 @@ struct NewSessionSheet: View {
     private var context: InferredContext? { app.inferred }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("New session").font(.title3.bold())
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            Text("New session")
+                .font(Theme.TextStyle.sectionTitle)
+                .foregroundStyle(Color(Theme.ink))
             HarnessPicker(store: app.store, kind: $kind)
             if isRemote {
                 if selected?.stateSource == "native" {
-                    Text("\(selected?.displayName ?? kind) reports to a local daemon, so it can't run over SSH yet").font(.caption).foregroundStyle(Color(Theme.amber))
+                    Text("\(selected?.displayName ?? kind) reports to a local daemon, so it can't run over SSH yet")
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.muted))
                 } else if kind != "shell" {
                     Text("It must be installed on that machine. SmoothFlow reads its state from the screen, so there are no approval prompts in the Inbox.")
-                        .font(.caption).foregroundStyle(Color(Theme.muted))
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.muted))
                 }
             } else if let h = selected, !h.installed {
-                Text(h.reason ?? "not installed").font(.caption).foregroundStyle(Color(Theme.muted))
+                Text(h.reason ?? "not installed")
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.muted))
                 if let fix = h.health?.fix { HarnessFixLine(fix: fix) }
             } else if let h = selected, h.isDegraded, let health = h.health {
                 // th-51bf88: still startable, but say what will be missing and how to fix it.
-                Text(health.reason ?? "needs setup").font(.caption).foregroundStyle(Color(Theme.amber))
+                Text(health.reason ?? "needs setup")
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.muted))
                 if let fix = health.fix { HarnessFixLine(fix: fix) }
             } else if let h = selected, h.stateSource == "native" {
-                Text("native state — \(h.displayName) reports its own turns to the engine").font(.caption2).foregroundStyle(Color(Theme.faint))
+                Text("native state — \(h.displayName) reports its own turns to the engine")
+                    .font(Theme.TextStyle.micro)
+                    .foregroundStyle(Color(Theme.faint))
             }
             if !isRemote {
                 DirectoryField(app: app, chosen: $directory, current: context?.worktree ?? "") { path in
@@ -304,45 +388,78 @@ struct NewSessionSheet: View {
                 inferredContext
             }
             RemoteFields(host: $sshHost, directory: $remoteDirectory)
-            TextField("Prompt (optional)", text: $prompt, axis: .vertical).lineLimit(3...6)
+            TextField("Prompt (optional)", text: $prompt, axis: .vertical)
+                .font(Theme.TextStyle.body)
+                .lineLimit(3...6)
+                .focused($promptFocused)
+                .modifier(SheetTextField(focused: promptFocused))
             DisclosureGroup("Override context", isExpanded: $showOverrides) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
                     if !isRemote {
-                        TextField("Pearl id (th-xxxxxx) — with no worktree, the engine creates one", text: $pearlId).font(Theme.mono(.body))
+                        TextField("Pearl id (th-xxxxxx) — with no worktree, the engine creates one", text: $pearlId)
+                            .font(Theme.mono(.callout))
+                            .focused($pearlFocused)
+                            .modifier(SheetTextField(focused: pearlFocused))
                     }
                     TextField("Title", text: $title)
-                }.padding(.top, 6)
+                        .font(Theme.TextStyle.body)
+                        .focused($titleFocused)
+                        .modifier(SheetTextField(focused: titleFocused))
+                }
+                .padding(.top, Theme.Space.sm)
             }
-            .font(.caption)
-            HStack {
+            .font(Theme.TextStyle.label)
+            .foregroundStyle(Color(Theme.muted))
+            HStack(spacing: Theme.Space.sm) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Start") { start() }.keyboardShortcut(.defaultAction).disabled(!launchable)
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(PresenceSecondaryButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                Button("Start") { start() }
+                    .buttonStyle(PresencePrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!launchable)
             }
+            .padding(.top, Theme.Space.xxs)
         }
-        .padding(20)
-        .frame(width: 520)
+        .padding(Theme.Space.xl)
+        .frame(width: 540)
+        .background(Color(Theme.panelGround))
         .onAppear { if kind.isEmpty { kind = HarnessPicker.defaultKind(app.store) } }
         .task { await app.loadInference(cwd: app.inferSeedCwd) }
     }
 
     /// What the session will inherit if you just press Start.
     @ViewBuilder private var inferredContext: some View {
+        let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         if let c = context {
             VStack(alignment: .leading, spacing: 2) {
-                Text(c.title).font(.body.weight(.medium)).lineLimit(1)
-                Text(c.summary).font(Theme.mono(.caption)).foregroundStyle(Color(Theme.muted)).lineLimit(2)
+                Text(c.title)
+                    .font(Theme.TextStyle.body.weight(.medium))
+                    .foregroundStyle(Color(Theme.ink))
+                    .lineLimit(1)
+                Text(c.summary)
+                    .font(Theme.mono(.caption))
+                    .foregroundStyle(Color(Theme.muted))
+                    .lineLimit(2)
                 if !c.isGit {
-                    Text("not a git worktree — no pearl, no branch").font(.caption2).foregroundStyle(Color(Theme.faint))
+                    Text("not a git worktree — no pearl, no branch")
+                        .font(Theme.TextStyle.micro)
+                        .foregroundStyle(Color(Theme.faint))
                 } else if c.pearlId == nil {
-                    Text("no pearl here — starting anyway is fine").font(.caption2).foregroundStyle(Color(Theme.faint))
+                    Text("no pearl here — starting anyway is fine")
+                        .font(Theme.TextStyle.micro)
+                        .foregroundStyle(Color(Theme.faint))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(8)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
+            .padding(Theme.Space.md)
+            .background(Color(Theme.surface), in: cardShape)
+            .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
         } else {
-            Text("reading the context…").font(.caption).foregroundStyle(Color(Theme.faint))
+            Text("reading the context…")
+                .font(Theme.TextStyle.caption)
+                .foregroundStyle(Color(Theme.faint))
         }
     }
 
@@ -377,6 +494,8 @@ struct FanOutSheet: View {
     @State private var prompt = ""
     @State private var pearlId = ""
     @State private var candidates: [FanOutCandidate] = []
+    @FocusState private var pearlFocused: Bool
+    @FocusState private var promptFocused: Bool
     var dismiss: () -> Void = {}
 
     /// One candidate per visible, installed harness — the engine's list, in
@@ -396,41 +515,81 @@ struct FanOutSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Fan out · one prompt, N worktrees, pick the winner").font(.title3.bold())
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            Text("Fan out · one prompt, N worktrees, pick the winner")
+                .font(Theme.TextStyle.sectionTitle)
+                .foregroundStyle(Color(Theme.ink))
             if let f = existingId.flatMap({ store.fanOuts[$0] }) {
                 compare(f)
             } else {
                 compose
             }
         }
-        .padding(20)
+        .padding(Theme.Space.xl)
         .frame(width: 720)
+        .background(Color(Theme.panelGround))
         .onAppear { if candidates.isEmpty { candidates = Self.defaultCandidates(store.harnesses) } }
     }
 
     private var compose: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TextField("Pearl id", text: $pearlId).font(Theme.mono(.body))
-            TextField("Prompt", text: $prompt, axis: .vertical).lineLimit(3...8)
-            Text("CANDIDATES").font(.caption).foregroundStyle(Color(Theme.muted))
+        let fieldShape = RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+        return VStack(alignment: .leading, spacing: Theme.Space.md) {
+            TextField("Pearl id", text: $pearlId)
+                .font(Theme.mono(.callout))
+                .focused($pearlFocused)
+                .modifier(SheetTextField(focused: pearlFocused))
+            TextField("Prompt", text: $prompt, axis: .vertical)
+                .font(Theme.TextStyle.body)
+                .lineLimit(3...8)
+                .focused($promptFocused)
+                .modifier(SheetTextField(focused: promptFocused))
+            Text("CANDIDATES")
+                .font(Theme.TextStyle.sectionHeader)
+                .tracking(0.7)
+                .foregroundStyle(Color(Theme.faint))
+                .padding(.top, Theme.Space.xxs)
             ForEach(candidates.indices, id: \.self) { i in
-                HStack {
-                    HarnessPicker(store: store, kind: $candidates[i].kind, includeShell: false).labelsHidden().frame(width: 150)
-                    TextField("model", text: Binding(get: { candidates[i].model ?? "" }, set: { candidates[i].model = $0.nilIfEmpty })).frame(width: 140)
+                HStack(spacing: Theme.Space.sm) {
+                    HarnessPicker(store: store, kind: $candidates[i].kind, includeShell: false)
+                        .labelsHidden()
+                        .frame(width: 150)
+                    TextField("model", text: Binding(get: { candidates[i].model ?? "" }, set: { candidates[i].model = $0.nilIfEmpty }))
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(Color(Theme.ink))
+                        .padding(.horizontal, Theme.Space.sm)
+                        .padding(.vertical, Theme.Space.xs)
+                        .background(Color(Theme.fieldGround), in: fieldShape)
+                        .overlay(fieldShape.strokeBorder(Color(Theme.borderStrong), lineWidth: 1))
+                        .frame(width: 140)
                     TextField("label", text: $candidates[i].label)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(Color(Theme.ink))
+                        .padding(.horizontal, Theme.Space.sm)
+                        .padding(.vertical, Theme.Space.xs)
+                        .background(Color(Theme.fieldGround), in: fieldShape)
+                        .overlay(fieldShape.strokeBorder(Color(Theme.borderStrong), lineWidth: 1))
                     Button("−") { candidates.remove(at: i) }
-                }.font(Theme.mono(.body))
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                        .controlSize(.small)
+                }
+                .font(Theme.mono(.callout))
             }
             Button("+ add") {
                 let k = HarnessPicker.defaultKind(store, includeShell: false)
                 candidates.append(FanOutCandidate(kind: k, model: nil, label: k))
             }
-            Text("one child pearl each · stale-base guard is the engine's").font(.caption2).foregroundStyle(Color(Theme.faint))
-            HStack {
+            .buttonStyle(PresenceSecondaryButtonStyle())
+            .controlSize(.small)
+            Text("one child pearl each · stale-base guard is the engine's")
+                .font(Theme.TextStyle.micro)
+                .foregroundStyle(Color(Theme.faint))
+            HStack(spacing: Theme.Space.sm) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(PresenceSecondaryButtonStyle())
+                    .keyboardShortcut(.cancelAction)
                 Button("Fan out") { app.fanoutNew(prompt: prompt, pearlId: pearlId.nilIfEmpty, candidates: candidates); dismiss() }
+                    .buttonStyle(PresencePrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)
                     .disabled(prompt.isEmpty || candidates.isEmpty || candidates.contains { c in store.harnesses.first { $0.name == c.kind }?.installed != true })
             }
@@ -439,31 +598,62 @@ struct FanOutSheet: View {
 
     private func compare(_ f: FanOut) -> some View {
         let cands = (store.fanOutCandidates[f.id] ?? []).compactMap { store.sessions[$0] }
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(f.prompt).font(.body)
-            if let b = f.baseCommit { Text("base: \(b)").font(Theme.mono(.caption)).foregroundStyle(Color(Theme.muted)) }
-            HStack(alignment: .top, spacing: 12) {
+        let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+        return VStack(alignment: .leading, spacing: Theme.Space.md) {
+            Text(f.prompt)
+                .font(Theme.TextStyle.body)
+                .foregroundStyle(Color(Theme.ink))
+            if let b = f.baseCommit {
+                Text("base: \(b)")
+                    .font(Theme.mono(.caption))
+                    .foregroundStyle(Color(Theme.muted))
+            }
+            HStack(alignment: .top, spacing: Theme.Space.md) {
                 ForEach(Array(cands.enumerated()), id: \.element.id) { i, s in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack { StateDot(session: s); Text("\(Character(UnicodeScalar(65 + i)!)) · \(s.title)").font(.headline) }
-                        Text(Theme.stateLabel(s) + " · " + Theme.relative(s.updatedAt)).font(.caption)
-                        Text(s.worktree).font(Theme.mono(.caption)).foregroundStyle(Color(Theme.muted)).lineLimit(1)
-                        if let d = app.handoffs[s.id]?.handoff?.dirty { Text("\(d.count) files").font(.caption) }
-                        HStack {
+                    VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                        HStack(spacing: Theme.Space.xs) {
+                            StateDot(session: s)
+                            Text("\(Character(UnicodeScalar(65 + i)!)) · \(s.title)")
+                                .font(Theme.TextStyle.cardTitle)
+                                .foregroundStyle(Color(Theme.ink))
+                        }
+                        Text(Theme.stateLabel(s) + " · " + Theme.relative(s.updatedAt))
+                            .font(Theme.TextStyle.caption)
+                            .foregroundStyle(Color(Theme.muted))
+                        Text(s.worktree)
+                            .font(Theme.mono(.caption))
+                            .foregroundStyle(Color(Theme.faint))
+                            .lineLimit(1)
+                        if let d = app.handoffs[s.id]?.handoff?.dirty {
+                            Text("\(d.count) files")
+                                .font(Theme.TextStyle.caption)
+                                .foregroundStyle(Color(Theme.muted))
+                        }
+                        HStack(spacing: Theme.Space.sm) {
                             Button("Pick winner") { app.fanoutPick(fanOutId: f.id, winner: s.id); dismiss() }
+                                .buttonStyle(PresencePrimaryButtonStyle())
                                 .disabled(s.state != .done || f.winnerSessionId != nil)
                             Button("Open") { app.focus(s.id); dismiss() }
-                        }.controlSize(.small)
+                                .buttonStyle(PresenceSecondaryButtonStyle())
+                        }
+                        .controlSize(.small)
                     }
-                    .padding(10)
+                    .padding(Theme.Space.md)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.controlBackgroundColor)))
+                    .background(Color(Theme.surface), in: cardShape)
+                    .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
                     .task { await app.loadHandoff(for: s.id) }
                 }
             }
             Text("Pick winner → th worktree merge · the losers' worktrees and child pearls are GC'd, transcripts kept.")
-                .font(.caption2).foregroundStyle(Color(Theme.faint))
-            HStack { Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
+                .font(Theme.TextStyle.micro)
+                .foregroundStyle(Color(Theme.faint))
+            HStack {
+                Spacer()
+                Button("Close") { dismiss() }
+                    .buttonStyle(PresenceSecondaryButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
         }
     }
 }

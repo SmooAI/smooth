@@ -864,3 +864,13 @@ remove_worktree, force}` (and `POST /api/flow/sessions/{id}/close`,
   hung in `waitUntilExit()` on a child that did not exit on TERM. Quit is now
   bounded (supervisor TERM→KILL escalation + app-side backstop, see
   [Quit](#quit-th-6198bf)) and pinned by `QuitUITests`.
+
+## Notifications
+
+`AttentionNotifier` turns a session's attention into a notification, and `BoardNotification` does the same for what changes on the board: an agent that starts to wait, a new question from one that already waited, and a project that got finished. The first board after the start only sets the stage, because what it says is on screen already.
+
+- An agent's question carries an answer field. The answer goes out as `POST /api/board/send`, like the one in the app; when that fails, a second notification says so and the text is kept in the app's answer field.
+- A permission request of a project's agent can only be opened, because it has to be answered in the terminal.
+- An agent without a terminal here may be a SmoothFlow session. While a session waits, its permission request isn't told a second time.
+- A notification goes away by itself once the agent no longer waits.
+- Settings ▸ Attention switches each kind off, for sessions and projects alike.

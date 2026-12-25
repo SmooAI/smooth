@@ -39,6 +39,9 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     /// Settings ▸ Phones (th-d98fde): the paired phones, the QR on screen, and
     /// what the last scan produced.
     @Published private(set) var pairedPhones: PairingsList?
+    /// Tailscale is being asked right now / why it said no.
+    @Published private(set) var isSharingWithPhones = false
+    @Published private(set) var tailnetRefusal: TailnetRefusal?
     @Published private(set) var pendingPairing: PairingBegin?
     @Published private(set) var pairingMessage: String?
     private var pairingPoll: Task<Void, Never>?
@@ -134,7 +137,8 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
 
         board.address = { [weak self] in self?.client.address }
         // @Published fires on willSet, as above.
-        board.$board.receive(on: DispatchQueue.main).sink { [weak self] _ in
+        board.$board.receive(on: DispatchQueue.main).sink { [weak self] now in
+            self?.tellNews(now)
             self?.mainWindow.center.boardChanged()
             self?.updateBadge()
         }.store(in: &subscriptions)
@@ -238,6 +242,36 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     /// Some sessions are on the board as well, so the counts are not added up.
+    /// The board as it was last looked at for news. The first one only sets the
+    /// stage: what waited before the app opened is on screen already.
+    private var toldBoard: Board?
+
+    private func tellNews(_ now: Board?) {
+        guard let now else { return }
+        defer { toldBoard = now }
+        guard let old = toldBoard, old != now else { return }
+        let stale = BoardNotification.settled(from: old, to: now)
+        if !stale.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: stale) }
+        for n in BoardNotification.news(from: old, to: now, settings: notifySettings, sessionsWait: store.counts.needsYou > 0) {
+            n.post(sound: notifySettings.sound)
+        }
+    }
+
+    /// Send what was typed into a notification. When it doesn't arrive, say so
+    /// the same way, and keep the text in the answer field.
+    private func answer(_ name: String, _ said: String) async {
+        let failed: String
+        if let now = board.board, let who = now.agent(name), let root = now.job(of: who).root ?? now.repos.first?.root {
+            let body = BoardStore.SendBody(root: root, to: name, body: said, about: now.job(of: who).about?.id)
+            guard case let .failure(why) = await board.act("send", body) else { return }
+            failed = why.text
+        } else {
+            failed = "\(name) is not running any more."
+        }
+        board.stories.drafts["answer:\(name)"] = said
+        BoardNotification(id: "unsent:\(name)", title: "Your answer didn't reach \(name)", body: failed, place: .agent(name)).post(sound: notifySettings.sound)
+    }
+
     private func updateBadge() {
         let waiting = max(store.counts.needsYou, board.board?.agents.filter(\.needsYou).count ?? 0)
         NSApp.dockTile.badgeLabel = waiting > 0 ? String(waiting) : nil
@@ -508,6 +542,38 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         do { pairedPhones = try await client.pairings() } catch { pairingMessage = "pairings: \(error.localizedDescription)" }
     }
 
+    /// While the phones screen is open: phones can find this Mac, and may ask.
+    func watchForPhones() async {
+        while !Task.isCancelled {
+            // Closing the window only hides it; this keeps running, the phones must not.
+            if settingsWindow?.window?.isVisible == true, let list = try? await client.pairings(findable: true), list != pairedPhones {
+                pairedPhones = list
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    func answerKnock(_ knock: PhoneKnock, allow: Bool) async {
+        do {
+            try await client.answerKnock(knock.id, allow: allow)
+            pairedPhones?.knock = nil
+        } catch { pairingMessage = "Couldn't answer the phone: \(error.localizedDescription)" }
+    }
+
+    func shareWithPhones(_ on: Bool) async {
+        isSharingWithPhones = true
+        tailnetRefusal = nil
+        do {
+            try await client.shareWithPhones(on)
+        } catch {
+            tailnetRefusal = error as? TailnetRefusal ?? TailnetRefusal(error: error.localizedDescription)
+        }
+        await loadPairings()
+        isSharingWithPhones = false
+        // A code on screen carries the address: show one that fits.
+        if pendingPairing != nil { await beginPairing() }
+    }
+
     /// Mint a QR and poll until a phone scans it (or it expires). One at a time.
     func beginPairing() async {
         pairingPoll?.cancel()
@@ -654,6 +720,18 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         let info = response.notification.request.content.userInfo
         let sessionId = info[AttentionNotifier.sessionKey] as? String ?? ""
         let action = response.actionIdentifier
+        if let place = (info[AttentionNotifier.placeKey] as? Data).flatMap({ try? JSONDecoder().decode(BoardPlace.self, from: $0) }) {
+            if let typed = (response as? UNTextInputNotificationResponse)?.userText.trimmed, let agent = info[AttentionNotifier.agentKey] as? String {
+                if !typed.isEmpty { await answer(agent, typed) }
+            } else if action == UNNotificationDefaultActionIdentifier {
+                await MainActor.run {
+                    open(place)
+                    NSApp.activate(ignoringOtherApps: true)
+                    mainWindow.window?.makeKeyAndOrderFront(nil)
+                }
+            }
+            return
+        }
         await MainActor.run {
             guard let s = store.sessions[sessionId] else { return }
             switch action {

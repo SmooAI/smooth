@@ -13,7 +13,7 @@ final class LayoutUITests: FlowUITestCase {
 
     private func selectWorkingSession() {
         waitForState("fs-1b8e05bb") { $0 == "working" }
-        app.staticTexts["sidebar.title.fs-1b8e05bb"].click()
+        clickSession("fs-1b8e05bb")
         XCTAssertTrue(waitUntil { self.label("pane.header").contains("th-1b8e05") }, label("pane.header"))
     }
 
@@ -106,7 +106,7 @@ final class LayoutUITests: FlowUITestCase {
         // at its prompt. Point the new pane at a different session so this is
         // the last view of a live agent — the case that must ask.
         waitForState("fs-3041bbbb") { $0.hasPrefix("limit") }
-        app.staticTexts["sidebar.title.fs-3041bbbb"].click()
+        clickSession("fs-3041bbbb")
         // The header names the session by its PEARL id, not its flow id — so
         // the fixture's `fs-3041bbbb` reads as "SMOODEV-3041 · claude · limit".
         XCTAssertTrue(waitUntil { self.paneHeaders.contains { $0.contains("SMOODEV-3041") } }, "\(self.paneHeaders)")
