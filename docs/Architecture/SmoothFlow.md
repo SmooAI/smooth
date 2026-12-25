@@ -708,9 +708,18 @@ serves `key_hex`.
 `GET /api/flow/phone?device=<phone id>` (`flow_phone_route.rs`) is the same
 conversation without the relay: a WebSocket that carries the frames above, not
 wrapped in `{to, frame}`. A phone on the same tailnet needs no Smoo account and
-no daemon token. It is there whenever `tailscale.serve` is on; the pairing link
-then carries the address as `u=https://…`, and `POST /api/flow/pair` and
-`GET /api/flow/pairings` report it as `direct_url`.
+no daemon token. The pairing link carries the address as `u=https://…`, and
+`POST /api/flow/pair` and `GET /api/flow/pairings` report it as `direct_url`.
+
+Two settings open it, both off by default:
+
+- `tailscale.phones` shares this one path and nothing else
+  (`flow_phone_share.rs`): `:8447` for the SmoothFlow app's daemon, `:8448` for
+  Big Smooth, a 404 for every other path. The app switches it live in
+  Settings ▸ Phones through `PUT /api/flow/phones {tailnet}`; a refusal carries
+  Tailscale's reason and, when the tailnet must allow HTTPS first, the page for
+  it (`help_url`).
+- `tailscale.serve` shares the whole daemon, so phones too.
 
 Anyone on the tailnet can dial the route, so it is stricter than the relay. The
 first frame must be a `flow.pair` for a QR that is on screen now, or a

@@ -296,6 +296,16 @@ pub const REGISTRY: &[SettingDef] = &[
         apply: Apply::Immediate,
     },
     SettingDef {
+        key: "tailscale.phones",
+        kind: Kind::Bool,
+        default: Some("false"),
+        default_note: "",
+        env: "SMOOTH_TAILSCALE_PHONES",
+        description: "Let paired phones reach SmoothFlow over your tailnet. Shares only the socket for phones, which turns away anyone not paired",
+        component: "daemon",
+        apply: Apply::RestartBigSmooth,
+    },
+    SettingDef {
         key: "tailscale.serve",
         kind: Kind::Bool,
         default: Some("false"),

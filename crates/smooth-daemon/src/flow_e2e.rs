@@ -484,6 +484,8 @@ pub struct PairingState {
     required: bool,
     /// Set once `tailscale serve` is up; see [`QrPayload::direct`].
     direct: std::sync::OnceLock<String>,
+    /// The phones-only share, while it is on (`flow_phone_share`).
+    phone_address: Mutex<Option<String>>,
     pending: Mutex<HashMap<String, PendingPairing>>,
     completed: Mutex<HashMap<String, (Pairing, Instant)>>,
     cache: RwLock<HashMap<String, Pairing>>,
@@ -507,6 +509,7 @@ impl PairingState {
             daemon_label,
             required,
             direct: std::sync::OnceLock::new(),
+            phone_address: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             completed: Mutex::new(HashMap::new()),
             cache: RwLock::new(cache),
@@ -537,8 +540,19 @@ impl PairingState {
     }
 
     /// The address phones can use without the relay, if there is one.
-    pub fn direct(&self) -> Option<&str> {
-        self.direct.get().map(String::as_str)
+    pub fn direct(&self) -> Option<String> {
+        let phones = self.phone_address.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        phones.or_else(|| self.direct.get().cloned())
+    }
+
+    /// The phones-only address, or its end.
+    pub fn set_phone_address(&self, url: Option<String>) {
+        *self.phone_address.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = url;
+    }
+
+    /// The whole daemon is on the tailnet, so phones are too.
+    pub fn is_all_shared(&self) -> bool {
+        self.direct.get().is_some()
     }
 
     /// Whether this pairing id is on screen right now.
@@ -573,7 +587,7 @@ impl PairingState {
             daemon_public_key: b64url(&public),
             code: b64url(&code),
             label: self.daemon_label.clone(),
-            direct: self.direct.get().cloned(),
+            direct: self.direct(),
         }
     }
 

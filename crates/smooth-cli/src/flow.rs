@@ -735,8 +735,9 @@ pub fn render_qr(url: &str) -> Result<String> {
 fn no_way_in(v: &Value) -> Option<&'static str> {
     let relay_off = v.get("relay_enabled").and_then(Value::as_bool) == Some(false);
     let direct = v.get("direct_url").and_then(Value::as_str).is_some();
-    (relay_off && !direct)
-        .then_some("no phone can reach this machine yet — share it on your tailnet with `th settings set tailscale.serve true`, then restart Big Smooth")
+    (relay_off && !direct).then_some(
+        "no phone can reach this machine yet — let phones in over your tailnet with `th settings set tailscale.phones true`, then restart Big Smooth",
+    )
 }
 
 fn print_pairings(v: &Value) {

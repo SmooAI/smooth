@@ -24,10 +24,9 @@
 //! Verified against `tailscale 1.96.5`: background serve is
 //! `tailscale serve --bg --https=<port> http://127.0.0.1:<local>`. The tailnet
 //! port defaults to `443` but is overridable via `SMOOTH_TAILSCALE_HTTPS_PORT`
-//! to coexist with another `serve` on a shared host. Teardown is
-//! `tailscale serve reset` — but ONLY on the default `:443` (this version has no
-//! per-port "off", and `reset` wipes ALL handlers); on a custom port the
-//! background handler is left in place (coexistence-safe; see [`teardown_args`]).
+//! to coexist with another `serve` on a shared host. Teardown removes this
+//! daemon's own handler (`--set-path=/ off`) and leaves every other share alone;
+//! the phones' share (`flow_phone_share`) is one of those.
 
 use std::process::Command;
 
@@ -89,14 +88,35 @@ fn tailnet_https_port() -> u16 {
         .unwrap_or(443)
 }
 
-/// Argv that tears down the serve config — but ONLY on the default `:443`, where
-/// the daemon owns the whole serve config. tailscale 1.96.5 has no per-port
-/// "off" (only `serve reset`, which wipes ALL handlers), so on a custom
-/// `https_port` (coexistence mode) we return `None` and DON'T tear down: the
-/// `--bg` handler persists harmlessly and re-applies idempotently on restart,
-/// leaving any other service's `:443` serve config untouched.
-fn teardown_args(https_port: u16) -> Option<Vec<String>> {
-    (https_port == 443).then(|| vec!["serve".to_string(), "reset".to_string()])
+/// Argv that removes the handler [`serve_args`] made, and only that one. Not
+/// `serve reset`: that ends every share on the machine.
+fn teardown_args(https_port: u16) -> Vec<String> {
+    vec![
+        "serve".to_string(),
+        format!("--https={https_port}"),
+        "--set-path=/".to_string(),
+        "off".to_string(),
+    ]
+}
+
+/// The `tailscale` command: on `PATH`, or inside the Mac app, which doesn't put
+/// it there.
+pub(crate) fn cli() -> &'static str {
+    const MAC_APP: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+    static CLI: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+    CLI.get_or_init(|| {
+        let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("tailscale").is_file()));
+        if !on_path && std::path::Path::new(MAC_APP).is_file() {
+            MAC_APP
+        } else {
+            "tailscale"
+        }
+    })
+}
+
+/// `https://<machine>.<tailnet>.ts.net` while the node is up.
+pub(crate) fn node_url() -> Option<String> {
+    status_json().filter(|json| parse_node_up(json)).as_deref().and_then(parse_tailnet_url)
 }
 
 /// Parse `tailscale status --json` and report whether the local node is up.
@@ -126,7 +146,7 @@ fn parse_tailnet_url(status_json: &str) -> Option<String> {
 }
 
 /// The address with its port, unless it is the one `https` implies.
-fn with_port(url: String, https_port: u16) -> String {
+pub(crate) fn with_port(url: String, https_port: u16) -> String {
     if https_port == 443 {
         url
     } else {
@@ -138,7 +158,7 @@ fn with_port(url: String, https_port: u16) -> String {
 /// is not on `PATH` (spawn fails) or the command reports failure. A successful
 /// spawn doubles as the "resolvable on PATH" check.
 fn status_json() -> Option<String> {
-    let output = Command::new("tailscale").args(["status", "--json"]).output().ok()?;
+    let output = Command::new(cli()).args(["status", "--json"]).output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -163,8 +183,7 @@ pub struct TailscaleServe {
     /// Whether a serve config is currently active and still needs teardown.
     /// Cleared by the first teardown so `stop` + `Drop` don't double-run.
     active: bool,
-    /// The tailnet HTTPS port served on — determines whether teardown is safe to
-    /// `serve reset` (only on the default `:443`; see [`teardown_args`]).
+    /// The tailnet HTTPS port served on.
     https_port: u16,
 }
 
@@ -189,7 +208,7 @@ impl TailscaleServe {
 
         let https_port = tailnet_https_port();
         let args = serve_args(local_port, https_port);
-        match Command::new("tailscale").args(&args).output() {
+        match Command::new(cli()).args(&args).output() {
             Ok(output) if output.status.success() => {
                 let url = status_json().as_deref().and_then(parse_tailnet_url).map(|url| with_port(url, https_port));
                 tracing::info!(url = ?url, local_port, https_port, "daemon exposed on tailnet via tailscale serve");
@@ -227,14 +246,7 @@ impl TailscaleServe {
             return;
         }
         self.active = false;
-        let Some(args) = teardown_args(self.https_port) else {
-            tracing::info!(
-                https_port = self.https_port,
-                "custom tailnet port — leaving the serve handler in place (coexistence-safe; no global `serve reset`)"
-            );
-            return;
-        };
-        match Command::new("tailscale").args(args).output() {
+        match Command::new(cli()).args(teardown_args(self.https_port)).output() {
             Ok(output) if output.status.success() => tracing::info!("tailscale serve config torn down"),
             Ok(output) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
@@ -374,11 +386,9 @@ mod tests {
     }
 
     #[test]
-    fn teardown_resets_only_on_default_443() {
-        // Default 443 → reset (daemon owns the whole serve config).
-        assert_eq!(teardown_args(443), Some(vec!["serve".to_string(), "reset".to_string()]));
-        // Custom port → None: never `serve reset` (would wipe a coexisting :443).
-        assert_eq!(teardown_args(8443), None);
+    fn teardown_ends_only_our_own_handler() {
+        assert_eq!(teardown_args(443), ["serve", "--https=443", "--set-path=/", "off"]);
+        assert_eq!(teardown_args(8443), ["serve", "--https=8443", "--set-path=/", "off"]);
     }
 
     #[test]

@@ -1417,6 +1417,7 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
         relay_identity.label.clone(),
         crate::flow_e2e::PairingState::required_from_env(),
     ));
+    let phone_share = Arc::new(crate::flow_phone_share::PhoneShare::new(pairing.clone()));
 
     // The gateway is read ONCE here; `llm_provider` remembers whether it had a
     // key so a provider added later is reported as "restart required".
@@ -1494,7 +1495,12 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
                 // /api/flow/pair* — phone pairing for end-to-end encrypted relay
                 // frames (th-d98fde): the QR the macOS app / `th flow pair` show,
                 // the pairing list, revoke. Shares the flow engine's store.
-                .merge(crate::flow_pair_route::pair_router(pairing.clone(), Some(token.clone()), relay_status.clone()))
+                .merge(crate::flow_pair_route::pair_router(
+                    pairing.clone(),
+                    Some(token.clone()),
+                    relay_status.clone(),
+                    phone_share.clone(),
+                ))
                 // GET /api/flow/phone — a paired phone's own socket, for the
                 // tailnet: same sealed frames as the relay, no token, no account.
                 .merge(crate::flow_phone_route::phone_router(pairing.clone(), engine_ws.clone()))
@@ -1599,6 +1605,7 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
         tracing::info!(%url, "tailnet reachability armed via `tailscale serve` (tailnet-private, not funnel)");
         pairing.set_direct(url);
     }
+    phone_share.ready(server.addr().port()).await;
 
     // Smoo Relay (th-2f626d): dial OUT to relay.smoo.ai and bridge phones to
     // this operator — remote control with NO tailnet membership. Best-effort
@@ -1628,6 +1635,7 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
 
     shutdown_signal().await;
     tracing::info!("shutdown signal received");
+    phone_share.turn_off().await;
     flow_spares.drop_spares();
     match tokio::task::spawn_blocking(move || flow_shutdown.shutdown()).await {
         Ok(Ok(())) => {}

@@ -12,6 +12,11 @@
 //!   the live link state (th-37c286) — `online` is the only reachable one;
 //!   `authenticating` / `unauthenticated` mean a socket the relay has not
 //!   registered as a peer.
+//! - `PUT /api/flow/phones {tailnet: bool}` → `{tailnet}`; shares the phones'
+//!   socket (only that) on the tailnet and remembers it as `tailscale.phones`.
+//!   Refused with 409 `{error, help_url}` when Tailscale can't. The pairings
+//!   list reports `tailnet` too: `on` | `off` | `all` (the whole daemon is
+//!   shared by `tailscale.serve`, so there is nothing to switch)
 //! - `DELETE /api/flow/pairings/{device}` → `{revoked: bool}`
 //!
 //! All gated by the daemon's local token, like every other flow route.
@@ -21,11 +26,12 @@ use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use crate::flow_e2e::PairingState;
+use crate::flow_phone_share::{PhoneShare, SETTING_KEY};
 use crate::flow_route::authorized;
 use crate::relay_status::{RelayPhase, RelayStatusHandle};
 
@@ -37,6 +43,7 @@ pub struct PairRouteState {
     pairing: Arc<PairingState>,
     token: Option<Arc<String>>,
     relay: RelayStatusHandle,
+    share: Arc<PhoneShare>,
 }
 
 impl PairRouteState {
@@ -46,16 +53,18 @@ impl PairRouteState {
 }
 
 /// The router. `token = None` disables the gate (tests only).
-pub fn pair_router(pairing: Arc<PairingState>, token: Option<String>, relay: RelayStatusHandle) -> Router {
+pub fn pair_router(pairing: Arc<PairingState>, token: Option<String>, relay: RelayStatusHandle, share: Arc<PhoneShare>) -> Router {
     let state = PairRouteState {
         pairing,
         token: token.map(Arc::new),
         relay,
+        share,
     };
     Router::new()
         .route("/api/flow/pair", post(begin))
         .route("/api/flow/pair/{id}", get(status))
         .route("/api/flow/pairings", get(list))
+        .route("/api/flow/phones", put(switch_tailnet))
         .route("/api/flow/pairings/{device}", delete(revoke))
         .with_state(state)
 }
@@ -111,8 +120,52 @@ async fn list(State(st): State<PairRouteState>, headers: HeaderMap, Query(q): Qu
         "relay_enabled": st.relay_enabled(),
         "relay": st.relay.get(),
         "direct_url": st.pairing.direct(),
+        "tailnet": tailnet(&st).await,
         "pairings": st.pairing.list(),
     })))
+}
+
+/// `all` | `on` | `off`.
+async fn tailnet(st: &PairRouteState) -> &'static str {
+    if st.pairing.is_all_shared() {
+        "all"
+    } else if st.share.is_on().await {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ShareBody {
+    tailnet: bool,
+}
+
+async fn switch_tailnet(
+    State(st): State<PairRouteState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    Json(body): Json<ShareBody>,
+) -> Result<Json<Value>, ApiErr> {
+    gate(&st, &headers, &q)?;
+    if body.tailnet {
+        st.share
+            .turn_on()
+            .await
+            .map_err(|e| (StatusCode::CONFLICT, Json(json!({"error": e.message, "help_url": e.help_url}))))?;
+    } else {
+        st.share.turn_off().await;
+    }
+    remember(body.tailnet).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))))?;
+    Ok(Json(json!({ "tailnet": tailnet(&st).await })))
+}
+
+fn remember(on: bool) -> anyhow::Result<()> {
+    use smooth_policy::settings::{require_def, SettingsFile, Typed};
+    let mut file = SettingsFile::load_default()?;
+    file.set(require_def(SETTING_KEY)?, &Typed::Bool(on))?;
+    file.save()?;
+    Ok(())
 }
 
 async fn revoke(
@@ -141,6 +194,36 @@ mod tests {
     use crate::flow_e2e::tests::{phone_pair_frame, state, PHONE_DEVICE};
     use crate::flow_e2e::{classify, Inbound, QrPayload};
 
+    fn router_of(pairing: Arc<PairingState>, token: Option<String>, relay: RelayStatusHandle) -> Router {
+        let share = Arc::new(PhoneShare::new(pairing.clone()));
+        pair_router(pairing, token, relay, share)
+    }
+
+    #[tokio::test]
+    async fn sharing_is_gated_and_says_why_it_cannot() {
+        let st = Arc::new(state());
+        let router = router_of(st.clone(), Some("secret".into()), RelayStatusHandle::disabled());
+        let put = |token: &str| {
+            Request::builder()
+                .method("PUT")
+                .uri("/api/flow/phones")
+                .header("x-smooth-token", token)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"tailnet":true}"#))
+                .unwrap()
+        };
+        assert_eq!(router.clone().oneshot(put("wrong")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        // The daemon isn't listening in this test, so there is nothing to share.
+        let resp = router.clone().oneshot(put("secret")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let (_, l) = call(&router, "GET", "/api/flow/pairings", Some("secret")).await;
+        assert_eq!(l["tailnet"], "off");
+        assert_eq!(l["direct_url"], Value::Null);
+        st.set_direct("https://m.ts.net".into());
+        let (_, l) = call(&router, "GET", "/api/flow/pairings", Some("secret")).await;
+        assert_eq!(l["tailnet"], "all");
+    }
+
     async fn call(router: &Router, method: &str, path: &str, token: Option<&str>) -> (StatusCode, Value) {
         let mut req = Request::builder().method(method).uri(path);
         if let Some(t) = token {
@@ -159,7 +242,7 @@ mod tests {
 
     #[tokio::test]
     async fn routes_are_token_gated() {
-        let router = pair_router(Arc::new(state()), Some("secret".into()), RelayStatusHandle::new(RelayPhase::Online, ""));
+        let router = router_of(Arc::new(state()), Some("secret".into()), RelayStatusHandle::new(RelayPhase::Online, ""));
         assert_eq!(call(&router, "POST", "/api/flow/pair", None).await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(call(&router, "GET", "/api/flow/pairings", Some("wrong")).await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(call(&router, "GET", "/api/flow/pairings", Some("secret")).await.0, StatusCode::OK);
@@ -172,7 +255,7 @@ mod tests {
         // th-37c286: connected-but-unauthenticated must be visible as such, and
         // must follow the supervisor's updates without a restart.
         let relay = RelayStatusHandle::new(RelayPhase::Authenticating, "waiting");
-        let router = pair_router(Arc::new(state()), None, relay.clone());
+        let router = router_of(Arc::new(state()), None, relay.clone());
         let (_, l) = call(&router, "GET", "/api/flow/pairings", None).await;
         assert_eq!(l["relay_enabled"], true);
         assert_eq!(l["relay"]["state"], "authenticating");
@@ -185,7 +268,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_disabled_relay_reports_disabled() {
-        let router = pair_router(Arc::new(state()), None, RelayStatusHandle::disabled());
+        let router = router_of(Arc::new(state()), None, RelayStatusHandle::disabled());
         let (_, l) = call(&router, "GET", "/api/flow/pairings", None).await;
         assert_eq!(l["relay_enabled"], false);
         assert_eq!(l["relay"]["state"], "disabled");
@@ -194,7 +277,7 @@ mod tests {
     #[tokio::test]
     async fn begin_status_list_revoke_round_trip() {
         let st = Arc::new(state());
-        let router = pair_router(st.clone(), None, RelayStatusHandle::disabled());
+        let router = router_of(st.clone(), None, RelayStatusHandle::disabled());
         let (code, v) = call(&router, "POST", "/api/flow/pair", None).await;
         assert_eq!(code, StatusCode::OK);
         let id = v["pairing_id"].as_str().unwrap().to_string();
