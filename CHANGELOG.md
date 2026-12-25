@@ -1,5 +1,30 @@
 # @smooai/smooth
 
+## 0.102.0
+
+### Minor Changes
+
+- bd516d0: **Projects in the SmoothFlow Mac app.** Your projects and the agents on them are at the top of the sidebar. Click a project to see everybody's terminal side by side, or one agent to work with it alone, with its messages, task and changes next to it. ⌘⇧↩ switches between the two, and ⌘0 shows every question that waits for you. Your sessions are where they were, below the projects.
+
+  The web app has the same page for one agent. Split panes in the Mac app now keep their proportions when you resize the window.
+
+  The overview, the panel beside a terminal and the form for a new project are native, so the app starts no web view for them.
+
+  Projects, sessions and tabs are now named after the work instead of its pearl id or issue key, which moves to the details. Rename a project where it is listed or by clicking its name; its issue key stays, so Jira sync still finds the ticket.
+
+  An agent started in the background whose terminal is gone now counts as closed, instead of staying on the board.
+
+- 130e7d5: `th spawn` knows your usual agent, the folders you trust, and puts the name in the harness too
+
+  - `th settings set spawn.default claude:opus@high` sets the agent that work goes to when nobody names one, for `th spawn` and new projects.
+  - `th settings set spawn.trusted /path` (or `th spawn --trust`) stops harnesses from asking about each new folder. Only a person can set it.
+  - The agent's name is now also the session's name in Claude Code, Codex, OpenCode and Antigravity.
+  - A background agent no longer inherits another run's mailbox or pearl database from the tmux server.
+
+### Patch Changes
+
+- bafc19b: The worktree guard no longer refuses a commit in another repo's worktree. A session started in one repo can now commit on a feature branch of a second one; `main` stays protected in both.
+
 ## 0.101.0
 
 ### Minor Changes

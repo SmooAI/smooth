@@ -230,6 +230,7 @@ th settings ai                       # the generated guide, for handing to an ag
 | `relay.enabled`     | bool                                  | `true`                    | `SMOOTH_RELAY`             | daemon  |
 | `relay.url`         | string                                | `wss://relay.smoo.ai/ws`  | `SMOOTH_RELAY_URL`         | daemon  |
 | `sandbox.enabled`   | bool                                  | `false`                   | `SMOOTH_SANDBOX`           | tools   |
+| `tailscale.phones`  | bool                                  | `false`                   | `SMOOTH_TAILSCALE_PHONES`  | daemon  |
 | `tailscale.serve`   | bool                                  | `false`                   | `SMOOTH_TAILSCALE_SERVE`   | daemon  |
 | `vault.path`        | string                                | unset (`~/.smooth/vault`) | `SMOOTH_VAULT_PATH`        | th      |
 

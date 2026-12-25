@@ -557,6 +557,20 @@ A `PermissionRequest` adds no line of its own — its `needs_you` state change
 carries the detail, so the prompt isn't reported twice. `PostToolUse`
 produces no line either (the state stays `working`).
 
+### `flow.board` over WS
+
+A phone behind the relay has only this socket, so it reads and works the board
+through it. `flow.board {ask, with, seq}` → `flow.board {ref, status, data}`,
+to the asking client only. `ask` is what follows `/api/board/` on HTTP: empty
+for the overview, else `card`, `teams`, `send`, `start`, `create`, `rename`,
+`team` or `template`. `with` is that route's query or body, and `status` and
+`data` are what it answers (`data.error` says why when `status` is not 200).
+
+Answers take as long as `th board` does and may overtake each other, so match
+them by `ref`. Everything else on the socket goes on meanwhile. Agent terminals
+(`/api/board/terminal`) are not available this way. A daemon without this frame
+ignores it, so a client needs a time limit.
+
 ### `flow.handoff` over WS
 
 `flow.handoff {id}` → `flow.handoff {id, pearl, handoff, checkpoints, blocks,
@@ -688,6 +702,48 @@ plaintext (the pre-pairing apps) unless the daemon runs with
 `DELETE /api/flow/pairings/{device}` (`th flow pair revoke`) drops it and every
 live bridge for it notices on its next frame. `GET /api/flow/pairings` never
 serves `key_hex`.
+
+#### Straight over the tailnet
+
+`GET /api/flow/phone?device=<phone id>` (`flow_phone_route.rs`) is the same
+conversation without the relay: a WebSocket that carries the frames above, not
+wrapped in `{to, frame}`. A phone on the same tailnet needs no Smoo account and
+no daemon token. The pairing link carries the address as `u=https://…`, and
+`POST /api/flow/pair` and `GET /api/flow/pairings` report it as `direct_url`.
+
+Two settings open it, both off by default:
+
+- `tailscale.phones` shares this one path and nothing else
+  (`flow_phone_share.rs`): `:8447` for the SmoothFlow app's daemon, `:8448` for
+  Big Smooth, a 404 for every other path. The app switches it live in
+  Settings ▸ Phones through `PUT /api/flow/phones {tailnet}`; a refusal carries
+  Tailscale's reason and, when the tailnet must allow HTTPS first, the page for
+  it (`help_url`).
+- `tailscale.serve` shares the whole daemon, so phones too.
+
+**Finding this machine without a QR** (`flow_nearby.rs`, SMOODEV-4312) works
+like Bluetooth: only while the phones screen is open, which means while someone
+polls `GET /api/flow/pairings?nearby=1`; it ends 10 s after the last poll.
+
+- Same network: Bonjour, `_smoothflow._tcp`, with `u=<address>` in the TXT record.
+- Tailnet: there is no broadcast, and iOS tells an app nothing about the other
+  machines. But this machine sees the phones, so it sends the owner's own ones
+  `{"smoothflow":1,"name":"marvin","url":"https://…"}` by UDP to `:8449`, where the
+  app listens while it searches.
+
+The phone then opens the route and sends `flow.knock {label, platform}`. It gets
+`flow.knock {number}`; the phones screen shows the same number, and
+`PUT /api/flow/knock {id, allow}` answers. After Allow the phone gets
+`flow.knock {url}`, an ordinary pairing link, over TLS that ends on this machine,
+and pairs with it as if it had scanned the code. One phone can ask at a time, for
+two minutes. The app accepts only `.ts.net` names that resolve inside the tailnet,
+so nobody on the same Wi-Fi can pose as the Mac.
+
+Anyone on the tailnet can dial the route, so it is stricter than the relay. The
+first frame must be a `flow.pair` for a QR that is on screen now, or a
+`flow.e2e.open` from a paired phone; anything else gets one `flow.error` and
+the socket closes, before the engine is touched. Plaintext is refused even
+without `SMOOTH_FLOW_E2E_REQUIRED`. `device` only says which key to try.
 
 The daemon's relay identity (`daemon-<12 hex>` from `~/.smooth/relay-device-id`
 plus the hostname label) is resolved once at boot and shared by the relay

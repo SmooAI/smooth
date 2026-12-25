@@ -513,6 +513,6 @@ mod tests {
     #[test]
     fn unknown_key_errors_suggest_the_right_one() {
         let err = resolver(&[], "").resolve("tailscale").unwrap_err();
-        assert!(err.to_string().contains("tailscale.serve"), "{err}");
+        assert!(err.to_string().contains("tailscale."), "{err}");
     }
 }
