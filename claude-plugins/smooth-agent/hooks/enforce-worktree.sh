@@ -98,8 +98,25 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
         exit 0
     fi
 
+    ELSEWHERE=0
+    # A commit in ANOTHER repo's worktree (smooai from a smooth session) has a
+    # path this repo's name says nothing about. Ask git: it is fine when that
+    # checkout is on a branch of its own. Only for a plain `cd <dir> && …` with
+    # no second cd, git -C or --git-dir that could lead back to main.
+    if [[ "$COMMAND" =~ ^[[:space:]]*cd[[:space:]]+(\"([^\"\$\`]+)\"|\'([^\']+)\'|([^[:space:]\;\&\|\"\'\$\`]+))[[:space:]]*\&\& ]]; then
+        CD_DIR="${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+        if [[ "$CD_DIR" == /* ]] && [[ $(echo "$COMMAND" | grep -oE '(^|[^[:alnum:]_-])(cd|pushd)[[:space:]]' | wc -l) -eq 1 ]] \
+            && ! echo "$COMMAND" | grep -qE 'git[[:space:]]+-C|--git-dir|--work-tree|GIT_DIR|GIT_WORK_TREE|git[[:space:]]+(checkout|switch)'; then
+            CD_TOP=$(git -C "$CD_DIR" rev-parse --show-toplevel 2>/dev/null)
+            CD_BRANCH=$(git -C "$CD_DIR" symbolic-ref --short HEAD 2>/dev/null)
+            if [[ -n "$CD_TOP" && ! "$CD_TOP" -ef "$MAIN_WORKTREE" && -n "$CD_BRANCH" && "$CD_BRANCH" != "main" && "$CD_BRANCH" != "master" ]]; then
+                ELSEWHERE=1
+            fi
+        fi
+    fi
+
     # Block git commit on main (unless it's a merge --no-ff or we're resolving a merge)
-    if echo "$COMMAND" | grep -qE 'git\s+commit' && ! echo "$COMMAND" | grep -q '\-\-no-ff'; then
+    if [[ $ELSEWHERE == 0 ]] && echo "$COMMAND" | grep -qE 'git\s+commit' && ! echo "$COMMAND" | grep -q '\-\-no-ff'; then
         # Allow commits during an active merge (conflict resolution)
         if [[ -f "$MAIN_WORKTREE/.git/MERGE_HEAD" ]]; then
             exit 0

@@ -67,6 +67,23 @@ check "git commit on main blocks" 2 '{"tool_name":"Bash","tool_input":{"command"
 check "git commit -C worktree allowed" 0 "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git -C $WT commit -m x\"}}"
 check "git merge --no-ff allowed" 0 '{"tool_name":"Bash","tool_input":{"command":"git merge feature --no-ff"}}'
 
+# --- Bash: a commit in another repo, whose worktree names say nothing here. ---
+OTHER="$TMP/other"
+OTHER_WT="$TMP/other-feature"
+git init -q -b main "$OTHER"
+git -C "$OTHER" -c user.email=t@t.t -c user.name=t commit -q --allow-empty -m init
+git -C "$OTHER" worktree add -q "$OTHER_WT" -b feature >/dev/null 2>&1
+bash_json() { jq -cn --arg c "$1" '{tool_name:"Bash",tool_input:{command:$c}}'; }
+check "commit on another repo's branch allowed" 0 "$(bash_json "cd $OTHER_WT && git add -A && git commit -m x")"
+check "the same with a quoted path allowed" 0 "$(bash_json "cd \"$OTHER_WT\" && git commit -m x")"
+check "commit on another repo's main blocks" 2 "$(bash_json "cd $OTHER && git commit -m x")"
+check "a second cd back to main blocks" 2 "$(bash_json "cd $OTHER_WT && cd $REPO && git commit -m x")"
+check "cd to main itself blocks" 2 "$(bash_json "cd $REPO && git commit -m x")"
+check "switching to main first blocks" 2 "$(bash_json "cd $OTHER_WT && git checkout main && git commit -m x")"
+check "a folder that isn't a repo blocks" 2 "$(bash_json "cd $TMP && git commit -m x")"
+check "cd that failed, commit after ; blocks" 2 "$(bash_json "cd /nowhere ; git commit -m x")"
+check "an edit of main next to such a commit blocks" 2 "$(bash_json "cd $OTHER_WT && git commit -m x && rm $REPO/src/main.rs")"
+
 # --- Bash: shell-spelled edits. The hole that let `sed -i` edit main freely. ---
 check "sed -i on a tracked file blocks" 2 "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -i '' s/a/b/ $REPO/src/main.rs\"}}"
 check "redirect over a tracked file blocks" 2 "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo x > $REPO/README.md\"}}"
