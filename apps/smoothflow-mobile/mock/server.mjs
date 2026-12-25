@@ -51,6 +51,36 @@ import { BASES, MockDiffState, reviewMessage } from './diff-fixture.mjs';
 import { DaemonSession, createDaemonPairing, errorFrame, unb64 } from './flow-e2e.mjs';
 
 const now = () => new Date().toISOString();
+
+/** Every pearl on the Mac, for the 3D view: three projects, one inside another. */
+const graph = {
+    projects: [
+        { name: 'smooth', partOf: null, path: '/Users/you/dev/smooai/smooth' },
+        { name: 'flow', partOf: 'smooth', path: '/Users/you/dev/smooai/flow' },
+        { name: 'site', partOf: null, path: '/Users/you/dev/smooai/site' },
+    ],
+    pearls: [
+        ['th-login1', 'smooth', 'Faster login', 'in_progress'],
+        ['th-later1', 'flow', 'Quieter alerts', 'open'],
+        ...Array.from({ length: 60 }, (_, i) => [
+            `th-m${i}`,
+            ['smooth', 'flow', 'site'][i % 3],
+            `Piece ${i + 1}`,
+            ['open', 'closed', 'closed', 'in_progress'][i % 4],
+        ]),
+    ].map(([id, project, title, status]) => ({
+        id,
+        project,
+        title,
+        status,
+        priority: 2,
+        kind: 'task',
+        parent: null,
+        created: '2026-12-20',
+        updated: '2026-12-24',
+    })),
+    links: [{ from: 'th-later1', to: 'th-login1', kind: 'follows', why: '' }],
+};
 const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString();
 
 export function seedSessions() {
@@ -448,6 +478,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             const w = m.with ?? {};
             if (!m.ask) return say(200, board);
             if (m.ask === 'card') return say(200, card);
+            if (m.ask === 'graph') return say(200, graph);
             const who = board.agents.find((a) => a.name === w.to);
             if (m.ask === 'send' && !who) return say(400, { error: `${w.to} is not running` });
             if (m.ask === 'send') {

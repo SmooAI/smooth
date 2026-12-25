@@ -60,6 +60,8 @@ final class SpaceController: ObservableObject {
         didSet { syncRenderState() }
     }
     @Published var showInViewList: Bool = false
+    /// What the controls cover: no name goes under them.
+    var chrome = EdgeInsets(top: 68, leading: 0, bottom: 58, trailing: 0)
     @Published var viewportSize: CGSize = CGSize(width: 1280, height: 800) {
         // The far view fits the window it is seen in.
         didSet {
@@ -157,7 +159,15 @@ final class SpaceController: ObservableObject {
             flight = nil
             isEntranceFlight = false
             onAnimationStateChange?(isAnimating)
+            onRequestDraw?()
         }
+    }
+
+    /// A hand on the camera ends its flight, and the frames that go with it.
+    private func stopFlight() {
+        guard flight != nil else { return }
+        flight = nil
+        onAnimationStateChange?(isAnimating)
     }
 
     // MARK: - Navigation
@@ -174,7 +184,7 @@ final class SpaceController: ObservableObject {
         cancelEntrance()
         selectedIndex = nil
         selectedProjectIndex = select ? projectIndex : nil
-        fly(to: layout.projectPose(index: projectIndex, offsetRight: select))
+        fly(to: beside(layout.projectPose(index: projectIndex, offsetRight: select && !isNarrow), layout.projects[projectIndex].center, isCovered: select))
     }
 
     func flyToPearl(_ index: Int, select: Bool = true, offsetForCard: Bool = true) {
@@ -182,7 +192,21 @@ final class SpaceController: ObservableObject {
         cancelEntrance()
         selectedProjectIndex = nil
         if select { selectedIndex = index }
-        fly(to: layout.pearlPose(index: index, offsetRight: select && offsetForCard))
+        fly(to: beside(layout.pearlPose(index: index, offsetRight: select && offsetForCard && !isNarrow), layout.pearls[index].position, isCovered: select && offsetForCard))
+    }
+
+    private var isNarrow: Bool { viewportSize.width < 680 }
+    /// The list of what was found covers the left; on a phone a card replaces it.
+    var isListingHits: Bool { isSearchOpen || !searchQuery.isEmpty && !(isNarrow && hasOpenCard) }
+
+    /// On a phone the card is below: back off a bit and look lower, so that what
+    /// it is about is above it.
+    private func beside(_ pose: CameraPose, _ target: SIMD3<Float>, isCovered: Bool) -> CameraPose {
+        guard isNarrow, isCovered else { return pose }
+        var seen = pose
+        seen.position = target - pose.forward * simd_distance(pose.position, target) * 1.7
+        seen.pitch = (seen.pitch - 0.16).clamped(to: -1.42 ... 1.42)
+        return seen
     }
 
     func selectPearl(_ index: Int?) {
@@ -249,7 +273,7 @@ final class SpaceController: ObservableObject {
 
     func look(deltaX: Float, deltaY: Float) {
         cancelEntrance()
-        flight = nil
+        stopFlight()
         pose.yaw += deltaX * 0.0048
         pose.pitch = (pose.pitch - deltaY * 0.0048).clamped(to: -1.42 ... 1.42)
         onRequestDraw?()
@@ -257,7 +281,7 @@ final class SpaceController: ObservableObject {
 
     func move(forward: Float, right: Float, up: Float) {
         cancelEntrance()
-        flight = nil
+        stopFlight()
         let speedScale = max(0.35, min(3.4, simd_length(pose.position) / 72.0))
         let delta = pose.forward * (forward * speedScale)
             + pose.right * (right * speedScale)
@@ -286,6 +310,8 @@ final class SpaceController: ObservableObject {
     }
 
     func tick(now: CFTimeInterval) {
+        // Runs in every frame. A still camera must not ask for the next one.
+        guard isAnimating else { return }
         let dt = Float(min(0.05, max(0.001, now - lastTickTime)))
         lastTickTime = now
 
@@ -420,10 +446,10 @@ final class SpaceController: ObservableObject {
         guard size.width > 100, size.height > 100, !isCloseUpView else { return nil }
         let anchor = layout.youPosition + SIMD3<Float>(0, layout.youRadius * 1.48 + 3.2, 0)
         guard let proj = pose.project(anchor, viewport: size) else { return nil }
-        let leftSafe: CGFloat = (isSearchOpen || !searchQuery.isEmpty) ? 452 : 64
+        let leftSafe: CGFloat = isListingHits ? 452 : 64
         let rightSafe: CGFloat = hasOpenCard && size.width > 760 ? size.width - 376 : size.width - 64
         guard proj.point.x > leftSafe, proj.point.x < rightSafe,
-              proj.point.y > 68, proj.point.y < size.height - 60
+              proj.point.y > chrome.top, proj.point.y < size.height - chrome.bottom
         else { return nil }
         return proj.point
     }
@@ -432,10 +458,10 @@ final class SpaceController: ObservableObject {
         guard size.width > 100, size.height > 100 else { return [] }
         if isCloseUpView { return [] }
 
-        let leftSafe: CGFloat = (isSearchOpen || !searchQuery.isEmpty) ? 452 : 72
-        let rightSafe: CGFloat = hasOpenCard && size.width > 760 ? size.width - 376 : size.width - 72
-        let topSafe: CGFloat = 68
-        let bottomSafe: CGFloat = size.height - 58
+        let leftSafe: CGFloat = isListingHits ? 452 : 12
+        let rightSafe: CGFloat = hasOpenCard && size.width > 760 ? size.width - 376 : size.width - 12
+        let topSafe = chrome.top
+        let bottomSafe = size.height - chrome.bottom
 
         var candidates: [(ProjectSphere, CGPoint, Float, Int, Bool)] = []
         for proj in layout.projects {
@@ -486,7 +512,7 @@ final class SpaceController: ObservableObject {
         if selectedProjectIndex != nil && searchMatchIndices.isEmpty { return [] }
 
         var candidates: [(PlacedPearl, CGPoint, Float, Int)] = []
-        let leftSafe: CGFloat = (isSearchOpen || !searchQuery.isEmpty) ? 452 : 64
+        let leftSafe: CGFloat = isListingHits ? 452 : 64
         let rightSafe: CGFloat = hasOpenCard && size.width > 760 ? size.width - 376 : size.width - 70
 
         var neighborSet = Set<Int>()
@@ -603,17 +629,22 @@ public struct SpaceView: View {
 
     public var body: some View {
         let palette = Look.Palette.forScheme(colorScheme)
-        ZStack {
-            SpaceMetalHost(controller: controller, isDark: palette.isDark)
-                .ignoresSafeArea()
-            SpaceHUD(
-                controller: controller,
-                palette: palette,
-                onOpen: onOpen,
-                onOpenProject: onOpenProject,
-                onClose: onClose
-            )
+        GeometryReader { geo in
+            // Names are laid over the picture, so both have to be the whole screen.
+            ZStack {
+                SpaceMetalHost(controller: controller, isDark: palette.isDark)
+                SpaceHUD(
+                    controller: controller,
+                    palette: palette,
+                    onOpen: onOpen,
+                    onOpenProject: onOpenProject,
+                    onClose: onClose,
+                    insets: geo.safeAreaInsets
+                )
+            }
+            .ignoresSafeArea()
         }
+        .ignoresSafeArea(.keyboard)
         .background(palette.ground)
         .onAppear {
             controller.onClose = onClose
@@ -634,6 +665,8 @@ struct SpaceHUD: View {
     var onOpenProject: ((String) -> Void)?
     var onClose: (() -> Void)?
     var isSnapshot: Bool = false
+    /// What a notch or a home bar takes of the screen.
+    var insets = EdgeInsets()
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -732,28 +765,37 @@ struct SpaceHUD: View {
 
                 // 3. Top toolbar (search, filter, home, in-view VoiceOver list, close)
                 VStack(alignment: .leading, spacing: Look.Space.sm) {
-                    HStack(spacing: Look.Space.sm) {
-                        searchBar
-                        Spacer(minLength: Look.Space.sm)
-                        filterToggle
-                        toolbarButton(title: "Home", systemImage: "house") { controller.flyHome() }
-                            .accessibilityHint("Fly back to You at the centre")
-                        toolbarButton(title: "In view", systemImage: "list.bullet", active: controller.showInViewList) {
-                            controller.showInViewList.toggle()
+                    if isCompact(size) {
+                        HStack(spacing: Look.Space.sm) {
+                            searchBar
+                            if let onClose { toolbarButton(title: "Done", systemImage: "xmark", action: onClose) }
                         }
-                        if let onClose {
-                            toolbarButton(title: "Done", systemImage: "xmark", action: onClose)
+                        HStack(spacing: Look.Space.sm) {
+                            filterToggle
+                            Spacer(minLength: 0)
+                            wayfinding
+                        }
+                    } else {
+                        HStack(spacing: Look.Space.sm) {
+                            searchBar.frame(width: 268)
+                            Spacer(minLength: Look.Space.sm)
+                            filterToggle
+                            wayfinding
+                            if let onClose { toolbarButton(title: "Done", systemImage: "xmark", action: onClose) }
                         }
                     }
 
-                    if controller.isSearchOpen || !controller.searchQuery.isEmpty {
+                    if controller.isListingHits {
                         searchDropdown
                     }
                 }
                 .padding(Look.Space.lg)
+                .padding(insets)
 
-                // 4. Selected pearl OR project detail card
-                if let placed = controller.selectedPearl {
+                // 4. Selected pearl OR project detail card. A phone has room for this or the search.
+                if isCompact(size), controller.isSearchOpen {
+                    EmptyView()
+                } else if let placed = controller.selectedPearl {
                     cardContainer(size: size) {
                         pearlCard(placed)
                     }
@@ -766,8 +808,8 @@ struct SpaceHUD: View {
                 // 5. Plain-English "In view" list (great for VoiceOver and jumping to small projects)
                 if controller.showInViewList {
                     inViewDrawer(size: size)
-                        .padding(.top, 66)
-                        .padding(.leading, Look.Space.lg)
+                        .padding(.top, chrome(size).top)
+                        .padding(.leading, Look.Space.lg + insets.leading)
                 }
 
                 // 6. Quiet bottom legend & flight hints
@@ -789,29 +831,65 @@ struct SpaceHUD: View {
                         #endif
                     }
                     .padding(Look.Space.lg)
+                    .padding(.bottom, insets.bottom)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // A card on a phone covers it.
+                .opacity(isCompact(size) && controller.hasOpenCard ? 0 : 1)
             }
-            .onAppear { controller.viewportSize = size }
-            .onChange(of: size) { _, next in controller.viewportSize = next }
+            .onAppear {
+                controller.chrome = chrome(size)
+                controller.viewportSize = size
+            }
+            .onChange(of: size) { _, next in
+                controller.chrome = chrome(next)
+                controller.viewportSize = next
+            }
+            .onChange(of: searchFocused) { _, isTyping in if isTyping { controller.isSearchOpen = true } }
+        }
+    }
+
+    /// As high as what is in it, and scrolls when that is more than `height`.
+    private func scrollsAbove<Content: View>(_ height: CGFloat, @ViewBuilder _ content: () -> Content) -> some View {
+        ViewThatFits(in: .vertical) {
+            content()
+            ScrollView(content: content)
+        }
+        .frame(maxHeight: height)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func isCompact(_ size: CGSize) -> Bool { size.width < 680 }
+
+    /// What the controls cover, at the top and at the bottom.
+    private func chrome(_ size: CGSize) -> EdgeInsets {
+        EdgeInsets(top: insets.top + (isCompact(size) ? 124 : 68), leading: 0, bottom: insets.bottom + 58, trailing: 0)
+    }
+
+    @ViewBuilder
+    private var wayfinding: some View {
+        toolbarButton(title: "Home", systemImage: "house") { controller.flyHome() }
+            .accessibilityHint("Fly back to You at the centre")
+        toolbarButton(title: "In view", systemImage: "list.bullet", active: controller.showInViewList) {
+            controller.showInViewList.toggle()
         }
     }
 
     @ViewBuilder
     private func cardContainer<Content: View>(size: CGSize, @ViewBuilder content: () -> Content) -> some View {
-        let isCompact = size.width < 680
-        if isCompact {
+        if isCompact(size) {
             VStack {
                 Spacer()
                 content()
                     .padding(Look.Space.md)
+                    .padding(.bottom, insets.bottom)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             HStack {
                 Spacer()
                 VStack {
-                    Spacer(minLength: 66)
+                    Spacer(minLength: insets.top + 66)
                     content()
                         .frame(width: 336)
                     Spacer()
@@ -843,7 +921,6 @@ struct SpaceHUD: View {
                     .foregroundStyle(palette.ink)
                     .focused($searchFocused)
                     .onSubmit { controller.commitTopSearchResult() }
-                    .onTapGesture { controller.isSearchOpen = true }
             }
             if !controller.searchQuery.isEmpty {
                 Button {
@@ -860,7 +937,7 @@ struct SpaceHUD: View {
         }
         .padding(.horizontal, Look.Space.md)
         .padding(.vertical, Look.Space.xs + 2)
-        .frame(width: 268)
+        .frame(minHeight: Self.touch)
         .background(palette.panel, in: shape)
         .overlay(shape.strokeBorder(searchFocused ? palette.borderStrong : palette.border, lineWidth: 1))
     }
@@ -919,14 +996,16 @@ struct SpaceHUD: View {
 
                 if !hits.isEmpty {
                     HStack {
-                        Text("\(hits.count)\(hits.count == 24 ? "+" : "") MATCHING PEARLS")
+                        Text("\(hits.count)\(hits.count == 24 ? "+" : "") MATCHING \(hits.count == 1 ? "PEARL" : "PEARLS")")
                             .font(Look.TextStyle.sectionHeader)
                             .tracking(0.6)
                             .foregroundStyle(palette.faint)
                         Spacer()
+                        #if os(macOS)
                         Text("Return to fly")
                             .font(Look.TextStyle.micro)
                             .foregroundStyle(palette.faint)
+                        #endif
                     }
                     .padding(.horizontal, Look.Space.md)
                     .padding(.vertical, Look.Space.sm)
@@ -941,20 +1020,19 @@ struct SpaceHUD: View {
                         }
                         .padding(Look.Space.xs)
                     } else {
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 2) {
+                        scrollsAbove(260) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 ForEach(hits) { placed in
                                     searchResultRow(placed)
                                 }
                             }
                             .padding(Look.Space.xs)
                         }
-                        .frame(maxHeight: 260)
                     }
                 }
             }
         }
-        .frame(width: 344, alignment: .leading)
+        .frame(maxWidth: 344, alignment: .leading)
         .background(palette.surface, in: shape)
         .overlay(shape.strokeBorder(palette.borderStrong, lineWidth: 1))
     }
@@ -985,28 +1063,37 @@ struct SpaceHUD: View {
         .buttonStyle(.plain)
     }
 
+    /// A finger needs 44 points; a pointer takes what the text needs.
+    #if os(iOS)
+    private static let touch: CGFloat? = 44
+    #else
+    private static let touch: CGFloat? = nil
+    #endif
+
     private var filterToggle: some View {
         let outer = RoundedRectangle(cornerRadius: Look.Radius.md, style: .continuous)
-        let pill = RoundedRectangle(cornerRadius: Look.Radius.sm, style: .continuous)
         return HStack(spacing: 2) {
-            Button("All") { controller.showClosed = true }
-                .buttonStyle(.plain)
-                .font(Look.TextStyle.caption.weight(controller.showClosed ? .semibold : .regular))
-                .foregroundStyle(controller.showClosed ? palette.ink : palette.muted)
-                .padding(.horizontal, Look.Space.sm + 2)
-                .padding(.vertical, Look.Space.xxs + 1)
-                .background(controller.showClosed ? palette.surfaceElevated : .clear, in: pill)
-            Button("Live") { controller.showClosed = false }
-                .buttonStyle(.plain)
-                .font(Look.TextStyle.caption.weight(!controller.showClosed ? .semibold : .regular))
-                .foregroundStyle(!controller.showClosed ? palette.ink : palette.muted)
-                .padding(.horizontal, Look.Space.sm + 2)
-                .padding(.vertical, Look.Space.xxs + 1)
-                .background(!controller.showClosed ? palette.surfaceElevated : .clear, in: pill)
+            filterPill("All", isOn: controller.showClosed) { controller.showClosed = true }
+            filterPill("Live", isOn: !controller.showClosed) { controller.showClosed = false }
         }
         .padding(2)
         .background(palette.panel, in: outer)
         .overlay(outer.strokeBorder(palette.border, lineWidth: 1))
+    }
+
+    private func filterPill(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(Look.TextStyle.caption.weight(isOn ? .semibold : .regular))
+                .foregroundStyle(isOn ? palette.ink : palette.muted)
+                .padding(.horizontal, Look.Space.sm + 2)
+                .padding(.vertical, Look.Space.xxs + 1)
+                .frame(minHeight: Self.touch.map { $0 - 4 })
+                .background(isOn ? palette.surfaceElevated : .clear, in: RoundedRectangle(cornerRadius: Look.Radius.sm, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private func toolbarButton(title: String, systemImage: String, active: Bool = false, action: @escaping () -> Void) -> some View {
@@ -1021,6 +1108,8 @@ struct SpaceHUD: View {
             .foregroundStyle(palette.ink)
             .padding(.horizontal, Look.Space.sm + 2)
             .padding(.vertical, Look.Space.xs + 1)
+            .frame(minHeight: Self.touch)
+            .contentShape(Rectangle())
             .background(active ? palette.surfaceElevated : palette.panel, in: shape)
             .overlay(shape.strokeBorder(active ? palette.borderStrong : palette.border, lineWidth: 1))
         }
@@ -1268,7 +1357,7 @@ struct SpaceHUD: View {
                         }
                     }
                 } else {
-                    ScrollView {
+                    scrollsAbove(280) {
                         VStack(alignment: .leading, spacing: Look.Space.sm + 2) {
                             ForEach(groups) { group in
                                 relationSection(
@@ -1279,7 +1368,6 @@ struct SpaceHUD: View {
                             }
                         }
                     }
-                    .frame(maxHeight: 280)
                 }
             }
 
@@ -1461,6 +1549,14 @@ struct SpaceHUD: View {
 
 // MARK: - Platform MetalKit host (macOS + iOS)
 
+private extension MTKView {
+    /// Frame after frame while something moves, else only when asked.
+    func runs(_ isMoving: Bool) {
+        enableSetNeedsDisplay = !isMoving
+        isPaused = !isMoving
+    }
+}
+
 #if os(macOS)
 private struct SpaceMetalHost: NSViewRepresentable {
     let controller: SpaceController
@@ -1491,8 +1587,7 @@ private final class SpaceMacMTKView: MTKView {
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
         preferredFramesPerSecond = 120
-        isPaused = !controller.isAnimating
-        enableSetNeedsDisplay = true
+        runs(controller.isAnimating)
         delegate = r
 
         r?.onWillDraw = { [weak self] now in
@@ -1508,8 +1603,7 @@ private final class SpaceMacMTKView: MTKView {
         }
         controller.onAnimationStateChange = { [weak self] active in
             guard let self else { return }
-            self.isPaused = !active
-            if !active { self.setNeedsDisplay(self.bounds) }
+            self.runs(active)
         }
     }
 
@@ -1641,8 +1735,7 @@ private final class SpaceiOSMTKView: MTKView {
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
         preferredFramesPerSecond = 120
-        isPaused = !controller.isAnimating
-        enableSetNeedsDisplay = true
+        runs(controller.isAnimating)
         delegate = r
 
         r?.onWillDraw = { [weak self] now in
@@ -1658,8 +1751,7 @@ private final class SpaceiOSMTKView: MTKView {
         }
         controller.onAnimationStateChange = { [weak self] active in
             guard let self else { return }
-            self.isPaused = !active
-            if !active { self.setNeedsDisplay() }
+            self.runs(active)
         }
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))

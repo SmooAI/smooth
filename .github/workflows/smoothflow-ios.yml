@@ -8,6 +8,8 @@ on:
             - 'apps/smoothflow-mobile/**'
             # Data the app's tests share with the Mac app and the daemon.
             - 'apps/smoothflow/scripts/ghosttykit.lock'
+            # The pearls in 3D, which both apps build.
+            - 'apps/smoothflow/Sources/PearlSpace/**'
             - 'crates/smooth-daemon/tests/fixtures/flow-e2e-v1.json'
             - 'spec/vectors/**'
             - '.github/workflows/smoothflow-ios.yml'

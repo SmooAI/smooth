@@ -62,13 +62,6 @@ struct PearlsPage: View {
     }
 }
 
-extension SpaceData {
-    /// Where each project's folder is.
-    var roots: [String: String] {
-        Dictionary((projects ?? []).compactMap { p in p.path.map { (p.name, $0) } }, uniquingKeysWith: { a, _ in a })
-    }
-}
-
 extension Board {
     /// Pearls whose agent waits for the person.
     var askingPearls: Set<String> {

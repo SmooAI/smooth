@@ -1,3 +1,4 @@
+import QuartzCore
 import XCTest
 @testable import SmoothFlow
 
@@ -80,6 +81,41 @@ final class PearlSpaceTests: XCTestCase {
             XCTAssertTrue(b.minX >= 0 && b.maxX <= size.width, "\(b)")
             XCTAssertFalse(boxes[(i + 1)...].contains { $0.intersects(b) })
         }
+    }
+
+    /// A frame that asks for the next one never lets the phone's main thread go.
+    @MainActor
+    func testAStillCameraAsksForNothing() {
+        let space = SpaceController(layout: SpaceLayout.build(from: SpaceData(pearls: (0 ..< 9).map { pearl($0, "a") }, links: [])), playEntrance: false)
+        var asked: [String] = []
+        space.onRequestDraw = { asked.append("draw") }
+        space.onAnimationStateChange = { asked.append($0 ? "run" : "stop") }
+        space.flyToPearl(3)
+        let start = CACurrentMediaTime()
+        asked = []
+        for i in 0 ..< 200 { space.tick(now: start + Double(i) / 60) }
+        XCTAssertEqual(asked, ["stop"], "once, when it arrives")
+        space.flyHome()
+        asked = []
+        space.look(deltaX: 1, deltaY: 1)
+        XCTAssertEqual(asked, ["stop", "draw"], "a hand ends the flight")
+    }
+
+    /// A phone's card covers the lower half.
+    @MainActor
+    func testOnAPhoneThePearlIsAboveItsCard() throws {
+        let space = SpaceController(layout: SpaceLayout.build(from: SpaceData(pearls: (0 ..< 40).map { pearl($0, $0 % 2 == 0 ? "a" : "b") }, links: [])), playEntrance: false)
+        let size = CGSize(width: 393, height: 852)
+        space.viewportSize = size
+        space.reduceMotion = true
+        for i in 0 ..< 40 {
+            space.flyToPearl(i)
+            let at = try XCTUnwrap(space.pose.project(space.layout.pearls[i].position, viewport: size)).point
+            XCTAssertTrue((40 ... 353).contains(at.x) && (140 ... 420).contains(at.y), "pearl \(i) at \(at)")
+        }
+        space.flyToProject(0)
+        let at = try XCTUnwrap(space.pose.project(space.layout.projects[0].center, viewport: size)).point
+        XCTAssertTrue((140 ... 420).contains(at.y), "project at \(at)")
     }
 
     @MainActor

@@ -5,6 +5,8 @@ enum HomeRoute: Hashable {
     case session(String)
     case project(root: String, id: String)
     case agent(name: String)
+    case pearl(LoosePearl)
+    case pearls
 }
 
 /// Home: what needs you first (each answerable in place), then projects, then sessions.
@@ -274,6 +276,16 @@ struct SessionsView: View {
                         .background(FlowTheme.surfaceElevated, in: Capsule())
                 }
                 Spacer()
+                NavigationLink(value: HomeRoute.pearls) {
+                    Label("Pearls", systemImage: "circle.hexagongrid")
+                        .font(FlowTheme.TextStyle.caption.weight(.medium))
+                        .foregroundStyle(FlowTheme.muted)
+                        .padding(.horizontal, FlowTheme.Space.sm)
+                        .frame(minHeight: FlowTheme.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("home.pearls")
                 if board?.repos.isEmpty == false {
                     Button { newWorkMode = .project } label: {
                         Label("New project", systemImage: "plus")

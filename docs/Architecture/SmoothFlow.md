@@ -564,7 +564,7 @@ produces no line either (the state stays `working`).
 A phone behind the relay has only this socket, so it reads and works the board
 through it. `flow.board {ask, with, seq}` → `flow.board {ref, status, data}`,
 to the asking client only. `ask` is what follows `/api/board/` on HTTP: empty
-for the overview, else `card`, `teams`, `send`, `start`, `create`, `rename`,
+for the overview, else `card`, `graph`, `teams`, `send`, `start`, `create`, `rename`,
 `team` or `template`. `with` is that route's query or body, and `status` and
 `data` are what it answers (`data.error` says why when `status` is not 200).
 

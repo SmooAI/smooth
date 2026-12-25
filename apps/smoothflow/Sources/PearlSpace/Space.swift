@@ -1253,3 +1253,10 @@ extension Comparable {
         min(max(self, range.lowerBound), range.upperBound)
     }
 }
+
+extension SpaceData {
+    /// Where each project's folder is.
+    var roots: [String: String] {
+        Dictionary((projects ?? []).compactMap { p in p.path.map { (p.name, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+}

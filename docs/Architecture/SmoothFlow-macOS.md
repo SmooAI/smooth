@@ -152,7 +152,7 @@ nobody does, a card tells what it is about and can start an agent.
 
 - `PearlsPage` reads `GET /api/board/graph` once each time it opens. Amber is only for
   pearls whose agent waits for you, never for a high priority.
-- `Sources/PearlSpace/` has no part of the app in it: `Space` places everything, and
+- `Sources/PearlSpace/` has no part of the app in it, and the iPhone app builds it too: `Space` places everything, and
   the same pearls always get the same places. `SpaceRenderer` (Metal) draws only when
   something moves. `SpaceView` has the controls, for Mac and iPhone.
 - The far view is computed from the window's shape, so every project is in sight.

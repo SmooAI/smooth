@@ -190,6 +190,12 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
         match what {
             "" => overview(st).await,
             "card" => card(st, Query(read(with)?)).await,
+            "graph" => {
+                let Json(g) = graph(st).await?;
+                serde_json::to_value(g)
+                    .map(Json)
+                    .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))
+            }
             "teams" => teams(st, Query(read(with)?)).await,
             "send" => send(st, Json(read(with)?)).await,
             "start" => start(st, Json(read(with)?)).await,
@@ -587,7 +593,9 @@ mod tests {
         }
         let mut state = BoardState::with_argv(None, Some("tok".into()));
         state.db = db.into();
+        let over_the_socket = answer(state.clone(), "graph", Value::Null).await;
         let (status, said) = ask(board_router(state), "GET", "/api/board/graph", "tok", json!({})).await;
+        assert_eq!(over_the_socket, (StatusCode::OK, said.clone()), "a phone gets the same");
         assert_eq!(status, StatusCode::OK, "{said}");
         assert_eq!(said["pearls"].as_array().unwrap().len(), 2);
         assert_eq!(said["projects"][1]["name"], "two");

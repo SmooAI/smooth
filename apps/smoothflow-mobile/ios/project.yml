@@ -22,6 +22,9 @@ targets:
         platform: iOS
         sources:
             - App
+            # The pearls in 3D are the Mac app's (SMOODEV-4313).
+            - path: ../../smoothflow/Sources/PearlSpace
+              group: Shared
         dependencies:
             - sdk: Metal.framework
             - sdk: QuartzCore.framework

@@ -41,6 +41,11 @@ Connect, Developer, **Use mock server** points the app at the mock. The Xcode pr
 generated, so it is never checked in. The terminal is the Mac app's libghostty, from the
 same pin (`apps/smoothflow/scripts/ghosttykit.lock`).
 
+**Pearls** (`PearlsView`) is the Mac app's 3D view: `project.yml` builds
+`apps/smoothflow/Sources/PearlSpace` into this app too, so a change there needs both
+apps' tests. It asks the Mac for `flow.board` `graph` once each time it opens. See
+[the Mac app](../Architecture/SmoothFlow-macOS.md#the-pearls-in-3d-smoodev-4313).
+
 ## Tests
 
 ```bash

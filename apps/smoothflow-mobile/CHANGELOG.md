@@ -1,5 +1,10 @@
 # SmoothFlow for iPhone
 
+## 0.12.0
+
+- See all your pearls in 3D: every project is a sphere of its pearls around you, with the links between them. Drag to look around, pinch to fly, or search and go straight there.
+- Open any pearl to read its story, and put an agent on it if nobody is.
+
 ## 0.11.0
 
 - Every agent has a Terminal tab. Type in it as you would on the Mac; it fits the phone while you do.

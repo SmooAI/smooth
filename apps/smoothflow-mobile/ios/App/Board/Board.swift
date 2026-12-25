@@ -151,6 +151,22 @@ struct Job: Equatable, Identifiable, Sendable {
 }
 
 extension Board {
+    /// Pearls whose agent waits for the person.
+    var askingPearls: Set<String> {
+        Set(repos.flatMap(\.cards).filter { $0.who?.isLive == true && $0.who?.needsYou == true }.map(\.id))
+    }
+
+    /// Where a pearl has a screen already: a project has its own, and a task
+    /// that somebody runs is on its agent's.
+    func place(ofPearl id: String) -> BoardPlace? {
+        for repo in repos {
+            guard let card = repo.cards.first(where: { $0.id == id }) else { continue }
+            if card.kind == "project" { return .project(root: repo.root, id: id) }
+            return card.who.flatMap { $0.isLive ? .agent($0.name) : nil }
+        }
+        return nil
+    }
+
     func job(of who: Agent) -> Job {
         var helps: Job?
         for repo in repos {

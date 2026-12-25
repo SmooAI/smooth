@@ -310,6 +310,7 @@ test('flow.board: the projects, one card, and a question that gets its answer', 
         assert.ok(!asks(await ask('')).includes(name));
         const gone = await ask('send', { root: '/r', to: 'nobody', body: 'hi' });
         assert.deepEqual([gone.status, gone.data.error], [400, 'nobody is not running']);
+        assert.ok((await ask('graph')).data.pearls.some((p) => p.title === 'Quieter alerts'));
         assert.equal((await ask('terminal')).status, 404);
     } finally {
         c.ws.close();

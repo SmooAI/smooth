@@ -80,6 +80,16 @@ final class BoardStore {
         }
     }
 
+    /// Every pearl on the Mac and what connects them. Big, so only when asked for.
+    func graph() async -> Result<SpaceData, Refusal> {
+        do {
+            let data = try await ask("graph", .null)
+            return .success(try await Task.detached { try JSONDecoder().decode(SpaceData.self, from: data) }.value)
+        } catch {
+            return .failure(Self.refusal(error) ?? Refusal(text: "Waiting for your Mac…"))
+        }
+    }
+
     // MARK: doing something
 
     /// Say something to an agent, or answer what it asked.
@@ -89,9 +99,9 @@ final class BoardStore {
                                   "about": board.job(of: agent).about.map { .string($0.id) } ?? .null])
     }
 
-    /// Put an agent on a project nobody is on. Without `on`, its own leader.
-    func start(_ project: Project, saying text: String, on harness: String? = nil) async -> Result<Answer, Refusal> {
-        await act("start", ["root": .string(project.root), "id": .string(project.card.id), "said": .string(text), "on": harness.map { .string($0) } ?? .null])
+    /// Put an agent on a pearl nobody is on. Without `on`, a project's own leader.
+    func start(_ key: Key, saying text: String, on harness: String? = nil) async -> Result<Answer, Refusal> {
+        await act("start", ["root": .string(key.root), "id": .string(key.id), "said": .string(text), "on": harness.map { .string($0) } ?? .null])
     }
 
     func create(_ title: String, about: String, in root: String) async -> Result<Answer, Refusal> {
