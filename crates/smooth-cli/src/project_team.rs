@@ -711,7 +711,7 @@ async fn seated(store: &PearlStore, mail: &MailStore, project: &Pearl, team: &Li
             let harness = agent_session::harness_of(&seat.on)?;
             let started = agent_session::start_in_background(mail, &name, &harness, &engine, team.place(store.project_root()), crate::team::MEMBER_PROMPT)?;
             store.set_seat_agent(&project.id, &seat.role, &runs_on, &name)?;
-            agent_session::show_pane(&name, &started.tmux, false);
+            agent_session::show_pane(&name, &started.terminal, false);
             name
         }
     };

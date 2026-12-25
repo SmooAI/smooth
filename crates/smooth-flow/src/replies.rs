@@ -42,6 +42,43 @@ pub fn is_reply_only(data: &[u8]) -> bool {
     true
 }
 
+/// Whether a person did something in `data`: pressed a key, clicked, scrolled
+/// or pasted. A terminal also reports on its own that its window got or lost
+/// the focus, that the mouse moved over it, or that the colours changed.
+#[must_use]
+pub fn is_typing(data: &[u8]) -> bool {
+    let mut rest = data;
+    while !rest.is_empty() {
+        match reply_len(rest).or_else(|| notice_len(rest)) {
+            Some(n) => rest = &rest[n..],
+            None => return true,
+        }
+    }
+    false
+}
+
+/// The length of a report that nobody asked for, if `data` starts with one:
+/// focus, the colour scheme, or the mouse moving with no button down.
+fn notice_len(data: &[u8]) -> Option<usize> {
+    for fixed in [&b"\x1b[I"[..], b"\x1b[O", b"\x1b[?997;1n", b"\x1b[?997;2n"] {
+        if data.starts_with(fixed) {
+            return Some(fixed.len());
+        }
+    }
+    // SGR: `CSI < button ; col ; row M`. 32 is motion, 3 no button, and 4, 8
+    // and 16 are the modifier keys.
+    if let Some(body) = data.strip_prefix(b"\x1b[<") {
+        let len = body.iter().take_while(|b| b.is_ascii_digit() || **b == b';').count();
+        let button: u32 = std::str::from_utf8(&body[..len]).ok()?.split(';').next()?.parse().ok()?;
+        return (button & !28 == 35 && matches!(body.get(len), Some(b'M' | b'm'))).then_some(3 + len + 1);
+    }
+    // The old form: `CSI M` and three bytes, each 32 higher.
+    match data {
+        [0x1b, b'[', b'M', button, _, _, ..] => (button.wrapping_sub(32) & !28 == 35).then_some(6),
+        _ => None,
+    }
+}
+
 /// The length of the reply sequence `data` starts with, if it starts with one.
 fn reply_len(data: &[u8]) -> Option<usize> {
     match data {
@@ -128,6 +165,38 @@ fn osc_reply(data: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_person_types() {
+        for own in [
+            &b"\x1b[I"[..],
+            b"\x1b[O",
+            b"\x1b[?997;1n",
+            b"\x1b[<35;10;4M",
+            b"\x1b[<39;10;4M\x1b[I",
+            b"\x1b[MC!!",
+            b"\x1b[?62;22c",
+            b"",
+        ] {
+            assert!(!is_typing(own), "{own:?}");
+        }
+        for person in [
+            &b"a"[..],
+            b"\r",
+            b"\x1b",
+            b"\x1b[A",
+            b"\x1bOP",
+            b"\x1b[<0;10;4M",
+            b"\x1b[<64;10;4M",
+            b"\x1b[<32;10;4M",
+            b"\x1b[M !!",
+            b"\x1b[<35",
+            b"\x1b[Ia",
+            b"\x1b[200~x\x1b[201~",
+        ] {
+            assert!(is_typing(person), "{person:?}");
+        }
+    }
 
     #[test]
     fn every_reply_kind_the_host_answers_is_recognised() {

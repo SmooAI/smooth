@@ -210,7 +210,7 @@ impl Vt {
     }
 
     fn capture_primary(&mut self) -> Option<Term> {
-        let (bytes, _) = bounded(&mut self.term, usize::MAX);
+        let (bytes, _) = bounded(&mut self.term, usize::MAX, true);
         let (_, _, cols, rows) = self.term.geometry();
         let mut copy = Term::new(cols, rows, self.scrollback)?;
         copy.write(&bytes);
@@ -329,6 +329,31 @@ impl Vt {
     /// A replay of this terminal no larger than `max_bytes`; see the crate
     /// docs for what it holds and how it is bounded.
     pub fn snapshot(&mut self, max_bytes: usize) -> Snapshot {
+        self.titled(max_bytes, true)
+    }
+
+    /// Like [`Self::snapshot`], without the history above the screen.
+    pub fn snapshot_screen(&mut self, max_bytes: usize) -> Snapshot {
+        self.titled(max_bytes, false)
+    }
+
+    /// The visible screen, a row at a time, with its colours: text and SGR (and
+    /// hyperlink) sequences only. A style set in one row holds for the next, so
+    /// draw them in order. Blank rows at the bottom are left out.
+    pub fn styled_rows(&mut self) -> Vec<Vec<u8>> {
+        let top = u32::try_from(self.term.scrollback_rows()).unwrap_or(u32::MAX);
+        let cells = self.term.format(Format::VtContent(top)).unwrap_or_default();
+        let mut rows = Vec::new();
+        let mut rest = cells.as_slice();
+        while let Some(at) = rest.windows(2).position(|w| w == b"\r\n") {
+            rows.push(rest[..at].to_vec());
+            rest = &rest[at + 2..];
+        }
+        rows.push(rest.to_vec());
+        rows
+    }
+
+    fn titled(&mut self, max_bytes: usize, history: bool) -> Snapshot {
         // The formatter does not carry the OSC title; lead with it when the
         // budget has room, since clients show it.
         let title = self
@@ -337,7 +362,7 @@ impl Vt {
             .filter(|t| !t.is_empty())
             .map(|t| format!("\x1b]2;{t}\x1b\\").into_bytes())
             .filter(|t| t.len() <= max_bytes / 4);
-        let mut snap = self.snapshot_screens(max_bytes - title.as_ref().map_or(0, Vec::len));
+        let mut snap = self.snapshot_screens(max_bytes - title.as_ref().map_or(0, Vec::len), history);
         if let Some(mut t) = title {
             t.append(&mut snap.bytes);
             snap.bytes = t;
@@ -345,10 +370,10 @@ impl Vt {
         snap
     }
 
-    fn snapshot_screens(&mut self, max_bytes: usize) -> Snapshot {
+    fn snapshot_screens(&mut self, max_bytes: usize, history: bool) -> Snapshot {
         let (cols, rows) = self.size();
         if !self.term.alternate_on() {
-            let (bytes, screen) = bounded(&mut self.term, max_bytes);
+            let (bytes, screen) = bounded(&mut self.term, max_bytes, history);
             return Snapshot {
                 bytes,
                 cols,
@@ -358,7 +383,7 @@ impl Vt {
             };
         }
 
-        let (alt, screen) = bounded(&mut self.term, max_bytes.saturating_sub(ALT_PREAMBLE_MAX));
+        let (alt, screen) = bounded(&mut self.term, max_bytes.saturating_sub(ALT_PREAMBLE_MAX), history);
         if max_bytes < ALT_PREAMBLE_MAX {
             return Snapshot {
                 bytes: Vec::new(),
@@ -373,7 +398,7 @@ impl Vt {
         let (prim, primary) = self
             .primary
             .as_mut()
-            .map_or_else(|| (Vec::new(), Fidelity::Empty), |p| bounded(p, max_bytes.saturating_sub(tail)));
+            .map_or_else(|| (Vec::new(), Fidelity::Empty), |p| bounded(p, max_bytes.saturating_sub(tail), history));
         let mut bytes = Vec::with_capacity(prim.len() + tail);
         bytes.extend_from_slice(&prim);
         bytes.extend_from_slice(&enter);
@@ -491,7 +516,7 @@ fn mode_prefix_len(b: &[u8]) -> usize {
 }
 
 /// The bounding policy (crate docs) for one terminal's active screen.
-fn bounded(term: &mut Term, max_bytes: usize) -> (Vec<u8>, Fidelity) {
+fn bounded(term: &mut Term, max_bytes: usize, with_history: bool) -> (Vec<u8>, Fidelity) {
     let Some(full) = term.format(Format::Vt) else {
         return plain_or_empty(term, max_bytes);
     };
@@ -500,16 +525,25 @@ fn bounded(term: &mut Term, max_bytes: usize) -> (Vec<u8>, Fidelity) {
         Some(l) => l.patch(out, row as usize),
         None => out,
     };
-    let full = patch(full, 0);
-    if full.len() <= max_bytes {
-        return (full, Fidelity::Full);
-    }
-    drop(full);
     let history = u32::try_from(term.scrollback_rows()).unwrap_or(u32::MAX);
+    if with_history || history == 0 {
+        let full = patch(full, 0);
+        if full.len() <= max_bytes {
+            return (full, Fidelity::Full);
+        }
+    }
     let fits = |term: &mut Term, row: u32| term.format(Format::VtFrom(row)).map(|b| patch(b, row)).filter(|b| b.len() <= max_bytes);
     let Some(mut best) = fits(term, history) else {
         return plain_or_empty(term, max_bytes);
     };
+    if !with_history {
+        return (
+            best,
+            Fidelity::History {
+                dropped_rows: history as usize,
+            },
+        );
+    }
     // Invariant: starting at `hi` fits (best holds it); starting at `lo` does
     // not (row 0 is the full snapshot, which did not fit).
     let (mut lo, mut hi) = (0u32, history);

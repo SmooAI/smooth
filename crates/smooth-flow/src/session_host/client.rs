@@ -143,6 +143,9 @@ pub enum HostEvent {
     Output { seq: u64, data: Vec<u8> },
     /// Output through `through_seq` was dropped: take a snapshot.
     Overrun { through_seq: u64 },
+    /// To viewers: the terminal has this size now, and `seq` was the last
+    /// output for the old one. Take a snapshot.
+    Size { cols: u16, rows: u16, seq: u64 },
     /// The child exited.
     Exit { code: Option<i32>, signal: Option<i32>, seq: u64 },
     /// An error not tied to a request (`superseded`, a key without `req`).
@@ -259,6 +262,20 @@ impl HostClient {
     /// [`ClientError::Auth`] / [`ClientError::Version`] when the host refuses
     /// the handshake; [`ClientError::Connect`] when nobody listens.
     pub fn connect(socket: &Path, token: &str, offer: (u32, u32), on_event: OnEvent) -> Result<Self, ClientError> {
+        Self::open(socket, token, offer, false, on_event)
+    }
+
+    /// Look on beside whoever else is connected. [`Self::resize`] then says how
+    /// big this viewer's window is; the terminal takes that size when somebody
+    /// types here, or when nobody else is using it.
+    ///
+    /// # Errors
+    /// As [`Self::connect`].
+    pub fn view(socket: &Path, token: &str, on_event: OnEvent) -> Result<Self, ClientError> {
+        Self::open(socket, token, OFFER, true, on_event)
+    }
+
+    fn open(socket: &Path, token: &str, offer: (u32, u32), viewer: bool, on_event: OnEvent) -> Result<Self, ClientError> {
         let stream = UnixStream::connect(socket).map_err(ClientError::Connect)?;
         stream.set_read_timeout(Some(HELLO_TIMEOUT))?;
         stream.set_write_timeout(Some(HELLO_TIMEOUT))?;
@@ -266,6 +283,7 @@ impl HostClient {
             protocol: offer,
             token: token.to_string(),
             client: format!("smooth-flow/{}", env!("CARGO_PKG_VERSION")),
+            viewer,
         };
         write_frame(&mut &stream, &hello, &[])?;
         let mut reader = BufReader::new(stream.try_clone()?);
@@ -422,7 +440,19 @@ impl HostClient {
     /// # Errors
     /// When the connection is gone.
     pub fn snapshot(&self, max_bytes: usize) -> Result<SnapshotReply, ClientError> {
-        match self.request(|req| ClientMsg::Snapshot { req, max_bytes }, &[])? {
+        self.take_snapshot(max_bytes, false)
+    }
+
+    /// Like [`Self::snapshot`], without the history above the screen.
+    ///
+    /// # Errors
+    /// When the connection is gone.
+    pub fn snapshot_screen(&self, max_bytes: usize) -> Result<SnapshotReply, ClientError> {
+        self.take_snapshot(max_bytes, true)
+    }
+
+    fn take_snapshot(&self, max_bytes: usize, screen_only: bool) -> Result<SnapshotReply, ClientError> {
+        match self.request(|req| ClientMsg::Snapshot { req, max_bytes, screen_only }, &[])? {
             (
                 HostMsg::Snapshot {
                     seq,
@@ -541,6 +571,14 @@ fn read_loop(mut r: BufReader<UnixStream>, pending: &Mutex<Pending>, on_event: &
             }
             HostMsg::Overrun { through_seq } => {
                 on_event(HostEvent::Overrun { through_seq: *through_seq });
+                continue;
+            }
+            HostMsg::Size { cols, rows, seq } => {
+                on_event(HostEvent::Size {
+                    cols: *cols,
+                    rows: *rows,
+                    seq: *seq,
+                });
                 continue;
             }
             HostMsg::Exit { code, signal, seq } => {

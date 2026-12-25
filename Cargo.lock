@@ -5494,6 +5494,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "unicode-width",
  "url",
  "urlencoding",
  "uuid",

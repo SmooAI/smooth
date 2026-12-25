@@ -1,0 +1,220 @@
+//! `th spawn` end to end on terminals of our own: a stand-in for Claude Code,
+//! started in the background and opened in real windows. Nothing here touches
+//! the person's own agents: every folder is a temporary one.
+#![cfg(all(unix, feature = "pty-host"))]
+#![allow(clippy::unwrap_used, clippy::panic, reason = "test assertions")]
+
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use smooth_flow::pty::PtyAttach;
+use smooth_flow::session_host::adopt::kill_host;
+use smooth_flow::session_host::record::read_record;
+use smooth_flow::vt::Vt;
+
+const WAIT: Duration = Duration::from_secs(40);
+
+/// Says how big its window is whenever that changes, and repeats what it hears.
+const AGENT: &str = r#"#!/bin/sh
+size() { echo "size $(stty size)"; }
+trap size WINCH
+echo "surface ${CMUX_SURFACE_ID:-none}, $TERM"
+size
+while :; do
+    if read -r line; then
+        [ "$line" = quit ] && exit 0
+        echo "heard $line"
+    fi
+done
+"#;
+
+struct Rig(tempfile::TempDir);
+
+impl Rig {
+    fn new(agent: &str) -> Self {
+        let tmp = tempfile::Builder::new().prefix("at").tempdir().unwrap();
+        for d in ["bin", "home", "work", "hosts", "sessions"] {
+            std::fs::create_dir(tmp.path().join(d)).unwrap();
+        }
+        let mode = |p: &str, m| std::fs::set_permissions(tmp.path().join(p), std::fs::Permissions::from_mode(m)).unwrap();
+        std::fs::write(tmp.path().join("bin/claude"), agent).unwrap();
+        mode("bin/claude", 0o755);
+        mode("hosts", 0o700);
+        Self(tmp)
+    }
+
+    fn at(&self, p: &str) -> String {
+        self.0.path().join(p).to_string_lossy().into_owned()
+    }
+
+    fn env(&self) -> Vec<(String, String)> {
+        let path = format!("{}:/usr/bin:/bin", self.at("bin"));
+        [
+            ("PATH", path),
+            ("HOME", self.at("home")),
+            ("SMOOTH_MAIL_DB", self.at("mail.db")),
+            ("SMOOTH_PEARLS_DB", self.at("pearls.db")),
+            ("SMOOTH_AGENT_SESSIONS_DIR", self.at("sessions")),
+            ("SMOOTH_FLOW_HOSTS_DIR", self.at("hosts")),
+            ("CMUX_SURFACE_ID", "outer".into()),
+            ("TERM", "xterm-256color".into()),
+        ]
+        .map(|(k, v)| (k.to_string(), v))
+        .to_vec()
+    }
+
+    fn th(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_th"))
+            .args(args)
+            .env_clear()
+            .envs(self.env())
+            .current_dir(self.at("work"))
+            .output()
+            .unwrap()
+    }
+
+    /// `th board terminal`, as the Mac app's window runs it.
+    fn window(&self, agent: &str, cols: u16, rows: u16) -> Window {
+        let mut argv = vec!["/usr/bin/env".to_string(), "-i".into()];
+        argv.extend(self.env().into_iter().map(|(k, v)| format!("{k}={v}")));
+        argv.extend([env!("CARGO_BIN_EXE_th"), "board", "terminal", "--", agent].map(ToString::to_string));
+        let shown = Arc::new(Mutex::new((Vt::new(cols, rows, 500).unwrap(), false)));
+        let sink = shown.clone();
+        let pty = PtyAttach::spawn(
+            &argv,
+            cols,
+            rows,
+            Arc::new(move |_, bytes: Vec<u8>| {
+                let mut s = sink.lock().unwrap();
+                s.1 |= bytes.is_empty();
+                s.0.feed(&bytes);
+            }),
+        )
+        .unwrap();
+        Window { pty, shown }
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let hosts = self.0.path().join("hosts");
+        for e in std::fs::read_dir(&hosts).unwrap().flatten() {
+            if let Ok(r) = read_record(&e.path()) {
+                kill_host(&hosts, &r, Duration::from_millis(300));
+            }
+        }
+    }
+}
+
+struct Window {
+    pty: Arc<PtyAttach>,
+    shown: Arc<Mutex<(Vt, bool)>>,
+}
+
+impl Window {
+    fn text(&self) -> String {
+        self.shown.lock().unwrap().0.plain_screen()
+    }
+
+    fn wait(&self, what: &str) {
+        self.wait_for(what, |t| t.contains(what));
+    }
+
+    fn wait_for(&self, what: &str, ok: impl Fn(&str) -> bool) {
+        let since = Instant::now();
+        while !ok(&self.text()) {
+            assert!(since.elapsed() < WAIT, "waiting for {what:?} in:\n{}", self.text());
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    fn type_line(&self, line: &str) {
+        self.pty.write(format!("{line}\r").as_bytes()).unwrap();
+    }
+}
+
+fn said(o: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+}
+
+fn hosts(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .count()
+}
+
+#[test]
+fn an_agent_is_shown_in_two_windows_and_fits_the_one_that_is_typed_in() {
+    let rig = Rig::new(AGENT);
+    let o = rig.th(&["spawn", "bob", "--on", "claude", "-b"]);
+    assert!(o.status.success(), "{}", said(&o));
+
+    let mac = rig.window("bob", 90, 20);
+    mac.wait("surface none, xterm-256color");
+    mac.wait("size 20 90");
+    mac.type_line("from the mac");
+    mac.wait("heard from the mac");
+
+    // The second one only looks, so nothing changes for the first.
+    let phone = rig.window("bob", 40, 30);
+    phone.wait("Sized for another window.");
+    phone.wait("heard from the mac");
+    assert!(!mac.text().contains("size 30 40"));
+
+    phone.type_line("from the phone");
+    phone.wait("size 30 40");
+    phone.wait("heard from the phone");
+    phone.wait_for("no hint", |t| !t.contains("Sized for"));
+    mac.wait("Sized for another window.");
+    mac.wait("heard from the phone");
+
+    // Closing a window leaves the agent, and the other one gets the size.
+    phone.pty.close();
+    mac.wait_for("no hint", |t| !t.contains("Sized for"));
+    mac.pty.resize(100, 25).unwrap();
+    mac.wait("size 25 100");
+    mac.type_line("still here");
+    mac.wait("heard still here");
+
+    mac.type_line("quit");
+    let since = Instant::now();
+    while !mac.shown.lock().unwrap().1 {
+        assert!(since.elapsed() < WAIT, "the window should close with the agent");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let o = rig.th(&["board", "terminal", "--", "bob"]);
+    assert!(!o.status.success() && said(&o).contains("no terminal"), "{}", said(&o));
+}
+
+#[test]
+fn one_that_stops_right_away_says_why_and_frees_its_name() {
+    let rig = Rig::new("#!/bin/sh\necho 'Not logged in'\nexit 1\n");
+    let o = rig.th(&["spawn", "bob", "--on", "claude", "-b"]);
+    assert!(!o.status.success() && said(&o).contains("Not logged in"), "{}", said(&o));
+    std::fs::write(rig.at("bin/claude"), AGENT).unwrap();
+    let o = rig.th(&["spawn", "bob", "--on", "claude", "-b"]);
+    assert!(o.status.success(), "{}", said(&o));
+}
+
+#[test]
+fn what_a_killed_terminal_left_is_cleared_by_the_next_one() {
+    let rig = Rig::new(AGENT);
+    assert!(rig.th(&["spawn", "ann", "--on", "claude", "-b"]).status.success());
+    let dir = rig.0.path().join("hosts");
+    let record = std::fs::read_dir(&dir).unwrap().flatten().find_map(|e| read_record(&e.path()).ok()).unwrap();
+    for pid in [record.pid, record.child_pid] {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    let since = Instant::now();
+    while record.host_alive() {
+        assert!(since.elapsed() < WAIT);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(rig.th(&["spawn", "bob", "--on", "claude", "-b"]).status.success());
+    assert_eq!(hosts(&dir), 1);
+}

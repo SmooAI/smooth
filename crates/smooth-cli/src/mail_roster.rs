@@ -150,7 +150,7 @@ pub async fn roster(store: &Mail, me: &str, dirs: &Dirs) -> Result<Roster> {
 /// As for [`roster`].
 pub async fn with_closed(store: &Mail, me: &str, dirs: &Dirs) -> Result<Roster> {
     let messages = conversation(store, me).await?;
-    let terminals = crate::agent_session::terminals();
+    let terminals = crate::agent_terminal::all();
     let agents = agents(store.list_agents().await?, me, dirs, &terminals, |name| {
         store.local().and_then(|s| s.session_of(name).ok().flatten())
     });

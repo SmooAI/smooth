@@ -56,8 +56,11 @@ pub enum AgentCommands {
         #[arg(long)]
         session: Option<String>,
         #[arg(long)]
-        tmux: Option<String>,
+        terminal: Option<String>,
     },
+    /// Show a background agent's terminal. th runs this in panes.
+    #[command(hide = true)]
+    View { terminal: String },
     /// List registered agents (most recently seen first). Agents whose process
     /// is gone are reaped to `offline` first.
     List {
@@ -614,7 +617,8 @@ pub async fn cmd_agent(cmd: AgentCommands) -> Result<()> {
             record_session(&s, &name);
             println!("{} registered as {} ({})", "✓".green().bold(), name.green().bold(), harness.dimmed());
         }
-        AgentCommands::Title { name, session, tmux } => crate::agent_session::title(&name, session.as_deref(), tmux.as_deref())?,
+        AgentCommands::Title { name, session, terminal } => crate::agent_session::title(&name, session.as_deref(), terminal.as_deref())?,
+        AgentCommands::View { terminal } => crate::agent_terminal::open(&terminal, "the agent", crate::agent_terminal::Window::Its)?,
         AgentCommands::List { json } => {
             let agents = s.list_agents().await?;
             if json {

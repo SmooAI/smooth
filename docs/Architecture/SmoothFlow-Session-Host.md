@@ -189,6 +189,31 @@ completes the handshake replaces the current one: the host sends the old one
 crash work even when the dead daemon's socket is still half-open. Two daemons
 never fight over a host because only the record's `owner` adopts it.
 
+### Viewers
+
+A `hello` with `"viewer": true` opens a connection beside the daemon's instead
+of replacing it, and up to 32 can be open. A viewer gets the same `output` and
+`exit`, may type, resize and take snapshots, and doesn't count as an owner.
+`th` runs the agents of `th spawn` this way: their hosts have the owner
+`th-spawn`, so no daemon adopts them, and every window that shows one is a
+viewer.
+
+A session has one size, and it follows the window somebody types in:
+
+- A viewer's `resize` says how big its window is. It applies at once only while
+  no other viewer has typed in the last two minutes and no daemon holds the
+  session; otherwise the host remembers it.
+- `input`, `paste` and `key` from a viewer make its size apply before the keys
+  arrive. A viewer that never sent a size changes nothing, so a program can
+  read a screen or press a key unnoticed.
+- What a terminal reports on its own is not typing: answers to queries, focus,
+  the colour scheme, the mouse moving over it.
+- When the window that was typed in closes, the newest of the others gets its
+  size.
+
+After every change the host sends `size{cols, rows, seq}` to all viewers. One
+whose window has another size draws the part around the cursor.
+
 Liveness: either side may send `ping{req}`; the other answers `pong{req}`.
 The daemon pings every 10 s and treats 3 missed pongs as a dead connection
 (it reconnects; it does not assume the session died).
@@ -201,7 +226,7 @@ The daemon pings every 10 s and treats 3 missed pongs as a dead connection
 | `paste`    | —                                            | UTF-8 text | Encoded by `Vt::encode_paste`: wrapped in `ESC[200~ … ESC[201~` when the VT has mode 2004 on, else with newlines sent as CRs. ESC, NUL, DEL and similar control bytes become spaces either way, so a paste can't end itself early. |
 | `key`      | `name`, `repeat?`, `req?`                    | —          | A manifest key name (`Enter`, `C-c`, `Right`, `S-Tab`, …) encoded through libghostty-vt's key encoder under the VT's current cursor-key mode (DECCKM) and Kitty keyboard flags. Unknown names answer `error`.                      |
 | `resize`   | `req`, `cols`, `rows`                        | —          | Resizes the PTY (SIGWINCH) and the VT. Answered `resized{req, seq, changed}`; `changed` is false when the size was already that.                                                                                                   |
-| `snapshot` | `req`, `max_bytes`                           | —          | Answered `snapshot{req, seq, cols, rows, alternate, fidelity}` with the VT snapshot in the body.                                                                                                                                   |
+| `snapshot` | `req`, `max_bytes`, `screen_only?`           | —          | Answered `snapshot{req, seq, cols, rows, alternate, fidelity}` with the VT snapshot in the body. `screen_only` leaves out the history.                                                                                             |
 | `screen`   | `req`                                        | —          | Answered `screen{req, seq, cols, rows, alternate_on, cursor_x, cursor_y, title, modes}` with the visible screen as plain text in the body (formatter `PLAIN`). This replaces `capture-pane` for state scraping.                    |
 | `kill`     | `req`, `signal` (`term`\|`kill`), `grace_ms` | —          | Signals the child's process group (`killpg`; on Windows, the job object), and after `grace_ms` (default 3000) sends `kill` if it is still alive. Answered `ok{req}`; the `exit` notification follows.                              |
 | `release`  | —                                            | —          | Valid only after `exit`: the daemon has stored the status and final screen. The host deletes its record and socket and exits 0.                                                                                                    |
@@ -219,6 +244,7 @@ kitty_keyboard}`, all read from the VT. `title` is the last OSC 0/2 title, or
 | `output`  | `seq`                                         | bytes | PTY bytes, already fed to the VT. `seq` rises by 1 per message.                                                                                                                   |
 | `overrun` | `through_seq`                                 | —     | The daemon fell behind and the host dropped queued output through `through_seq`. The daemon must request a `snapshot` and send every attached client a `flow.replay`.             |
 | `exit`    | `code`, `signal`, `seq`                       | —     | The child exited. `code` is its exit status or `null`; `signal` is the terminating signal or `null`. `seq` is the final output `seq`. The record already carries the same `exit`. |
+| `size`    | `cols`, `rows`, `seq`                         | —     | Viewers only: the session has this size from output `seq` on.                                                                                                                     |
 | `error`   | `req?`, `code`, `message`                     | —     | `auth`, `version`, `superseded`, `frame_too_large`, `unknown_type`, `bad_request`, `not_exited`, `unknown_key`.                                                                   |
 | answers   | `resized`, `snapshot`, `screen`, `ok`, `pong` | —     | As in the table above.                                                                                                                                                            |
 

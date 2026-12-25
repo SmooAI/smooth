@@ -242,6 +242,7 @@ fn raw_hello(socket: &Path, token: &str) -> UnixStream {
             protocol: (1, 1),
             token: token.into(),
             client: "raw".into(),
+            viewer: false,
         },
         &[],
     )
@@ -796,4 +797,112 @@ fn a_long_host_dir_moves_the_socket_to_tmpdir() {
     c.ping().unwrap();
     assert!(kill_host(&deep, &rec, Duration::from_secs(2)));
     assert!(!rec.socket.exists());
+}
+
+// ── Viewers ───────────────────────────────────────────────────────────
+
+fn view(s: &Session) -> (HostClient, Events) {
+    let events = Events::default();
+    let v = HostClient::view(&s.spawned.socket, &s.req.token, events.sink()).unwrap();
+    (v, events)
+}
+
+fn sizes(e: &Events) -> Vec<(u16, u16)> {
+    e.all()
+        .iter()
+        .filter_map(|e| match e {
+            HostEvent::Size { cols, rows, .. } => Some((*cols, *rows)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn everyone_sees_the_output_and_anyone_can_type() {
+    let rig = Rig::new();
+    let s = rig.start_with(rig.request(&["cat"]));
+    let (a, seen_a) = view(&s);
+    let (b, seen_b) = view(&s);
+    a.input(b"from-a\n").unwrap();
+    b.input(b"from-b\n").unwrap();
+    for e in [&s.events, &seen_a, &seen_b] {
+        e.wait_text("from-a");
+        e.wait_text("from-b");
+    }
+    assert!(
+        !s.events.all().iter().any(|e| matches!(e, HostEvent::Error { .. })),
+        "a viewer takes nothing over"
+    );
+    b.close();
+    s.client.ping().unwrap();
+    a.input(b"still-here\n").unwrap();
+    seen_a.wait_text("still-here");
+}
+
+#[test]
+fn the_terminal_fits_the_window_that_is_typed_in() {
+    let rig = Rig::new();
+    let s = rig.start_with(rig.request(&["cat"]));
+    s.client.close();
+    // The host notices on its own time that the daemon has gone.
+    let (mac, seen_mac) = view(&s);
+    eventually("the only window gets its size", || {
+        mac.resize(150, 40).unwrap();
+        mac.screen().unwrap().cols == 150
+    });
+    // The first one typed, so a phone that looks on doesn't change anything …
+    mac.input(b"m").unwrap();
+    let (phone, seen_phone) = view(&s);
+    assert!(!phone.resize(45, 60).unwrap().changed);
+    assert_eq!(mac.screen().unwrap().cols, 150);
+    // … until somebody types on it, and both hear of that.
+    phone.input(b"p").unwrap();
+    seen_phone.wait("phone size", |e| e.iter().any(|x| matches!(x, HostEvent::Size { cols: 45, rows: 60, .. })));
+    seen_mac.wait("phone size", |e| e.iter().any(|x| matches!(x, HostEvent::Size { cols: 45, rows: 60, .. })));
+    // A window that only looks on may change without disturbing the other.
+    assert!(!mac.resize(140, 40).unwrap().changed);
+    mac.input(b"m").unwrap();
+    seen_phone.wait("mac size", |e| e.iter().any(|x| matches!(x, HostEvent::Size { cols: 140, .. })));
+    // Whoever is left gets the terminal.
+    mac.close();
+    eventually("the phone's size again", || phone.screen().unwrap().cols == 45);
+    assert_eq!(sizes(&seen_phone), [(45, 60), (140, 40), (45, 60)]);
+}
+
+#[test]
+fn a_viewer_leaves_the_size_to_the_daemon_until_it_types() {
+    let rig = Rig::new();
+    let s = rig.start_with(rig.request(&["cat"]));
+    s.client.resize(100, 30).unwrap();
+    let (v, _) = view(&s);
+    assert!(!v.resize(50, 20).unwrap().changed);
+    v.input(b"x").unwrap();
+    eventually("the viewer's size", || v.screen().unwrap().cols == 50);
+    assert!(s.client.resize(100, 30).unwrap().changed, "the daemon still decides");
+}
+
+#[test]
+fn a_viewer_keeps_an_ended_host_until_it_has_read_the_end() {
+    let rig = Rig::new();
+    let mut req = rig.request(&["sh", "-c", "read x; echo bye; exit 3"]);
+    req.linger_secs = 0;
+    let s = rig.start_with(req);
+    let (v, seen) = view(&s);
+    s.client.close();
+    v.input(b"\n").unwrap();
+    assert_eq!(seen.exit().0, Some(3));
+    assert!(v.snapshot(1 << 20).unwrap().data.windows(3).any(|w| w == b"bye"));
+    v.close();
+    eventually("the host is gone", || !record_path(rig.path(), &s.id).exists());
+}
+
+#[test]
+fn a_snapshot_can_leave_the_history_out() {
+    let rig = Rig::new();
+    let s = rig.start("i=0; while [ $i -lt 60 ]; do echo line-$i; i=$((i+1)); done; read x");
+    s.wait_screen("line-59");
+    let all = String::from_utf8(s.client.snapshot(1 << 20).unwrap().data).unwrap();
+    let screen = String::from_utf8(s.client.snapshot_screen(1 << 20).unwrap().data).unwrap();
+    assert!(all.contains("line-3\r") && all.contains("line-59"));
+    assert!(!screen.contains("line-3\r") && screen.contains("line-59"), "{screen:?}");
 }

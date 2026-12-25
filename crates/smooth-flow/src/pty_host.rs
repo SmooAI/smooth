@@ -288,6 +288,8 @@ fn handler(shared: Weak<Shared>, entry: Weak<Entry>, generation: u64) -> OnEvent
             HostEvent::Error { code, message } => {
                 tracing::debug!(session = %e.id, %code, %message, "flow: session host error");
             }
+            // Only viewers are told, and this connection isn't one.
+            HostEvent::Size { .. } => {}
             HostEvent::Closed => {
                 {
                     let mut slot = lock(&e.slot);

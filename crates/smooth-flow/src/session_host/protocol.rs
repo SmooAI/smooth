@@ -265,6 +265,10 @@ pub enum ClientMsg {
         token: String,
         #[serde(default)]
         client: String,
+        /// Additive: look on (and type) beside the daemon and other viewers
+        /// instead of taking the host over.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        viewer: bool,
     },
     /// Body: bytes for the PTY, as-is.
     Input,
@@ -288,6 +292,9 @@ pub enum ClientMsg {
     Snapshot {
         req: u64,
         max_bytes: usize,
+        /// Additive: the screen without the history above it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        screen_only: bool,
     },
     Screen {
         req: u64,
@@ -349,6 +356,13 @@ pub enum HostMsg {
         seq: u64,
         changed: bool,
     },
+    /// To viewers only: the terminal has this size from here on. Output with
+    /// a greater `seq` is for the new size.
+    Size {
+        cols: u16,
+        rows: u16,
+        seq: u64,
+    },
     /// Body: the VT snapshot.
     Snapshot {
         req: u64,
@@ -380,7 +394,9 @@ pub enum HostMsg {
 }
 
 /// The `type` names of [`HostMsg`], for [`classify`].
-pub const HOST_TYPES: &[&str] = &["hello", "output", "overrun", "exit", "error", "resized", "snapshot", "screen", "ok", "pong"];
+pub const HOST_TYPES: &[&str] = &[
+    "hello", "output", "overrun", "exit", "error", "resized", "size", "snapshot", "screen", "ok", "pong",
+];
 
 impl HostMsg {
     /// An `error` answer.
@@ -477,6 +493,7 @@ mod tests {
                 protocol: (1, 1),
                 token: "ab".repeat(32),
                 client: "smooth-daemon/0.52.0".into(),
+                viewer: true,
             },
             ClientMsg::Input,
             ClientMsg::Paste,
@@ -491,7 +508,11 @@ mod tests {
                 req: None,
             },
             ClientMsg::Resize { req: 1, cols: 120, rows: 40 },
-            ClientMsg::Snapshot { req: 2, max_bytes: 1 << 20 },
+            ClientMsg::Snapshot {
+                req: 2,
+                max_bytes: 1 << 20,
+                screen_only: true,
+            },
             ClientMsg::Screen { req: 3 },
             ClientMsg::Kill {
                 req: 4,

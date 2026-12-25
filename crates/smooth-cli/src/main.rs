@@ -37,6 +37,7 @@ mod imessage_setup;
 mod install_prompt;
 use smooth_tools::mcp_config;
 mod agent_session;
+mod agent_terminal;
 mod board;
 mod board_screen;
 /// th-19dac1: `th harness` — per-provider toolbox setup (EPIC th-1945b9).
@@ -618,7 +619,7 @@ enum Commands {
     /// Start a named agent on any harness: `th spawn fix-login --on codex "…"`
     ///
     /// In your terminal it opens right there. Run by an agent, or with
-    /// `--background`, it starts under tmux; `th resume <name>` opens it.
+    /// `--background`, it starts in a terminal of its own; `th resume <name>` opens it.
     Spawn(agent_session::SpawnArgs),
     /// Open an agent's session again by name, whatever harness it is on
     ///
@@ -2129,6 +2130,12 @@ fn main() -> Result<()> {
     // the 8 MB thread and the tokio runtime exist.
     if let Some(code) = cargo_cmd::dispatch_wrapper() {
         std::process::exit(code);
+    }
+    // The terminal of a background agent is a small process of its own. It has
+    // to leave this session while there is only one thread.
+    #[cfg(feature = "pty-host")]
+    if agent_terminal::run_host() {
+        std::process::exit(1);
     }
     let runner = std::thread::Builder::new().name("main".into()).stack_size(MAIN_STACK_SIZE).spawn(|| {
         tokio::runtime::Builder::new_multi_thread()
