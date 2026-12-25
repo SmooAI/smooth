@@ -67,9 +67,10 @@ codex|opencode|cursor` is `th pkg install <this dir> --harness <x>` plus the
       `cc-smooth-th-e651bc-agent-onboard-a21c`) with `--no-push` (registration
       fires on every start; pearls are local SQLite so it is cheap).
     - `on-first-prompt.sh` (UserPromptSubmit) fires **once**, after the first
-      prompt, nudging a placeholder session to rename itself to a task-meaningful
-      handle: `th agent rename --from <placeholder> --to <new>` (carries its mail
-      over). Workers are never nudged.
+      prompt. In a repo it asks to put the work on a pearl, so that it shows in
+      SmoothFlow. A placeholder session is also asked to rename itself to a
+      task-meaningful handle: `th agent rename --from <placeholder> --to <new>`
+      (carries its mail over); one started with a name keeps it.
       Registration is always-on and safe — since pearl th-374f85 the mailbox is a
       machine-level SQLite file, so a register is a millisecond-scale local write.
       No `th` on PATH → the hooks are a no-op and the rest of

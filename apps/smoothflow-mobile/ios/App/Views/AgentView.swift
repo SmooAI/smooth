@@ -39,6 +39,17 @@ struct AgentView: View {
         storyKey.flatMap { board.stories[$0] }
     }
 
+    /// The agent by itself: what was said to it, its steps, the files it wrote.
+    /// Not kept by repo, so any of them can answer.
+    private var ownKey: BoardStore.Key? {
+        guard agent != nil, let root = job?.root ?? board.board?.repos.first?.root else { return nil }
+        return BoardStore.Key(root: root, id: agentName)
+    }
+
+    private var own: Story? { ownKey.flatMap { board.stories[$0] } }
+    private var talk: Story? { story ?? own }
+    private var docs: [Story.Doc] { Story.docs(of: story, and: own) }
+
     private var draftKey: String { "agent:\(agentName)" }
     private var draft: Binding<String> {
         Binding(
@@ -87,6 +98,10 @@ struct AgentView: View {
             guard let storyKey else { return }
             await board.follow(storyKey)
         }
+        .task(id: ownKey) {
+            guard let ownKey else { return }
+            await board.follow(ownKey)
+        }
     }
 
     private var page: some View {
@@ -114,7 +129,7 @@ struct AgentView: View {
                         showNavTitle = scrolledPast
                     }
                 }
-                .onChange(of: story?.lines.count ?? 0) { _, _ in
+                .onChange(of: talk?.lines.count ?? 0) { _, _ in
                     guard tab == .chat else { return }
                     withAnimation(FlowTheme.transition(reduceMotion: reduceMotion)) { proxy.scrollTo("bottom") }
                 }
@@ -214,18 +229,18 @@ struct AgentView: View {
 
     private var chatTab: some View {
         LazyVStack(alignment: .leading, spacing: FlowTheme.Space.md) {
-            if let story {
-                if story.lines.isEmpty && agent?.needsYou != true {
+            if let talk {
+                if talk.lines.isEmpty && agent?.needsYou != true {
                     Text("No messages yet.")
                         .font(FlowTheme.TextStyle.callout)
                         .foregroundStyle(FlowTheme.muted)
                         .padding(.top, FlowTheme.Space.lg)
                 } else {
-                    ForEach(story.lines) { line in
+                    ForEach(talk.lines) { line in
                         StoryLineRow(line: line)
                     }
                 }
-            } else if storyKey != nil {
+            } else if ownKey != nil {
                 HStack(spacing: FlowTheme.Space.sm) {
                     AuroraSpinner()
                     Text("Reading…").font(FlowTheme.TextStyle.callout).foregroundStyle(FlowTheme.muted)
@@ -261,14 +276,15 @@ struct AgentView: View {
                         }
                     }
                 }
-            } else {
-                Text("\(agentName) isn't assigned to a specific task right now.")
+            } else if own?.tasks.isEmpty != false {
+                Text("\(agentName) isn't on a pearl, and hasn't written down any steps. Ask for either in the chat.")
                     .font(FlowTheme.TextStyle.callout)
                     .foregroundStyle(FlowTheme.muted)
                     .padding(.top, FlowTheme.Space.lg)
             }
 
-            if let tasks = story?.tasks, !tasks.isEmpty {
+            let tasks = (story?.tasks ?? []) + (own?.tasks ?? [])
+            if !tasks.isEmpty {
                 ForEach(tasks) { task in
                     FlowSurfaceCard(padding: FlowTheme.Space.md) {
                         HStack(spacing: FlowTheme.Space.sm) {
@@ -288,7 +304,7 @@ struct AgentView: View {
 
     private var docsTab: some View {
         VStack(alignment: .leading, spacing: FlowTheme.Space.md) {
-            if let docs = story?.docs, !docs.isEmpty {
+            if !docs.isEmpty {
                 ForEach(docs) { doc in
                     FlowSurfaceCard {
                         VStack(alignment: .leading, spacing: FlowTheme.Space.sm) {
@@ -309,7 +325,7 @@ struct AgentView: View {
                     }
                 }
             } else {
-                Text("No docs yet.")
+                Text("Markdown files that \(agentName) writes show up here.")
                     .font(FlowTheme.TextStyle.callout)
                     .foregroundStyle(FlowTheme.muted)
                     .padding(.top, FlowTheme.Space.lg)
@@ -366,7 +382,7 @@ struct AgentView: View {
             switch result {
             case .success:
                 board.drafts[draftKey] = ""
-                if let storyKey { await board.read(storyKey) }
+                for key in [storyKey, ownKey].compactMap(\.self) { await board.read(key) }
             case let .failure(err):
                 refusal = err.text
             }

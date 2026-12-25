@@ -1,5 +1,10 @@
 # SmoothFlow for iPhone
 
+## 0.13.0
+
+- Task shows the steps an agent keeps for itself, and Docs the Markdown files it writes. The Mac needs the newest SmoothFlow for this.
+- Chat, Task and Docs also work for an agent that is on no pearl.
+
 ## 0.12.1
 
 - Terminals show what is in them. They were connected, but stayed blank.

@@ -306,6 +306,7 @@ test('flow.board: the projects, one card, and a question that gets its answer', 
         const [name] = asks(before);
         assert.ok(name, 'somebody asks in the fixture');
         assert.ok((await ask('card', { root: '/r', id: 'th-login1' })).data.messages.length > 0);
+        assert.equal((await ask('card', { root: '/r', id: name })).data.docs[0].name, 'findings.md');
         assert.equal((await ask('send', { root: '/r', to: name, body: 'the blue one' })).status, 200);
         assert.ok(!asks(await ask('')).includes(name));
         const gone = await ask('send', { root: '/r', to: 'nobody', body: 'hi' });

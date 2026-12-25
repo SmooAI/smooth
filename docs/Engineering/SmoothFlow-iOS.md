@@ -21,6 +21,13 @@ Mac's own Tailscale address. There is no account and no server in between.
   tailnet. It accepts only `.ts.net` names that resolve inside the tailnet.
 - Projects and their agents come over the same socket: `flow.board` asks the Mac what
   its `/api/board` would answer (`BoardStore`).
+- An agent's Task and Docs need nothing from the agent. `th board show <agent>`
+  reads its log for the list of steps it last wrote (Antigravity, Codex, and Claude
+  Code where it keeps one) and the Markdown files it wrote, and shows the files as
+  they are now. Files in temp folders, changesets and an agent's memory are left out.
+  Each look reads on from where the last one stopped, which is kept in
+  `~/.smooth/agent-sessions/work/`. OpenCode keeps no log to read
+  (`crates/smooth-cli/src/agent_work.rs`).
 - An agent's Terminal tab uses the frames of a session's terminal, with
   `agent:<name>` as the session. It shows what `th board terminal <name>` does: the
   agent's own screen, or **Watching** for one that runs in another window on the Mac.

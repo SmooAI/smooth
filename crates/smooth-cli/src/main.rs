@@ -38,6 +38,7 @@ mod install_prompt;
 use smooth_tools::mcp_config;
 mod agent_session;
 mod agent_terminal;
+mod agent_work;
 mod board;
 mod board_screen;
 /// th-19dac1: `th harness` — per-provider toolbox setup (EPIC th-1945b9).

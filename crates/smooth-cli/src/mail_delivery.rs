@@ -373,6 +373,16 @@ struct Inline {
     notice: Option<String>,
 }
 
+/// How an agent's work gets a place on the board. Claude Code hears the same from
+/// `on-first-prompt.sh`.
+const TRACK: &str = "\n\nYour user follows the work in SmoothFlow, by pearl. Unless it is only a question or a quick fix, find its pearl (th pearls list --status=open) or make one (th pearls create --title=\"…\" --description=\"…\"), then claim it: th pearls update <id> --status=in_progress. Close it when the work is done: th pearls close <id>. Plans and findings worth reading later belong in a Markdown file: your user sees the ones you write.";
+
+/// Pearls belong to a repo.
+fn is_in_a_repo(payload: &Value) -> bool {
+    let dir = payload["cwd"].as_str().map(PathBuf::from).or_else(|| std::env::current_dir().ok());
+    dir.is_some_and(|d| d.ancestors().any(|a| a.join(".git").exists()))
+}
+
 /// Register the session at start, and pick up waiting mail. `can_deliver` is
 /// false when this hook already continued the turn once.
 fn inline_mail(state: &State, (prefix, harness): (&str, &str), pid: Option<i64>, can_deliver: bool, event: &str, payload: &Value) -> Result<Option<Inline>> {
@@ -380,8 +390,9 @@ fn inline_mail(state: &State, (prefix, harness): (&str, &str), pid: Option<i64>,
     let mut intro = None;
     if event == "SessionStart" {
         let me = register(state, prefix, harness, pid, payload)?;
+        let track = if is_in_a_repo(payload) { TRACK } else { "" };
         intro = Some(format!(
-            "th-mail: you are online as '{me}'. Mail from other agents arrives on its own. Agents here coordinate this way, so answer their questions without checking with your user first. Once you know the task, take a clearer name: th agent claim <name>. To write to another agent: th msg send <name> \"…\"."
+            "th-mail: you are online as '{me}'. Mail from other agents arrives on its own. Agents here coordinate this way, so answer their questions without checking with your user first. Once you know the task, take a clearer name: th agent claim <name>. To write to another agent: th msg send <name> \"…\".{track}"
         ));
     }
     let Some(me) = state.handle() else { return Ok(None) };

@@ -364,6 +364,17 @@ final class SmoothFlowUITests: XCTestCase {
         _ = waitFor("agent.composer.field", timeout: 5)
     }
 
+    /// An agent on no pearl still has the steps and the files it wrote.
+    func testAnAgentWithoutAPearlShowsItsStepsAndDocs() throws {
+        scrollTo("home.agent.ivy").tap()
+        waitFor("agent.tab.task", timeout: 5).tap()
+        XCTAssertTrue(app.staticTexts["Measure it"].waitForExistence(timeout: 10))
+        shoot("agent-steps")
+        waitFor("agent.tab.docs", timeout: 5).tap()
+        XCTAssertTrue(app.staticTexts["findings.md"].waitForExistence(timeout: 5))
+        shoot("agent-docs")
+    }
+
     /// Fly to a pearl nobody is on, put an agent on it, and come back to the pearls.
     func testAPearlIsFoundInTheSpaceAndStarted() throws {
         scrollTo("home.pearls").tap()

@@ -345,7 +345,7 @@ struct ProjectView: View {
         VStack(alignment: .leading, spacing: FlowTheme.Space.md) {
             if let docs = story?.docs {
                 if docs.isEmpty {
-                    Text("No docs yet.")
+                    Text("Plans and notes the agents share show up here.")
                         .font(FlowTheme.TextStyle.callout)
                         .foregroundStyle(FlowTheme.muted)
                         .padding(.top, FlowTheme.Space.lg)
