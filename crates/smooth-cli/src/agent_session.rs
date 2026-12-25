@@ -88,6 +88,14 @@ impl Engine {
         }
     }
 
+    /// This engine for an agent that starts in `dir`: the person may have said
+    /// in the settings that agents can trust that folder.
+    fn starting_in(&self, dir: &Path) -> Self {
+        let mut engine = self.clone();
+        engine.trust = engine.trust || is_trusted(dir, &trusted_folders());
+        engine
+    }
+
     fn effort_args(&self, on: &str) -> Vec<String> {
         match (&self.effort, on) {
             (None, _) | (_, "opencode") => vec![],
@@ -110,7 +118,7 @@ pub struct SpawnArgs {
     name: String,
     /// claude | codex | opencode | antigravity, with a model and effort if you
     /// like: codex:gpt-6.3-astra@high, claude:opus, claude@max. Defaults to the
-    /// harness this runs in, else claude.
+    /// spawn.default setting, then to the harness this runs in, then to claude.
     #[arg(long, short = 'o')]
     on: Option<String>,
     /// Where it works. Defaults to this folder.
@@ -124,6 +132,11 @@ pub struct SpawnArgs {
     /// do this: th settings set spawn.panes true
     #[arg(long)]
     pane: bool,
+    /// Let it trust the folder, so that it doesn't stop to ask. Files there can
+    /// run code. To always do this for a folder and what is in it:
+    /// th settings set spawn.trusted /full/path
+    #[arg(long)]
+    trust: bool,
     /// What it should start on.
     prompt: Vec<String>,
 }
@@ -156,15 +169,32 @@ pub async fn cmd_spawn(args: SpawnArgs) -> Result<()> {
     let mail = Mail::open().await?;
     let store = local(&mail)?;
     let name = args.name.trim();
-    let seat = crate::project_team::Seat::parse("", &args.on.unwrap_or_else(own_harness))?;
+    let seat = crate::project_team::Seat::parse("", &args.on.unwrap_or_else(|| default_agent().unwrap_or_else(own_harness)))?;
     let harness = harness_of(&seat.on)?;
     let dir = args.dir.unwrap_or_else(|| PathBuf::from("."));
     let dir = dir.canonicalize().with_context(|| format!("no folder {}", dir.display()))?;
     let prompt = args.prompt.join(" ");
-    if !args.background && !args.pane && has_person() {
-        return Err(prepare(store, name, &harness, &seat.engine(), dir, &prompt, None)?.0.here());
+    if args.trust {
+        // An agent must not widen what another one may do.
+        if current_session_id().is_some() {
+            bail!("only a person can say that a folder is trusted. Ask your user to run this, or to add the folder: th settings set spawn.trusted");
+        }
+        if is_too_wide(&dir) {
+            bail!("{} is too much to trust at once. Choose a folder inside it", dir.display());
+        }
     }
-    let started = start_in_background(store, name, &harness, &seat.engine(), dir, &prompt)?;
+    let engine = Engine {
+        trust: args.trust,
+        ..seat.engine()
+    };
+    if !args.background && !args.pane && has_person() {
+        let (launch, session) = prepare(store, name, &harness, &engine.starting_in(&dir), dir, &prompt, None)?;
+        if let Some(id) = session.filter(|_| harness.name == "opencode") {
+            title_later(name, &["--session", &id], false);
+        }
+        return Err(launch.here());
+    }
+    let started = start_in_background(store, name, &harness, &engine, dir, &prompt)?;
     println!("{} started {} on {} in the background", "✓".green().bold(), name.green().bold(), seat.runs_on());
     show_pane(name, &started.tmux, args.pane);
     println!("  open it      th resume {name}");
@@ -187,7 +217,8 @@ pub struct Started {
 
 pub fn start_in_background(store: &MailStore, name: &str, harness: &Manifest, engine: &Engine, dir: PathBuf, prompt: &str) -> Result<Started> {
     let tmux = tmux_name(name);
-    let (launch, session) = prepare(store, name, harness, engine, dir.clone(), prompt, Some(&tmux))?;
+    let engine = &engine.starting_in(&dir);
+    let (launch, session) = prepare(store, name, harness, engine, dir, prompt, Some(&tmux))?;
     if let Err(e) = launch.in_tmux(&tmux) {
         // Nothing runs under this name, so don't leave it taken.
         if let Some(id) = &session {
@@ -196,8 +227,10 @@ pub fn start_in_background(store: &MailStore, name: &str, harness: &Manifest, en
         }
         return Err(e);
     }
-    if engine.trust && harness.name == "claude" {
-        answer_trust(&tmux, &dir);
+    match (harness.name.as_str(), &session) {
+        ("opencode", Some(id)) => title_later(name, &["--session", id], true),
+        ("codex" | "antigravity", _) => title_later(name, &["--tmux", &tmux], true),
+        _ => {}
     }
     Ok(Started {
         tmux,
@@ -241,6 +274,9 @@ fn prepare(
     );
     argv.splice(0..0, engine.effort_args(&harness.name));
     argv.splice(0..0, engine.trust_args(&harness.name, &dir));
+    if harness.name == "claude" {
+        argv.splice(0..0, ["--name".to_string(), name.to_string()]);
+    }
     let mut token = None;
     if let Some(id) = &session {
         if harness.name == "opencode" {
@@ -256,7 +292,17 @@ fn prepare(
     } else {
         token = Some(leave_name(&state, name, tmux)?);
     }
-    Ok((Launch { dir, program, argv, token }, session))
+    let answers_trust = engine.trust && harness.name == "claude";
+    Ok((
+        Launch {
+            dir,
+            program,
+            argv,
+            token,
+            answers_trust,
+        },
+        session,
+    ))
 }
 
 pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
@@ -322,6 +368,7 @@ pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
 }
 
 fn reopening(harness: &Manifest, engine: &Engine, dir: PathBuf, session: &str) -> Result<Launch> {
+    let engine = engine.starting_in(&dir);
     let vars = Vars {
         session_id: Some(session),
         ..Vars::default()
@@ -334,6 +381,7 @@ fn reopening(harness: &Manifest, engine: &Engine, dir: PathBuf, session: &str) -
         program: installed(harness)?,
         argv,
         token: None,
+        answers_trust: engine.trust && harness.name == "claude",
     })
 }
 
@@ -367,10 +415,7 @@ pub fn bring_back(store: &MailStore, name: &str, engine: &Engine) -> Result<bool
     }
     let Ok(dir) = folder(&dirs, &agent, &session) else { return Ok(false) };
     let harness = harness_of(&agent.harness)?;
-    let tmux = reopen(store, &dirs, &agent, &session, &harness, reopening(&harness, engine, dir.clone(), &session)?)?;
-    if engine.trust && harness.name == "claude" {
-        answer_trust(&tmux, &dir);
-    }
+    let tmux = reopen(store, &dirs, &agent, &session, &harness, reopening(&harness, engine, dir, &session)?)?;
     show_pane(name, &tmux, false);
     Ok(true)
 }
@@ -413,6 +458,37 @@ fn check_name(name: &str) -> Result<()> {
         bail!("'{name}' can't be a name. Use lowercase letters, digits and dashes, for example: fix-login");
     }
     Ok(())
+}
+
+/// What the person wants work to go to when nobody says otherwise.
+pub fn default_agent() -> Option<String> {
+    smooth_policy::settings::raw("spawn.default").filter(|v| !v.trim().is_empty())
+}
+
+/// The folders that the person lets agents trust. Not from the environment:
+/// any agent can set that for the ones it starts.
+fn trusted_folders() -> Vec<PathBuf> {
+    use smooth_policy::settings::{def, SettingsFile, Typed};
+    let Some(def) = def("spawn.trusted") else { return vec![] };
+    match SettingsFile::load_default().ok().and_then(|f| f.get(def)) {
+        Some(Ok(Typed::List(all))) => all.into_iter().map(PathBuf::from).collect(),
+        _ => vec![],
+    }
+}
+
+fn is_trusted(dir: &Path, folders: &[PathBuf]) -> bool {
+    let Ok(dir) = dir.canonicalize() else { return false };
+    folders
+        .iter()
+        .filter(|f| f.is_absolute())
+        .filter_map(|f| f.canonicalize().ok())
+        .any(|f| !is_too_wide(&f) && dir.starts_with(f))
+}
+
+/// The home folder and everything above it hold far more than one project.
+pub fn is_too_wide(dir: &Path) -> bool {
+    let home = dirs_next::home_dir().unwrap_or_default();
+    dir.parent().is_none() || home.canonicalize().is_ok_and(|h| h.starts_with(dir))
 }
 
 fn own_harness() -> String {
@@ -508,6 +584,96 @@ fn waiting_names(state: &Path) -> Vec<(String, String)> {
 pub fn claim_name(state: &Path, session: &str, store: &MailStore) -> Option<String> {
     let token = std::env::var(TOKEN_VAR).ok()?;
     claim_name_with(&token, state, session, store)
+}
+
+// ── The name inside the harness itself ────────────────────────────────
+
+/// Give a session its agent's name in the harness's own list of sessions too.
+/// On its own, because the session has to be up first. A name that doesn't get
+/// there changes nothing else, so nobody waits for it.
+fn title_later(name: &str, session: &[&str], in_tmux: bool) {
+    let Ok(th) = std::env::current_exe() else { return };
+    let args = ["agent", "title", name].into_iter().chain(session.iter().copied());
+    if in_tmux {
+        // Harnesses end everything that a command of theirs has started. The
+        // tmux server is not one of those.
+        let command: Vec<String> = std::iter::once(th.to_string_lossy().as_ref()).chain(args).map(quoted).collect();
+        let _ = tmux().args(["run-shell", "-b", &format!("{} >/dev/null 2>&1", command.join(" "))]).output();
+        return;
+    }
+    let mut c = Command::new(th);
+    c.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let _ = c.spawn();
+}
+
+/// The other end of [`title_later`]: `OpenCode` has a request for it, Codex and
+/// Antigravity a command to type.
+pub fn title(name: &str, session: Option<&str>, tmux_name: Option<&str>) -> Result<()> {
+    check_name(name)?;
+    let every = std::time::Duration::from_millis(700);
+    if let Some(id) = session.filter(|s| is_safe_id(s)) {
+        let opencode = installed(&harness_of("opencode")?)?;
+        let body = serde_json::json!({ "title": name }).to_string();
+        for _ in 0..40 {
+            std::thread::sleep(every);
+            let done = Command::new(&opencode)
+                .args(["api", "session.update", "--param", &format!("sessionID={id}"), "--data", &body])
+                .output()?;
+            if done.status.success() {
+                return Ok(());
+            }
+        }
+    }
+    let Some(tmux_name) = tmux_name else { return Ok(()) };
+    let pane = format!("={tmux_name}:");
+    let mut has_typed = false;
+    // The person may first have to answer a question, so be patient.
+    let mut looks = 800;
+    while looks > 0 {
+        looks -= 1;
+        std::thread::sleep(every);
+        let screen = tmux().args(["capture-pane", "-p", "-t", &pane]).output()?;
+        let cursor = tmux().args(["display-message", "-p", "-t", &pane, "#{cursor_x} #{cursor_y}"]).output()?;
+        if !screen.status.success() {
+            return Ok(());
+        }
+        let screen = String::from_utf8_lossy(&screen.stdout);
+        if !can_type(&screen, &String::from_utf8_lossy(&cursor.stdout)) || (has_typed && is_titled(&screen, name)) {
+            continue;
+        }
+        tmux().args(["send-keys", "-t", &pane, "-l", &format!("/rename {name}")]).output()?;
+        // Text and Enter at once would look like a paste.
+        std::thread::sleep(every);
+        tmux().args(["send-keys", "-t", &pane, "Enter"]).output()?;
+        // Codex thinks of a title of its own after its first turn, and that
+        // replaces this one. So look again until the time is up.
+        if has_typed || !screen.contains('›') {
+            return Ok(());
+        }
+        has_typed = true;
+        looks = 200;
+        std::thread::sleep(every);
+    }
+    Ok(())
+}
+
+/// Codex shows the title in its status line, below the prompt.
+fn is_titled(screen: &str, name: &str) -> bool {
+    let below = screen.lines().rev().take_while(|l| !l.starts_with('›'));
+    below.flat_map(|l| l.split(" · ")).any(|part| part.trim() == name)
+}
+
+/// The cursor waits in an empty prompt: no question is open that the keys would
+/// answer, and nobody is typing.
+fn can_type(screen: &str, cursor: &str) -> bool {
+    use smooth_tmux::detect::{detect_state, PaneState};
+    let mut at = cursor.split_whitespace().map(str::parse::<usize>);
+    let (Some(Ok(x)), Some(Ok(y))) = (at.next(), at.next()) else { return false };
+    let in_prompt = screen.lines().nth(y).is_some_and(|l| l.starts_with(['›', '>']));
+    x == 2 && in_prompt && detect_state(screen) != PaneState::AwaitingApproval
 }
 
 fn claim_name_with(token: &str, state: &Path, session: &str, store: &MailStore) -> Option<String> {
@@ -815,6 +981,8 @@ struct Launch {
     program: PathBuf,
     argv: Vec<String>,
     token: Option<String>,
+    /// Say yes when it asks whether to trust the folder.
+    answers_trust: bool,
 }
 
 impl Launch {
@@ -843,8 +1011,11 @@ impl Launch {
             out.extend(["-u".to_string(), v.to_string()]);
         }
         for v in ["PATH", "SMOOTH_MAIL_DB", "SMOOTH_AGENT_SESSIONS_DIR", "SMOOTH_PEARLS_DB"] {
-            if let Ok(value) = std::env::var(v) {
-                out.push(format!("{v}={value}"));
+            match std::env::var(v) {
+                Ok(value) => out.push(format!("{v}={value}")),
+                // Set by whoever started the server, for theirs alone.
+                Err(_) if v != "PATH" => out.splice(1..1, ["-u".to_string(), v.to_string()]).for_each(drop),
+                Err(_) => {}
             }
         }
         if let Some(t) = &self.token {
@@ -872,6 +1043,9 @@ impl Launch {
         std::thread::sleep(std::time::Duration::from_millis(1500));
         if !has_tmux(name) {
             bail!("{} stopped right after it started. Try it in a terminal to see why", self.program.display());
+        }
+        if self.answers_trust {
+            answer_trust(name, &self.dir);
         }
         Ok(())
     }
@@ -964,6 +1138,41 @@ mod tests {
     }
 
     #[test]
+    fn trust_covers_what_is_in_a_folder_and_never_a_whole_home() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let inside = root.join("code/app");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(root.join("code-other")).unwrap();
+        let code = [root.join("code")];
+        assert!(is_trusted(&inside, &code) && is_trusted(&code[0], &code));
+        assert!(!is_trusted(&root.join("code-other"), &code), "a name that only starts the same");
+        assert!(!is_trusted(&root, &code), "the folder above it");
+        assert!(!is_trusted(&inside.join("../../code-other"), &code));
+        assert!(!is_trusted(&inside, &[]) && !is_trusted(&inside, &["code".into()]));
+        let home = dirs_next::home_dir().unwrap();
+        assert!(!is_trusted(&home, &["/".into(), home.clone()]));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("code-other"), root.join("code/link")).unwrap();
+            assert!(!is_trusted(&root.join("code/link"), &code), "a link out of it");
+        }
+    }
+
+    #[test]
+    fn a_name_is_typed_only_into_an_empty_prompt() {
+        let screen = "• Done\n────\n› Ask Codex to do anything\n────\n";
+        assert!(can_type(screen, "2 2\n"));
+        assert!(!can_type(screen, "9 2\n"), "someone is typing");
+        assert!(!can_type(screen, "2 0\n") && !can_type(screen, ""));
+        let asks = "  Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit\n  Press enter to continue";
+        assert!(!can_type(asks, "2 1"));
+        let codex = |title: &str| format!("• fix-login\n› Ask Codex\n────\n  GPT-6.3 Astra low · /work · {title}\n  ? for shortcuts\n");
+        assert!(is_titled(&codex("fix-login"), "fix-login"));
+        assert!(!is_titled(&codex("Repair the login"), "fix-login"), "it chose its own");
+    }
+
+    #[test]
     fn the_trust_question_is_answered_for_that_folder_alone() {
         let ask = |path: &str, no: &str, yes: &str| {
             format!("────\n Trust this folder?\n {path}\n Files here can run code without asking. Learn more\n {no} No, exit\n {yes} Yes, I trust this folder\n enter to confirm · esc to cancel\n")
@@ -1027,6 +1236,7 @@ mod tests {
             program: "/bin/agy".into(),
             argv: vec!["-i".into(), "do it".into()],
             token: Some("t1".into()),
+            answers_trust: false,
         };
         let c = l.pane_command();
         for v in [
