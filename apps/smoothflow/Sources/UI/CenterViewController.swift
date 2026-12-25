@@ -38,11 +38,11 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     private var sessionRows: [NSView] = []
 
     /// The overview or a new project over the whole center, in place of the tabs.
-    enum Page: String { case home, new }
+    enum Page: String { case home, pearls, new }
     private(set) var page: Page?
     private let shownPage = BoardPage.Shown()
     private lazy var pageView: NSView = {
-        let v = NSHostingView(rootView: BoardPage(shown: shownPage, store: app.board, actions: app.boardActions, form: NewProject()))
+        let v = NSHostingView(rootView: BoardPage(shown: shownPage, store: app.board, actions: app.boardActions, form: NewProject(), leave: { [weak self] in self?.show(page: .home) }))
         // The window decides how large it is, not the text in it.
         v.sizingOptions = []
         return v
@@ -849,7 +849,11 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         for v in sessionRows { v.isHidden = page != nil || board != nil }
         let shown: AppController.Shown
         if let page {
-            shown = page == .home ? .home : .new
+            shown = switch page {
+            case .home: .home
+            case .pearls: .pearls
+            case .new: .new
+            }
         } else if let board {
             if case let .agent(name) = board.subject { shown = .agent(name) } else { shown = .team(board.place) }
         } else {

@@ -34,6 +34,17 @@ struct BoardSidebar: View {
                 }
             }
 
+            row(id: "pearls", isOn: app.shown == .pearls) { app.showBoard(.pearls) } label: {
+                Image(systemName: "circle.hexagongrid")
+                    .font(Theme.TextStyle.caption)
+                    .frame(width: 14)
+                    .foregroundStyle(Color(app.shown == .pearls ? Theme.ink : Theme.muted))
+                Text("Pearls")
+                    .font(Theme.TextStyle.body.weight(app.shown == .pearls ? .semibold : .medium))
+                    .foregroundStyle(Color(Theme.ink))
+                Spacer(minLength: Theme.Space.xs)
+            }
+
             ForEach(listed) { p in
                 let projectSelected = app.shown == .team(p.place)
                 row(id: "project.\(p.card.id)", isOn: projectSelected, accentAmber: p.needsYou) { app.open(p.place) } label: {

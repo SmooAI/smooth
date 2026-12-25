@@ -45,6 +45,22 @@ final class BoardUITests: FlowUITestCase {
         XCTAssertTrue(waitUntil { self.headers.count == 3 }, "opening the project brings it back: \(headers)")
     }
 
+    func testThePearlsOpenAndDoneGoesBack() {
+        element("board.pearls").click()
+        let search = app.textFields.matching(NSPredicate(format: "placeholderValue BEGINSWITH 'Find a pearl'")).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10), dump())
+        // A pearl nobody is on has a card of its own.
+        search.click()
+        search.typeText("Quieter\r")
+        let open = app.buttons.matching(NSPredicate(format: "label == 'Open Quieter alerts'")).firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10), dump())
+        open.click()
+        XCTAssertTrue(element("pearl.done").waitForExistence(timeout: 10), dump())
+        element("pearl.done").click()
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(app.staticTexts["home.title"].waitForExistence(timeout: 10), dump())
+    }
+
     func testAProjectIsRenamedWhereItIsListed() {
         element("board.project.th-login1").rightClick()
         app.menuItems["Rename…"].click()

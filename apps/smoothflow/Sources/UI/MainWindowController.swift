@@ -72,12 +72,12 @@ final class MainWindowController: NSWindowController {
     func showBeside(_ shown: AppController.Shown) {
         guard let item = splitVC.splitViewItems.last else { return }
         switch shown {
-        case .home, .new: item.isCollapsed = true
+        case .home, .pearls, .new: item.isCollapsed = true
         case let .team(place): rail.show(place)
         case let .agent(name): rail.show(.agent(name))
         case .session: rail.showPearl()
         }
-        guard shown != .home, shown != .new else { return }
+        guard shown != .home, shown != .pearls, shown != .new else { return }
         // A chat needs more room than a list of facts.
         item.minimumThickness = shown == .session ? Theme.Chrome.railMinWidth : Theme.Chrome.boardRailMinWidth
         item.isCollapsed = isRailOff
