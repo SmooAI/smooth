@@ -301,7 +301,11 @@ struct LiveTerminalTab: View {
     @State private var ctrlLatched = false
     @State private var handle = TerminalHandle()
 
-    private var snapshot: String { client.store.screens[sessionId]?.text ?? "" }
+    /// Said when nothing is drawn for a while.
+    @State private var silence: String?
+
+    private var isAgent: Bool { sessionId.hasPrefix("agent:") }
+    private var snapshot: String { client.store.screens[sessionId]?.text ?? silence ?? "" }
 
     var body: some View {
         VStack(spacing: FlowTheme.Space.sm) {
@@ -330,6 +334,12 @@ struct LiveTerminalTab: View {
         }
         .padding(.bottom, FlowTheme.Space.sm)
         .task {
+            if isAgent {
+                // The Mac has no plain-text screen of these.
+                try? await Task.sleep(for: .seconds(10))
+                if !live { silence = "Your Mac doesn't show this terminal.\nUpdate Smooth on it, then come back." }
+                return
+            }
             while !Task.isCancelled, !live {
                 client.snapshot(sessionId: sessionId)
                 try? await Task.sleep(for: .seconds(2))

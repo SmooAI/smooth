@@ -22,6 +22,9 @@ use super::Window;
 /// Ctrl-\, as it is and as the Kitty keyboard protocol writes it.
 const LEAVE: u8 = 0x1c;
 const LEAVE_KITTY: &[u8] = b"\x1b[92;5u";
+/// Ctrl-Z.
+const SUSPEND: u8 = 0x1a;
+const SUSPEND_KITTY: &[u8] = b"\x1b[122;5u";
 const HINT: &str = "Sized for another window. Type to fit this one.";
 /// Output waiting for a slow terminal. Past this, only the latest screen counts.
 const MAX_WAITING: usize = 4 * 1024 * 1024;
@@ -40,9 +43,11 @@ enum Event {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum End {
+pub enum End {
+    /// The person left, and the agent goes on.
     Left,
-    AgentEnded,
+    /// With its exit code, unless a signal ended it.
+    AgentEnded(Option<i32>),
     Lost,
 }
 
@@ -61,7 +66,7 @@ impl Drop for Raw {
     }
 }
 
-pub fn show(record: &HostRecord, agent: &str, window: Window) -> Result<()> {
+pub fn show(record: &HostRecord, window: Window) -> Result<End> {
     let (tx, rx) = mpsc::channel();
     let waiting = Arc::new(AtomicUsize::new(0));
     let behind = Arc::new(AtomicBool::new(false));
@@ -77,15 +82,18 @@ pub fn show(record: &HostRecord, agent: &str, window: Window) -> Result<()> {
             }
             let _ = tx.send(Event::Host(e));
         };
-        HostClient::view(&record.socket, &record.token, Arc::new(on_event)).with_context(|| format!("open {agent}'s terminal"))?
+        HostClient::view(&record.socket, &record.token, Arc::new(on_event)).context("open its terminal")?
     };
     let raw = Raw::on()?;
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin().lock();
         let mut buf = vec![0u8; 64 * 1024];
-        while let Ok(n) = stdin.read(&mut buf) {
-            if n == 0 || tx.send(Event::Typed(buf[..n].to_vec())).is_err() {
-                break;
+        loop {
+            match stdin.read(&mut buf) {
+                // Going on after ctrl-z interrupts it.
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Ok(n) if n > 0 && tx.send(Event::Typed(buf[..n].to_vec())).is_ok() => {}
+                _ => break,
             }
         }
         let _ = tx.send(Event::Unplugged);
@@ -99,20 +107,14 @@ pub fn show(record: &HostRecord, agent: &str, window: Window) -> Result<()> {
         has_history: false,
     };
     let end = view.run(&rx, &waiting, &behind);
+    let last = view.last_line();
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(PLAIN);
-    let _ = write!(out, "\x1b[{};1H\r\n", view.size.1);
+    let _ = write!(out, "\x1b[{last};1H\r\n");
     let _ = out.flush();
     drop(out);
     drop(raw);
-    if window == Window::Persons {
-        match end? {
-            End::Left => anstream::println!("{agent} is still running. Open it again: th resume {agent}"),
-            End::AgentEnded => anstream::println!("{agent} has ended. Bring it back: th resume {agent}"),
-            End::Lost => anstream::println!("The connection to {agent} was lost. Try: th resume {agent}"),
-        }
-    }
-    Ok(())
+    end
 }
 
 enum Shown {
@@ -140,8 +142,17 @@ struct View {
 
 impl View {
     fn run(&mut self, rx: &mpsc::Receiver<Event>, waiting: &AtomicUsize, behind: &AtomicBool) -> Result<End> {
-        if self.client.resize(self.size.0, self.size.1).is_err() || self.refresh()?.is_none() {
+        let hello = self.client.hello();
+        let ended = (!hello.running).then(|| hello.exit.as_ref().and_then(|e| e.code));
+        // One that has ended keeps its last screen, but takes no size. If it
+        // ends right now, its exit is the next thing that comes in.
+        let _ = self.client.resize(self.size.0, self.size.1);
+        if self.refresh()?.is_none() {
             return Ok(End::Lost);
+        }
+        if let Some(code) = ended {
+            self.draw_part()?;
+            return Ok(End::AgentEnded(code));
         }
         let mut size_at = Instant::now();
         loop {
@@ -164,12 +175,21 @@ impl View {
                     }
                     Event::Host(HostEvent::Size { cols, rows, seq }) => is_stale |= seq > self.seen || !self.has_size((cols, rows)),
                     Event::Host(HostEvent::Overrun { .. }) => is_stale = true,
-                    Event::Host(HostEvent::Exit { .. }) => end = Some(End::AgentEnded),
+                    Event::Host(HostEvent::Exit { code, .. }) => end = Some(End::AgentEnded(code)),
                     Event::Host(HostEvent::Closed) => end = end.or(Some(End::Lost)),
                     Event::Host(HostEvent::Error { .. }) => {}
                     Event::Typed(keys) => {
                         if self.window == Window::Persons && leaves(&keys) {
                             return Ok(End::Left);
+                        }
+                        // The shell this was started from is on this side, so
+                        // this is what has to stop, not the agent.
+                        if self.window == Window::Persons && has_key(&keys, SUSPEND, SUSPEND_KITTY) {
+                            put(&out)?;
+                            out.clear();
+                            suspend(self.size)?;
+                            is_stale = true;
+                            continue;
                         }
                         // This terminal answers what the program asks, and so
                         // does the agent's own. One answer is enough.
@@ -220,6 +240,19 @@ impl View {
         }
     }
 
+    /// Where the shell goes on: below what the agent left on screen.
+    fn last_line(&self) -> u16 {
+        if !matches!(self.shown, Shown::Same) {
+            return self.size.1;
+        }
+        let Some(screen) = self.client.screen().ok().filter(|s| !s.alternate_on) else {
+            return self.size.1;
+        };
+        let lines = screen.text.lines().collect::<Vec<_>>();
+        let used = lines.iter().rposition(|l| !l.trim().is_empty()).map_or(1, |i| i + 1);
+        u16::try_from(used).unwrap_or(u16::MAX).clamp(1, self.size.1)
+    }
+
     const fn is_due(&self) -> bool {
         matches!(self.shown, Shown::Part { is_drawn: false, .. })
     }
@@ -238,17 +271,16 @@ impl View {
         self.seen = snap.seq;
         let mut out = Vec::new();
         if (snap.cols, snap.rows) == self.size {
+            let is_first = matches!(self.shown, Shown::Nothing);
+            if self.window == Window::Persons && is_first {
+                // What the person had on screen moves up instead of going away.
+                out.extend(std::iter::repeat_n(b'\n', usize::from(self.size.1).saturating_sub(1)));
+            }
             // Also closes the other screen that a part is drawn on.
             out.extend_from_slice(PLAIN);
+            out.extend_from_slice(b"\x1b[H\x1b[2J");
             if self.window == Window::Its {
-                out.extend_from_slice(b"\x1b[H\x1b[2J\x1b[3J");
-            } else if with_history {
-                // What the person had on screen moves up instead of going away.
-                out.extend_from_slice(format!("\x1b[{};1H", self.size.1).as_bytes());
-                out.extend("\n".repeat(self.size.1.into()).bytes());
-                out.extend_from_slice(b"\x1b[H");
-            } else {
-                out.extend_from_slice(b"\x1b[H\x1b[2J");
+                out.extend_from_slice(b"\x1b[3J");
             }
             out.extend_from_slice(&snap.data);
             self.shown = Shown::Same;
@@ -293,7 +325,23 @@ fn put(bytes: &[u8]) -> Result<()> {
 }
 
 fn leaves(keys: &[u8]) -> bool {
-    keys.contains(&LEAVE) || keys.windows(LEAVE_KITTY.len()).any(|w| w == LEAVE_KITTY)
+    has_key(keys, LEAVE, LEAVE_KITTY)
+}
+
+/// A paste may contain anything.
+fn has_key(keys: &[u8], plain: u8, kitty: &[u8]) -> bool {
+    let is_paste = keys.windows(6).any(|w| w == b"\x1b[200~");
+    !is_paste && (keys.contains(&plain) || keys.windows(kitty.len()).any(|w| w == kitty))
+}
+
+/// Hand the terminal back to the shell until the person says `fg`.
+fn suspend((_, rows): (u16, u16)) -> Result<()> {
+    put(PLAIN)?;
+    put(format!("\x1b[{rows};1H\r\n").as_bytes())?;
+    let _ = crossterm::terminal::disable_raw_mode();
+    // The whole job, as the terminal would have done.
+    let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(0), nix::sys::signal::Signal::SIGTSTP);
+    crossterm::terminal::enable_raw_mode().context("this needs a terminal")
 }
 
 /// As much of `copy` as fits a window of this size: the lines around the cursor
@@ -451,6 +499,8 @@ mod tests {
     #[test]
     fn only_that_key_leaves() {
         assert!(leaves(b"\x1c") && leaves(b"\x1b[92;5u"));
+        assert!(!leaves(b"\x1b[200~a\x1cb\x1b[201~"), "pasted");
+        assert!(has_key(b"\x1a", SUSPEND, SUSPEND_KITTY) && has_key(b"\x1b[122;5u", SUSPEND, SUSPEND_KITTY));
         assert!(!leaves(b"\\") && !leaves(b"\x03") && !leaves(b"\x1b[92u"));
     }
 

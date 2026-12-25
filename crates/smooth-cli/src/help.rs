@@ -77,6 +77,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("msg", "send and read agent-to-agent mail"),
             ("spawn", "start a named agent on any harness"),
             ("resume", "open an agent's session again by name"),
+            ("live", "open the agents you start on your other devices too"),
             ("team", "one agent leads others, once you approve"),
             ("board", "live view of the work, and who is on it"),
             ("limits", "how much of each plan is used, and when it resets"),
@@ -222,6 +223,7 @@ const EXAMPLES: &[(&str, &[&str])] = &[
             "th spawn docs --on antigravity --background \"…\"",
         ],
     ),
+    ("live", &["th live on", "th live status", "th live off"]),
     ("resume", &["th resume", "th resume fix-login", "th resume fix-login --background"]),
     (
         "team",

@@ -465,14 +465,27 @@ final class TerminalSurfaceView: UIView, UIKeyInput {
     // MARK: gestures: tap = keyboard, drag = scroll, pinch = font size
 
     private func installGestures() {
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         pan.maximumNumberOfTouches = 1
         addGestureRecognizer(pan)
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
     }
 
-    @objc private func tapped() {
+    /// A program with buttons gets a click, and the keyboard only ever comes up:
+    /// the key bar puts it away.
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        if let surface, ghostty_surface_mouse_captured(surface.raw) {
+            let p = g.location(in: self)
+            let x = Double(p.x), y = Double(p.y)
+            queue.async {
+                ghostty_surface_mouse_pos(surface.raw, x, y, GHOSTTY_MODS_NONE)
+                _ = ghostty_surface_mouse_button(surface.raw, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+                _ = ghostty_surface_mouse_button(surface.raw, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
+            }
+            if !isFirstResponder { _ = becomeFirstResponder() }
+            return
+        }
         if isFirstResponder { _ = resignFirstResponder() } else { _ = becomeFirstResponder() }
     }
 

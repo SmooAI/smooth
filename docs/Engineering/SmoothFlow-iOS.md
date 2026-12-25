@@ -21,6 +21,10 @@ Mac's own Tailscale address. There is no account and no server in between.
   tailnet. It accepts only `.ts.net` names that resolve inside the tailnet.
 - Projects and their agents come over the same socket: `flow.board` asks the Mac what
   its `/api/board` would answer (`BoardStore`).
+- An agent's Terminal tab uses the frames of a session's terminal, with
+  `agent:<name>` as the session. It shows what `th board terminal <name>` does: the
+  agent's own screen, or **Watching** for one that runs in another window on the Mac.
+  From there **ctrl** then **t** takes it over.
 
 Big Smooth's dot stays hidden until something answers it (`RootView.onBigSmoothSend`).
 

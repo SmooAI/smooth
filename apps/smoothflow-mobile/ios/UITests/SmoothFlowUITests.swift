@@ -326,6 +326,22 @@ final class SmoothFlowUITests: XCTestCase {
         XCTAssertTrue(seen, "^C from the accessory bar never reached the mock as flow.input")
     }
 
+    /// An agent's terminal goes by the same frames, also for one that runs in a
+    /// window of its own.
+    func testAnAgentsTerminalOpensAndTakesKeys() throws {
+        scrollTo("home.agent.ivy").tap()
+        let observer = try MockObserver(url: mockURL)
+        defer { observer.close() }
+        waitFor("agent.tab.terminal", timeout: 5).tap()
+        let screen = waitFor("session.terminal.screen")
+        XCTAssertTrue(waitUntil(timeout: 20) { screen.label.contains("Watching ivy") }, "nothing was drawn: \(screen.label)")
+        waitFor("session.terminal.key.ctrlC", timeout: 5).tap()
+        let ctrlC = Data([0x03]).base64EncodedString()
+        XCTAssertTrue(observer.wait(timeout: 10) { $0["id"] as? String == "agent:ivy" && $0["data_b64"] as? String == ctrlC }, "the key never arrived")
+        waitFor("agent.tab.chat", timeout: 5).tap()
+        _ = waitFor("agent.composer.field", timeout: 5)
+    }
+
     /// Steering sends `flow.send`: the mock echoes the text as a user event card,
     /// flips the row to working, then replies as the agent.
     func testSteerSendsFlowSend() {

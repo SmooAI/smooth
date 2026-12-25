@@ -816,10 +816,10 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         guard let name, let a = board.agent(name) else {
             return pane.show(note: "Nobody is on it right now. A message in the panel on the right starts an agent.", header: "")
         }
-        if a.hasTerminal {
+        if a.canBeShown {
             pane.host(app.agentTerminal(name).surface, id: "agent:\(name)")
         } else {
-            pane.show(note: "\(name) runs in a window of its own, so its terminal is there. You can write to it in the panel on the right.", header: name)
+            pane.show(note: "\(name) has stopped. A message in the panel on the right starts it again.", header: name)
         }
         pane.onOnly = { [weak self] in
             self?.paneActivated(for: name)

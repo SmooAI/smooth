@@ -117,7 +117,9 @@ Big Smooth.app / th up ──► smooth-daemon ──► smooth_flow::Engine
   client, and an EOF only evicts the bridge it belongs to (bridges carry a
   generation). One bridge means one geometry: the latest attach or resize wins,
   as with tmux's `window-size latest`, so the phone and the Mac take turns
-  rather than sizing to the smaller one (th-87cbca).
+  rather than sizing to the smaller one (th-87cbca). Typing takes the turn too:
+  `flow.input` from a client whose window has another size resizes the terminal
+  to it first. Focus reports and other things a terminal says by itself don't.
 - **Disposing a bridge must never type into the pane (tmux host).** `portable-pty`'s unix
   writer writes `\n` + `VEOF` into the PTY when dropped. Our child is a
   raw-mode tmux client, so those arrive in the pane as a blank line and `^D`,
@@ -567,9 +569,18 @@ for the overview, else `card`, `teams`, `send`, `start`, `create`, `rename`,
 `data` are what it answers (`data.error` says why when `status` is not 200).
 
 Answers take as long as `th board` does and may overtake each other, so match
-them by `ref`. Everything else on the socket goes on meanwhile. Agent terminals
-(`/api/board/terminal`) are not available this way. A daemon without this frame
-ignores it, so a client needs a time limit.
+them by `ref`. Everything else on the socket goes on meanwhile. A daemon without
+this frame ignores it, so a client needs a time limit.
+
+### An agent's terminal over WS
+
+The board's agents have terminals too, and one that runs in a window th can't
+reach shows as its log (`th board terminal <name>`). On this socket they go by a
+session's frames, with `agent:<name>` as the `id`: `flow.attach`, `flow.output`,
+`flow.input`, `flow.resize` and `flow.detach`. There is no `flow.replay`: every
+attach starts a new view, whose first output resets the screen and draws it all.
+Detaching or hanging up leaves the agent running. An older daemon answers the
+attach with `flow.error`.
 
 ### `flow.handoff` over WS
 

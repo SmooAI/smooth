@@ -33,9 +33,11 @@ INPUT="$(cat 2>/dev/null || true)"
 
 # Parse the stdin payload defensively. jq missing / empty stdin → empty fields.
 session_id=""
+source=""
 payload_cwd=""
 if [ -n "$INPUT" ] && command -v jq >/dev/null 2>&1; then
     session_id="$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null || true)"
+    source="$(printf '%s' "$INPUT" | jq -r '.source // empty' 2>/dev/null || true)"
     payload_cwd="$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev/null || true)"
 fi
 
@@ -58,6 +60,11 @@ state_dir="${SMOOTH_AGENT_SESSIONS_DIR:-$HOME/.smooth/agent-sessions}"
 handle=""
 if [ -n "$session_id" ] && [ -r "$state_dir/$session_id" ]; then
     handle="$(tr -d '[:space:]' <"$state_dir/$session_id" 2>/dev/null || true)"
+fi
+# /clear starts a new session in the same window. To everyone else it is still
+# the same agent, so it keeps its name.
+if [ -z "$handle" ] && [ "$source" = clear ]; then
+    handle="$(th agent at-pid "$PPID" 2>/dev/null || true)"
 fi
 if [ -z "$handle" ]; then
     cwd_base="$(basename "${payload_cwd:-$PWD}" 2>/dev/null || echo session)"

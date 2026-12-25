@@ -1,6 +1,6 @@
 {
     "name": "@smooai/smoothflow-mobile",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "private": true,
     "description": "SmoothFlow for iPhone, and the mock server it is tested against. The version here is the app's: raising it on main sends a build to TestFlight.",
     "scripts": {

@@ -178,14 +178,19 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(shown(t), ["ada", "bob"])
     }
 
-    func testAnAgentWithoutATerminalOnlyShowsWhenAskedForOrAlone() {
-        let crew = [agent("ada"), agent("ivy", terminal: false)]
+    func testAnAgentInAWindowOfItsOwnIsWatchedNextToTheRest() {
+        XCTAssertEqual(shown(tab([agent("ada"), agent("ivy", terminal: false)])), ["ada", "ivy"])
+    }
+
+    func testAnAgentThatHasStoppedOnlyShowsWhenAskedForOrAlone() {
+        let gone = agent("ivy", live: false, terminal: false)
+        let crew = [agent("ada"), gone]
         var t = tab(crew)
         XCTAssertEqual(shown(t), ["ada"])
         t.show(only: "ivy")
         t.sync(crew: crew)
         XCTAssertEqual(t.board?.agents[t.zoomed!], "ivy")
-        XCTAssertEqual(shown(tab([agent("ivy", terminal: false)])), ["ivy"])
+        XCTAssertEqual(shown(tab([gone])), ["ivy"])
     }
 
     func testNobodyLeavesOneEmptyPane() {

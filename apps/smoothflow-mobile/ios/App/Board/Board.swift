@@ -89,6 +89,8 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable {
     var summary: String
     /// It runs in the background, so its terminal can be shown here.
     var hasTerminal: Bool
+    /// Its terminal, or its log when it runs in a window of its own.
+    var canBeShown: Bool { isLive || hasTerminal }
     var question: String? = nil
 
     var id: String { name }

@@ -769,6 +769,8 @@ async fn ws_session(mut socket: WebSocket, engine: Engine, board: Option<BoardSt
     // The board is read by running `th`, which takes a while: its answers come
     // back here, so that output and typing don't wait for them.
     let (answers, mut answered) = tokio::sync::mpsc::unbounded_channel::<ServerFrame>();
+    let (shown, mut agents_said) = tokio::sync::mpsc::channel::<ServerFrame>(64);
+    let mut agents = crate::board_route::AgentTerminals::new(board.clone(), shown);
     let mut rx = engine.subscribe();
     let mut attached = Attachments::default();
     let hello = match engine.hello() {
@@ -812,6 +814,11 @@ async fn ws_session(mut socket: WebSocket, engine: Engine, board: Option<BoardSt
                     break;
                 }
             }
+            Some(frame) = agents_said.recv() => {
+                if socket.send(Message::Text(frame.to_wire().into())).await.is_err() {
+                    break;
+                }
+            }
             msg = socket.recv() => {
                 let text = match msg {
                     Some(Ok(Message::Text(t))) => t.to_string(),
@@ -827,7 +834,11 @@ async fn ws_session(mut socket: WebSocket, engine: Engine, board: Option<BoardSt
                     });
                     continue;
                 }
-                let replies = handle_client_text(&engine, &text, &mut attached).await;
+                let replies = match agents.take(&text).await {
+                    Some(Ok(())) => continue,
+                    Some(Err(e)) => vec![ServerFrame::error(client_seq(&text), "failed", format!("{e:#}"))],
+                    None => handle_client_text(&engine, &text, &mut attached).await,
+                };
                 for r in replies {
                     if socket.send(Message::Text(r.to_wire().into())).await.is_err() {
                         break;
@@ -852,6 +863,8 @@ struct Attached {
     replay: bool,
     /// Its `replay_max_bytes`.
     budget: Option<usize>,
+    /// How big its window is.
+    window: Option<(u16, u16)>,
     /// The latest replay's `seq`: output at or below it is already in it.
     baseline: Option<u64>,
 }
@@ -863,6 +876,7 @@ impl Attachments {
             Attached {
                 replay,
                 budget,
+                window: None,
                 baseline: None,
             },
         );
@@ -870,6 +884,12 @@ impl Attachments {
 
     fn remove(&mut self, id: &str) -> bool {
         self.0.remove(id).is_some()
+    }
+
+    fn sized(&mut self, id: &str, cols: u16, rows: u16) {
+        if let Some(a) = self.0.get_mut(id) {
+            a.window = Some((cols, rows));
+        }
     }
 
     fn ids(&self) -> Vec<String> {
@@ -981,6 +1001,7 @@ async fn dispatch(engine: &Engine, frame: ClientFrame, attached: &mut Attachment
                 }
                 return Err(e);
             }
+            attached.sized(&id, cols, rows);
             let mut out = Vec::new();
             // th-dc9822: a session with a snapshot (the pty host) opens with
             // it — `flow.replay`, or one legacy `flow.output`.
@@ -1005,10 +1026,12 @@ async fn dispatch(engine: &Engine, frame: ClientFrame, attached: &mut Attachment
         }
         ClientFrame::Input { id, data_b64 } => {
             let data = base64::engine::general_purpose::STANDARD.decode(data_b64)?;
-            run(engine, move |e| e.input(&id, &data)).await?;
+            let window = attached.0.get(&id).and_then(|a| a.window);
+            run(engine, move |e| e.input_from(&id, &data, window)).await?;
             Ok(vec![])
         }
         ClientFrame::Resize { id, cols, rows } => {
+            attached.sized(&id, cols, rows);
             run(engine, move |e| e.resize(&id, cols, rows)).await?;
             Ok(vec![])
         }
@@ -1477,41 +1500,86 @@ mod tests {
         assert!(body_json(resp).await["error"].is_string());
     }
 
+    type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+    async fn next_frame(ws: &mut Ws) -> Value {
+        let m = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.unwrap().unwrap().unwrap();
+        serde_json::from_str(&m.into_text().unwrap()).unwrap()
+    }
+
+    async fn connect_flow(app: Router) -> Ws {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut ws = tokio_tungstenite::connect_async(format!("ws://{addr}/api/flow/ws?token=tok")).await.unwrap().0;
+        assert_eq!(next_frame(&mut ws).await["type"], "flow.hello");
+        ws
+    }
+
     #[tokio::test]
     async fn a_phone_asks_the_board_over_the_socket() {
-        type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-        async fn next(ws: &mut Ws) -> Value {
-            let m = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.unwrap().unwrap().unwrap();
-            serde_json::from_str(&m.into_text().unwrap()).unwrap()
-        }
-        async fn connect(app: Router) -> Ws {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
-            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            let mut ws = tokio_tungstenite::connect_async(format!("ws://{addr}/api/flow/ws?token=tok")).await.unwrap().0;
-            assert_eq!(next(&mut ws).await["type"], "flow.hello");
-            ws
-        }
         let say = |t: &str| tokio_tungstenite::tungstenite::Message::Text(t.into());
         let tmp = tempfile::tempdir().unwrap();
 
         // `th board` takes its time; what is asked after it doesn't wait.
         let argv = ["sh", "-c", r#"sleep 1; echo '{"repos":[]}'"#].map(std::ffi::OsString::from).to_vec();
         let board = BoardState::with_argv(Some(argv), Some("tok".into()));
-        let mut ws = connect(flow_router_with(engine(tmp.path()), Some("tok".into()), Some(board))).await;
+        let mut ws = connect_flow(flow_router_with(engine(tmp.path()), Some("tok".into()), Some(board))).await;
         ws.send(say(r#"{"channel":"flow","type":"flow.board","seq":4}"#)).await.unwrap();
         ws.send(say(r#"{"channel":"flow","type":"flow.snapshot","id":"fs-nope","seq":5}"#))
             .await
             .unwrap();
-        assert_eq!(next(&mut ws).await["ref"], 5);
-        let v = next(&mut ws).await;
+        assert_eq!(next_frame(&mut ws).await["ref"], 5);
+        let v = next_frame(&mut ws).await;
         assert_eq!(v, json!({"channel":"flow","type":"flow.board","ref":4,"status":200,"data":{"repos":[]}}));
 
         let tmp = tempfile::tempdir().unwrap();
-        let mut ws = connect(flow_router(engine(tmp.path()), Some("tok".into()))).await;
+        let mut ws = connect_flow(flow_router(engine(tmp.path()), Some("tok".into()))).await;
         ws.send(say(r#"{"channel":"flow","type":"flow.board","seq":6}"#)).await.unwrap();
-        let v = next(&mut ws).await;
+        let v = next_frame(&mut ws).await;
         assert_eq!((&v["type"], &v["ref"]), (&json!("flow.error"), &json!(6)));
+    }
+
+    /// An agent's terminal goes by the frames of a session's. The stand-in for
+    /// `th` says its size with `stty`, which a Windows console has no use for.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_phone_opens_an_agents_terminal() {
+        let say = |t: &str| tokio_tungstenite::tungstenite::Message::Text(t.into());
+        let tmp = tempfile::tempdir().unwrap();
+        let argv = ["sh", "-c", r#"echo "$*"; stty size; read -r x; stty size; echo "heard $x"; read -r x"#, "th"];
+        let board = BoardState::with_argv(Some(argv.map(std::ffi::OsString::from).to_vec()), Some("tok".into()));
+        let mut ws = connect_flow(flow_router_with(engine(tmp.path()), Some("tok".into()), Some(board))).await;
+        async fn until(ws: &mut Ws, what: &str) -> String {
+            use base64::Engine as _;
+            let mut seen = String::new();
+            while !seen.contains(what) {
+                let v = next_frame(ws).await;
+                assert_eq!((&v["type"], &v["id"]), (&json!("flow.output"), &json!("agent:bob")), "{v}");
+                let bytes = base64::engine::general_purpose::STANDARD.decode(v["data_b64"].as_str().unwrap()).unwrap();
+                seen.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            seen
+        }
+        for _ in 0..2 {
+            ws.send(say(r#"{"channel":"flow","type":"flow.attach","id":"agent:bob","cols":50,"rows":20}"#))
+                .await
+                .unwrap();
+            let seen = until(&mut ws, "20 50").await;
+            assert!(seen.starts_with("\x1bc") && seen.contains("terminal -- bob"), "{seen:?}");
+        }
+        ws.send(say(r#"{"channel":"flow","type":"flow.resize","id":"agent:bob","cols":60,"rows":21}"#))
+            .await
+            .unwrap();
+        ws.send(say(r#"{"channel":"flow","type":"flow.input","id":"agent:bob","data_b64":"aGkK"}"#))
+            .await
+            .unwrap();
+        assert!(until(&mut ws, "heard hi").await.contains("21 60"));
+        ws.send(say(r#"{"channel":"flow","type":"flow.detach","id":"agent:bob"}"#)).await.unwrap();
+        ws.send(say(r#"{"channel":"flow","type":"flow.input","id":"agent:bob","data_b64":"aGkK","seq":9}"#))
+            .await
+            .unwrap();
+        let v = next_frame(&mut ws).await;
+        assert_eq!((&v["type"], &v["ref"]), (&json!("flow.error"), &json!(9)));
     }
 
     #[tokio::test]

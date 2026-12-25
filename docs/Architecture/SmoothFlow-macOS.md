@@ -121,7 +121,7 @@ The sidebar starts with your projects and the agents on them, the same ones the
 
 Agents that join or leave get and lose their pane by themselves. **Closing a pane
 or a tab never ends an agent**; opening the project again brings it back. An agent
-that runs in a window of its own has no terminal here, but you can write to it.
+that runs in a window of its own is watched here, and you can write to it or take it over.
 
 How it is built, in `Sources/Board/`:
 

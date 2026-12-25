@@ -10,6 +10,7 @@ use smooth_flow::session_host::client::{spawn_host, HostClient, HostCommand, OnE
 use smooth_flow::session_host::protocol::SpawnRequest;
 use smooth_flow::session_host::record::{ensure_private_dir, hosts_dir, new_token, read_record, record_path, HostRecord};
 
+use super::view::End;
 use super::{Job, Screen, Window, SETTLE, SIZE};
 
 /// Marks the hosts that `th` started, so that no daemon adopts them.
@@ -18,7 +19,7 @@ const SCROLLBACK: usize = 10_000;
 /// Long enough to read what an agent said last.
 const LINGER_SECS: u64 = 10;
 
-pub fn start(name: &str, job: &Job) -> Result<()> {
+fn launch(name: &str, job: &Job, (cols, rows): (u16, u16)) -> Result<()> {
     let hosts = hosts_dir();
     ensure_private_dir(&hosts)?;
     sweep(&hosts);
@@ -27,9 +28,9 @@ pub fn start(name: &str, job: &Job) -> Result<()> {
         dir: hosts,
         argv: job.command.clone(),
         cwd: job.dir.canonicalize().with_context(|| format!("no folder {}", job.dir.display()))?,
-        env: job.env.iter().cloned().collect(),
-        cols: SIZE.0,
-        rows: SIZE.1,
+        env: job.env.iter().cloned().chain([(super::TERMINAL_VAR.to_string(), name.to_string())]).collect(),
+        cols,
+        rows,
         seq_start: 0,
         scrollback_rows: SCROLLBACK,
         linger_secs: LINGER_SECS,
@@ -42,6 +43,11 @@ pub fn start(name: &str, job: &Job) -> Result<()> {
     };
     // A busy machine takes its time, and a second try would start it twice.
     spawn_host(&host, name, &request, Duration::from_secs(20))?;
+    Ok(())
+}
+
+pub fn start(name: &str, job: &Job) -> Result<()> {
+    launch(name, job, SIZE)?;
     let since = Instant::now();
     while since.elapsed() < SETTLE {
         std::thread::sleep(Duration::from_millis(50));
@@ -58,6 +64,19 @@ pub fn start(name: &str, job: &Job) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub fn run_here(name: &str, job: &Job) -> Result<Option<i32>> {
+    launch(name, job, crossterm::terminal::size().unwrap_or(SIZE))?;
+    let record = any(name).context("its terminal is gone")?;
+    let end = super::view::show(&record, Window::Persons).inspect_err(|_| {
+        // The caller may run it another way, and it must not run twice.
+        kill_host(&hosts_dir(), &record, Duration::from_millis(300));
+    })?;
+    Ok(match end {
+        End::Left | End::Lost => None,
+        End::AgentEnded(code) => Some(code.unwrap_or(1)),
+    })
 }
 
 /// Clear away what hosts left that were killed or that a restart ended.
@@ -92,6 +111,18 @@ pub fn find(name: &str) -> Option<i64> {
 
 pub fn all() -> Vec<String> {
     records(&hosts_dir()).filter(is_running).map(|r| r.id).collect()
+}
+
+pub fn in_folder(program: &str, dir: &Path) -> Vec<String> {
+    let Ok(dir) = dir.canonicalize() else { return Vec::new() };
+    let runs_it = |r: &HostRecord| {
+        let name = r.argv.first().and_then(|p| Path::new(p).file_name());
+        name.is_some_and(|n| n.to_string_lossy().starts_with(program))
+    };
+    records(&hosts_dir())
+        .filter(|r| is_running(r) && r.cwd == dir && runs_it(r))
+        .map(|r| r.id)
+        .collect()
 }
 
 fn connect(r: &HostRecord, on_event: OnEvent) -> Option<HostClient> {
@@ -136,5 +167,13 @@ pub fn press(name: &str, key: &str) {
 
 pub fn open(name: &str, agent: &str, window: Window) -> Result<()> {
     let record = any(name).filter(is_running).with_context(|| format!("{agent} has ended"))?;
-    super::view::show(&record, agent, window)
+    let end = super::view::show(&record, window)?;
+    if window == Window::Persons {
+        match end {
+            End::Left => anstream::println!("{agent} is still running. Open it again: th resume {agent}"),
+            End::AgentEnded(_) => anstream::println!("{agent} has ended. Bring it back: th resume {agent}"),
+            End::Lost => anstream::println!("The connection to {agent} was lost. Try: th resume {agent}"),
+        }
+    }
+    Ok(())
 }

@@ -70,7 +70,7 @@ struct RootView: View {
                 case let .project(root, id):
                     ProjectView(board: client.board, root: root, projectId: id, onBigSmooth: openBigSmooth)
                 case let .agent(name):
-                    AgentView(board: client.board, agentName: name, onBigSmooth: openBigSmooth)
+                    AgentView(board: client.board, agentName: name, client: client, onBigSmooth: openBigSmooth)
                 }
             }
         }

@@ -433,6 +433,8 @@ struct Inner {
     /// Per session: the generation of the latest replay asked for, so a
     /// burst coalesces into one ([`REPLAY_COALESCE`]).
     replay_gen: Mutex<HashMap<String, u64>>,
+    /// Per session: the size a client gave it last.
+    sizes: Mutex<HashMap<String, (u16, u16)>>,
     /// Test seam: runs in `pty_for` between the unlocked miss and the locked
     /// re-check — exactly where two attaches used to both decide to spawn.
     #[cfg(test)]
@@ -967,6 +969,7 @@ impl Engine {
                 status_windows: cfg.status_windows,
                 new_host,
                 replay_gen: Mutex::new(HashMap::new()),
+                sizes: Mutex::default(),
                 #[cfg(test)]
                 pty_race_hook: Mutex::new(None),
                 pending: Mutex::new(HashMap::new()),
@@ -2751,6 +2754,7 @@ impl Engine {
             self.detach(id);
         }
         resized?;
+        self.sized(id, (cols, rows));
         self.resized(id, before, (cols, rows));
         crate::timing::stage(id, "attach", asked);
         Ok(())
@@ -2884,6 +2888,30 @@ impl Engine {
         self.pty_for(id, cols, rows, false)?.write(data)
     }
 
+    /// [`Self::input`] from a client with a window of this size. The terminal
+    /// fits whoever types in it, so with several clients it changes size when
+    /// another one takes over.
+    ///
+    /// # Errors
+    /// As for [`Self::input`].
+    pub fn input_from(&self, id: &str, data: &[u8], window: Option<(u16, u16)>) -> Result<()> {
+        if let Some(window) = window.filter(|_| crate::replies::is_typing(data)) {
+            let size = self.inner.sizes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).copied();
+            if size.is_some_and(|s| s != window) {
+                self.resize(id, window.0, window.1)?;
+            }
+        }
+        self.input(id, data)
+    }
+
+    fn sized(&self, id: &str, size: (u16, u16)) {
+        self.inner
+            .sizes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_string(), size);
+    }
+
     /// `flow.resize`.
     ///
     /// # Errors
@@ -2895,6 +2923,7 @@ impl Engine {
         }
         let before = self.replay_size(id);
         self.pty_for(id, cols, rows, false)?.resize(cols, rows)?;
+        self.sized(id, (cols, rows));
         self.resized(id, before, (cols, rows));
         Ok(())
     }
@@ -3105,6 +3134,7 @@ impl Engine {
         self.clear_exit_files(id);
         self.with_store(|st| st.remove(id))?;
         self.inner.session_locks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(id);
+        self.inner.sizes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(id);
         self.emit(ServerFrame::SessionRemoved { id: id.to_string() });
         Ok(())
     }
@@ -8007,6 +8037,17 @@ quiet_ms = 300
         eng.resize(&s.id, 100, 30).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert!(!matches!(rx.try_recv(), Ok(ServerFrame::Replay { .. })), "an unchanged size replays nothing");
+        // The terminal fits whoever types. A window that only got the focus
+        // doesn't take it over.
+        let size = || eng.inner.sizes.lock().unwrap()[&s.id];
+        eng.input_from(&s.id, b"\x1b[I", Some((44, 60))).unwrap();
+        eng.input_from(&s.id, b"a", None).unwrap();
+        assert_eq!(size(), (100, 30));
+        eng.input_from(&s.id, b"a", Some((44, 60))).unwrap();
+        assert_eq!(size(), (44, 60));
+        assert_eq!(replays(&mut rx), [ReplayReason::Resize]);
+        eng.input_from(&s.id, b"b", Some((100, 30))).unwrap();
+        assert_eq!(size(), (100, 30));
         // A crash resume moves the session to a new host: replay `host`.
         pty.die(&pane, PaneDeath::Code(1));
         let k = eng.kill(&s.id, true).unwrap();

@@ -78,9 +78,22 @@ impl Rig {
 
     /// `th board terminal`, as the Mac app's window runs it.
     fn window(&self, agent: &str, cols: u16, rows: u16) -> Window {
-        let mut argv = vec!["/usr/bin/env".to_string(), "-i".into()];
+        self.run_in_window(&["board", "terminal", "--", agent], cols, rows)
+    }
+
+    fn run_in_window(&self, args: &[&str], cols: u16, rows: u16) -> Window {
+        self.command_in_window(std::iter::once(env!("CARGO_BIN_EXE_th")).chain(args.iter().copied()), cols, rows)
+    }
+
+    fn shell(&self, line: &str, cols: u16, rows: u16) -> Window {
+        self.command_in_window(["/bin/sh", "-c", line], cols, rows)
+    }
+
+    fn command_in_window<'a>(&self, command: impl IntoIterator<Item = &'a str>, cols: u16, rows: u16) -> Window {
+        let mut argv = vec!["/usr/bin/env".to_string(), "-i".into(), "SMOOTH_LIVE=1".into()];
         argv.extend(self.env().into_iter().map(|(k, v)| format!("{k}={v}")));
-        argv.extend([env!("CARGO_BIN_EXE_th"), "board", "terminal", "--", agent].map(ToString::to_string));
+        argv.extend(["/bin/sh", "-c", r#"cd "$0" && exec "$@""#, &self.at("work")].map(ToString::to_string));
+        argv.extend(command.into_iter().map(ToString::to_string));
         let shown = Arc::new(Mutex::new((Vt::new(cols, rows, 500).unwrap(), false)));
         let sink = shown.clone();
         let pty = PtyAttach::spawn(
@@ -189,6 +202,125 @@ fn an_agent_is_shown_in_two_windows_and_fits_the_one_that_is_typed_in() {
     }
     let o = rig.th(&["board", "terminal", "--", "bob"]);
     assert!(!o.status.success() && said(&o).contains("no terminal"), "{}", said(&o));
+}
+
+/// Runs the plugin's own hook when a session starts, as Claude Code does.
+fn registering(rig: &Rig) {
+    const START: &str = r#"
+start() {
+    echo "{\"session_id\":\"$1\",\"source\":\"$2\",\"cwd\":\"$PWD\"}" >"$HOME/hook"
+    CLAUDE_CODE_SESSION_ID=$1 bash HOOK <"$HOME/hook"
+}
+start aaaa1111 startup
+size
+"#;
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_th"), rig.at("bin/th")).unwrap();
+    let hook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../claude-plugins/smooth-agent/hooks/register-agent.sh");
+    let agent = AGENT.replace("\nsize\n", &START.replace("HOOK", &hook.to_string_lossy()));
+    let agent = agent.replace("    echo \"heard", "    [ \"$line\" = clear ] && start bbbb2222 clear\n        echo \"heard");
+    std::fs::write(rig.at("bin/claude"), agent).unwrap();
+}
+
+/// Which terminal each session is in.
+fn terminals(rig: &Rig) -> Vec<(String, String)> {
+    let dir = std::fs::read_dir(rig.at("sessions/tmux")).into_iter().flatten().flatten();
+    dir.map(|e| (e.file_name().into_string().unwrap(), std::fs::read_to_string(e.path()).unwrap()))
+        .collect()
+}
+
+#[test]
+fn one_that_the_person_typed_opens_elsewhere_and_outlives_its_window() {
+    let rig = Rig::new(AGENT);
+    registering(&rig);
+    let until = |what: &str, ok: &dyn Fn() -> bool| {
+        let since = Instant::now();
+        while !ok() {
+            assert!(since.elapsed() < WAIT, "{what}: {:?}", terminals(&rig));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    let own = rig.run_in_window(&["live", "run", "claude", "--resume", "x y"], 80, 20);
+    // As typed: at this size, and with what this window set.
+    own.wait("size 20 80");
+    own.wait("surface outer, xterm-256color");
+    own.wait("online as 'cc-work-aaaa'");
+    until("registered", &|| terminals(&rig).len() == 1);
+    let first = terminals(&rig);
+
+    let mac = rig.window("cc-work-aaaa", 100, 30);
+    mac.wait("online as 'cc-work-aaaa'");
+    mac.type_line("from the mac");
+    mac.wait("heard from the mac");
+    own.wait("heard from the mac");
+
+    own.pty.close();
+    mac.type_line("still here");
+    mac.wait("heard still here");
+
+    // A new session in the same window, by the name it had.
+    mac.type_line("clear");
+    until("moved on", &|| terminals(&rig) == [("bbbb2222".to_string(), first[0].1.clone())]);
+    let back = rig.run_in_window(&["resume", "cc-work-aaaa"], 80, 20);
+    back.wait("heard still here");
+    back.pty.write(b"\x1c").unwrap();
+    back.wait("cc-work-aaaa is still running.");
+}
+
+#[test]
+fn one_in_a_window_of_its_own_is_watched_and_then_moved() {
+    let rig = Rig::new(AGENT);
+    registering(&rig);
+    // Its log, and a new session tells what it was started with.
+    let agent = std::fs::read_to_string(rig.at("bin/claude")).unwrap();
+    std::fs::write(rig.at("bin/claude"), agent.replace("start aaaa1111", "echo \"args $*\"\nstart aaaa1111")).unwrap();
+    let logs = rig.0.path().join("home/.claude/projects/w");
+    std::fs::create_dir_all(&logs).unwrap();
+    let log = serde_json::json!([
+        {"type": "user", "cwd": rig.at("work"), "message": {"content": "fix the login"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Fixed it."}], "stop_reason": "tool_use"}}
+    ]);
+    let log: String = log.as_array().unwrap().iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(logs.join("aaaa1111.jsonl"), log).unwrap();
+
+    // Plain, so without any terminal of ours.
+    let own = rig.shell("claude --model opus fix; echo shell is back; read -r x", 80, 20);
+    own.wait("online as 'cc-work-aaaa'");
+    let since = Instant::now();
+    while !said(&rig.th(&["agent", "list"])).contains("cc-work-aaaa") {
+        assert!(since.elapsed() < WAIT, "it should register");
+    }
+    let mac = rig.window("cc-work-aaaa", 100, 30);
+    mac.wait("Watching cc-work-aaaa");
+    mac.wait("❯ fix the login");
+    mac.wait("Fixed it.");
+    assert_eq!(hosts(&rig.0.path().join("hosts")), 0, "looking on starts nothing");
+
+    mac.pty.write(b"\x14").unwrap();
+    mac.wait("Move cc-work-aaaa here?");
+    mac.wait("after this turn");
+    mac.pty.write(b"n").unwrap();
+    own.wait("shell is back");
+    own.wait("was moved to another window");
+    mac.wait("args --resume aaaa1111 --model opus");
+    mac.type_line("here now");
+    mac.wait("heard here now");
+
+    let back = rig.run_in_window(&["resume", "cc-work-aaaa"], 80, 20);
+    back.wait("heard here now");
+}
+
+#[test]
+fn a_typed_one_ends_as_if_nothing_were_in_between() {
+    let rig = Rig::new("#!/bin/sh\necho \"got $*\"\nexit 3\n");
+    let sh = format!("{} live run claude 'a b'; echo code $?", env!("CARGO_BIN_EXE_th"));
+    let w = rig.shell(&sh, 80, 20);
+    w.wait("got a b");
+    w.wait("code 3");
+    // No window, no terminal of its own.
+    let o = rig.th(&["live", "run", "claude", "a b"]);
+    assert!(o.status.code() == Some(3) && said(&o) == "got a b\n", "{}", said(&o));
+    let o = rig.th(&["live", "run", "rm"]);
+    assert!(!o.status.success() && !said(&o).contains("got"), "{}", said(&o));
 }
 
 #[test]
