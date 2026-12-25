@@ -16,7 +16,7 @@ final class BrowserUITests: FlowUITestCase {
 
     private func selectSession() {
         waitForState("fs-1b8e05bb") { $0 == "working" }
-        app.staticTexts["sidebar.title.fs-1b8e05bb"].click()
+        clickSession("fs-1b8e05bb")
         XCTAssertTrue(waitUntil { self.label("pane.header").contains("th-1b8e05") }, label("pane.header"))
     }
 
@@ -67,7 +67,7 @@ final class BrowserUITests: FlowUITestCase {
         selectSession()
         let url = openPage()
         waitForState("fs-3041bbbb") { $0.hasPrefix("limit") }
-        app.staticTexts["sidebar.title.fs-3041bbbb"].click()
+        clickSession("fs-3041bbbb")
         XCTAssertTrue(waitUntil { self.label("pane.header").contains("SMOODEV-3041") }, label("pane.header"))
         XCTAssertEqual(barText, url)
     }

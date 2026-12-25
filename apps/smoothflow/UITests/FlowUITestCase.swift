@@ -191,6 +191,20 @@ class FlowUITestCase: XCTestCase {
         return candidates.first(where: { $0.exists }) ?? window.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
     }
 
+    /// Click a session in the sidebar. On a small screen the list is longer than
+    /// the window, and a click below its end lands on what is under the list.
+    func clickSession(_ id: String) {
+        let row = app.staticTexts["sidebar.title.\(id)"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "no row for \(id); tree: \(dump())")
+        let list = app.scrollViews.containing(.any, identifier: "sidebar.title.\(id)").firstMatch
+        let area = list.frame
+        for _ in 0 ..< 20 where row.exists && row.frame.maxY > area.maxY - 8 {
+            app.windows["SmoothFlow"].coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: 100, dy: 200)).scroll(byDeltaX: 0, deltaY: -40)
+        }
+        row.click()
+    }
+
     // MARK: waiting
 
     /// Poll `cond` on the main run loop until it holds or `timeout` passes.

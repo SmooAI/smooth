@@ -13,7 +13,7 @@ final class RealEngineUITests: FlowUITestCase {
         try launchApp()
         id = try newSession()
         XCTAssertTrue(app.staticTexts["sidebar.title.\(id)"].waitForExistence(timeout: 15), "new session shows in the sidebar")
-        app.staticTexts["sidebar.title.\(id)"].click()
+        clickSession(id)
         waitForSnapshot(id, containing: "fake-claude ready")
     }
 

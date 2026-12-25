@@ -72,6 +72,8 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         pathLabel.font = Theme.monoNSFont(size: 11.5)
         pathLabel.textColor = Theme.muted
         pathLabel.lineBreakMode = .byTruncatingMiddle
+        // A long command is cut short; it must never make the window wider than the screen.
+        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let top = NSStackView(views: [tabs, pathLabel])
         top.orientation = .horizontal
         top.spacing = Theme.Space.md
@@ -118,6 +120,8 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         steerHint.stringValue = "\(focusedChord) send" + (allChord.map { " · \($0) send to all working" } ?? "")
         steerHint.font = Theme.NSFontStyle.uiMicro
         steerHint.textColor = Theme.faint
+        steerHint.lineBreakMode = .byTruncatingTail
+        steerHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let steer = NSStackView(views: [steerWell, steerHint])
         steer.orientation = .horizontal
         steer.spacing = Theme.Space.sm

@@ -18,6 +18,7 @@ final class SurfaceTabBar: NSView {
         row.orientation = .horizontal
         row.spacing = Theme.Space.xs
         row.alignment = .centerY
+        row.setClippingResistancePriority(.defaultLow, for: .horizontal)
         row.edgeInsets = NSEdgeInsets(top: 0, left: Theme.Space.md, bottom: 0, right: Theme.Space.md)
         row.translatesAutoresizingMaskIntoConstraints = false
         hairline.wantsLayer = true
@@ -136,6 +137,9 @@ final class SurfaceTabBar: NSView {
         button.isBordered = false
         button.controlSize = .small
         button.setAccessibilityIdentifier("center.tab.\(index)")
+        // Many tabs share the strip; they never widen the window.
+        button.lineBreakMode = .byTruncatingTail
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let close = NSButton(title: "×", target: self, action: #selector(close(_:)))
         close.tag = index

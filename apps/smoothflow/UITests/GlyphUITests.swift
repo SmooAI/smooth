@@ -15,7 +15,7 @@ final class GlyphUITests: FlowUITestCase {
         try launchApp()
         id = try newSession(["kind": "shell", "argv": ["/bin/sh"]])
         XCTAssertTrue(app.staticTexts["sidebar.title.\(id)"].waitForExistence(timeout: 15), "shell session in the sidebar")
-        app.staticTexts["sidebar.title.\(id)"].click()
+        clickSession(id)
     }
 
     func testShellGlyphsReachThePaneIntact() throws {

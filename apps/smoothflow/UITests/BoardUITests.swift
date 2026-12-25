@@ -89,7 +89,7 @@ final class BoardUITests: FlowUITestCase {
         XCTAssertTrue(waitUntil { self.app.staticTexts["home.title"].exists }, dump())
         element("board.agent.ivy").click()
         XCTAssertTrue(waitUntil { self.app.staticTexts["pane.note"].exists }, "ivy has no terminal here; tree: \(dump())")
-        app.staticTexts["sidebar.title.fs-1b8e05bb"].click()
+        clickSession("fs-1b8e05bb")
         XCTAssertTrue(waitUntil { self.label("pane.header").contains("th-1b8e05") }, "the session is back: \(headers)")
         XCTAssertTrue(app.textFields["steer.field"].exists)
     }

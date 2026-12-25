@@ -20,7 +20,7 @@ final class MockServerUITests: FlowUITestCase {
 
     func testSelectingSessionShowsSurfaceAndHeader() {
         waitForState("fs-1b8e05bb") { $0 == "working" }
-        app.staticTexts["sidebar.title.fs-1b8e05bb"].click()
+        clickSession("fs-1b8e05bb")
         XCTAssertTrue(waitUntil { self.label("pane.header").contains("th-1b8e05") && self.label("pane.header").contains("working") }, label("pane.header"))
         XCTAssertTrue(label("center.path").contains("smooth-th-1b8e05"), label("center.path"))
     }
@@ -30,7 +30,7 @@ final class MockServerUITests: FlowUITestCase {
     /// any repo stays on the terminal when Diff is asked for.
     func testAShellInAWorktreeShowsDiffAndAnEmptyPR() {
         waitForState("fs-shell002") { $0 == "idle" }
-        app.staticTexts["sidebar.title.fs-shell002"].click()
+        clickSession("fs-shell002")
         XCTAssertTrue(waitUntil { self.label("center.path").contains("smooth-th-68d10a") }, label("center.path"))
         app.typeKey("2", modifierFlags: [.command, .option])
         XCTAssertTrue(app.descendants(matching: .any)["center.diff"].waitForExistence(timeout: 10), "Diff opens for a shell in a worktree; tree: \(dump())")
@@ -41,7 +41,7 @@ final class MockServerUITests: FlowUITestCase {
         XCTAssertTrue(app.descendants(matching: .any)["center.pr.empty"].waitForExistence(timeout: 10), "PR shows its empty state, not a missing tab")
 
         app.typeKey("1", modifierFlags: [.command, .option])
-        app.staticTexts["sidebar.title.fs-shell001"].click()
+        clickSession("fs-shell001")
         XCTAssertTrue(waitUntil { !self.label("center.path").contains("smooth-th-68d10a") }, label("center.path"))
         app.typeKey("2", modifierFlags: [.command, .option])
         XCTAssertFalse(
@@ -170,7 +170,7 @@ final class MockServerUITests: FlowUITestCase {
     /// Session ▸ Close Out… closes whatever is focused — the keyboard path.
     func testSessionMenuClosesTheFocusedSession() {
         waitForState("fs-3033cccc") { $0 == "done" }
-        app.staticTexts["sidebar.title.fs-3033cccc"].click()
+        clickSession("fs-3033cccc")
         let item = app.menuBars.menuItems["Close Out…"]
         XCTAssertTrue(item.waitForExistence(timeout: 10), "Session ▸ Close Out…")
         item.click()
