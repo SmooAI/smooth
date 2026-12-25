@@ -13,7 +13,7 @@
 //! THIS shell; Big Smooth sees the environment it was launched with.
 
 use anstream::{eprintln, print, println};
-use anyhow::{bail, Result};
+use anyhow::{bail, Context as _, Result};
 use clap::Subcommand;
 use owo_colors::OwoColorize;
 use serde_json::{json, Value};
@@ -118,6 +118,7 @@ pub fn cmd(cmd: Cmd) -> Result<()> {
         Cmd::Set { key, value, json } => {
             let def = settings::require_def(&key)?;
             let typed = settings::parse_value(def, &value)?;
+            check_spawn(def.key, &typed)?;
             let mut file = SettingsFile::load_default()?;
             if file.path().is_none() {
                 bail!("can't locate the settings file (HOME is unset)\nset HOME or SMOOTH_HOME and retry");
@@ -363,6 +364,34 @@ fn warn_file_problems_for(resolver: &Resolver, r: &Resolved, json: bool) {
     }
 }
 
+/// What the registry can't know: which agents there are, and who may say that a
+/// folder is trusted.
+fn check_spawn(key: &str, value: &settings::Typed) -> Result<()> {
+    match (key, value) {
+        ("spawn.default", settings::Typed::String(agent)) => {
+            let seat = crate::project_team::Seat::parse("", agent)?;
+            seat.engine().check(&seat.on)
+        }
+        ("spawn.trusted", settings::Typed::List(folders)) => {
+            if crate::mail::current_session_id().is_some() {
+                bail!("only a person can say which folders are trusted. Ask your user to run this");
+            }
+            for f in folders {
+                let full = std::path::Path::new(f);
+                if !full.is_absolute() {
+                    bail!("'{f}' is not a full path. Start at /");
+                }
+                let full = full.canonicalize().with_context(|| format!("no folder {f}"))?;
+                if crate::agent_session::is_too_wide(&full) {
+                    bail!("{f} is too much to trust at once. Choose a folder inside it");
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "unwrap/expect are the idiom for test assertions")]
 mod tests {
@@ -385,6 +414,13 @@ mod tests {
             move |name| env.iter().find(|(k, _)| *k == name).map(|(_, v)| (*v).to_owned()),
             SettingsFile::parse(file).unwrap(),
         )
+    }
+
+    #[test]
+    fn the_default_agent_has_to_exist() {
+        let set = |v: &str| check_spawn("spawn.default", &settings::Typed::String(v.into()));
+        assert!(set("codex").is_ok() && set("claude:opus@high").is_ok());
+        assert!(set("emacs").is_err() && set("claude@huge").is_err() && set("opencode@high").is_err());
     }
 
     #[test]
