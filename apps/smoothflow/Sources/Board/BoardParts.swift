@@ -319,7 +319,20 @@ struct StoryLog<Tail: View>: View {
         }
     }
 
+    /// The text keeps its width whether or not a scroll bar takes room beside it.
+    /// Otherwise the bar narrows the text, the new height hides the bar, and the
+    /// two chase each other until the app stops answering.
+    static func textWidth(in width: CGFloat, style: NSScroller.Style = NSScroller.preferredScrollerStyle) -> CGFloat {
+        max(0, width - (style == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0))
+    }
+
     private var log: some View {
+        GeometryReader { room in
+            lines(width: Self.textWidth(in: room.size.width))
+        }
+    }
+
+    private func lines(width: CGFloat) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Space.md) {
                 if lines == nil {
@@ -364,6 +377,7 @@ struct StoryLog<Tail: View>: View {
                 Color.clear.frame(height: 1).id(Self.end)
             }
             .padding(Theme.Space.lg)
+            .frame(width: width, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .defaultScrollAnchor(.bottom)

@@ -130,7 +130,9 @@ class FlowUITestCase: XCTestCase {
     /// `-surfaceLayout none` shadows the saved layout: every launch starts with
     /// one empty pane. Defaults written by an earlier test outlive its temp HOME
     /// on CI, so without this its splits come back in the next test.
-    static let launchArguments = ["-onboarded", "YES", "-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO", "-surfaceLayout", "none"]
+    /// Scroll bars stay on, as on a Mac with a mouse: they take room, which is
+    /// where a panel that never settles shows up.
+    static let launchArguments = ["-AppleShowScrollBars", "Always", "-onboarded", "YES", "-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO", "-surfaceLayout", "none"]
 
     func launchApp() throws {
         // XCUIApplication.launch() kills any running instance of the bundle id — that

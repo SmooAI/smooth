@@ -1,8 +1,17 @@
+import SwiftUI
 import XCTest
 @testable import SmoothFlow
 
 /// What the native panels show: stories, jobs, teams and the agents' Markdown.
 final class BoardPanelTests: XCTestCase {
+    @MainActor
+    func testTheChatLeavesRoomForAScrollBarThatTakesSome() {
+        XCTAssertEqual(StoryLog<EmptyView>.textWidth(in: 340, style: .overlay), 340)
+        let bar = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        XCTAssertEqual(StoryLog<EmptyView>.textWidth(in: 340, style: .legacy), 340 - bar)
+        XCTAssertEqual(StoryLog<EmptyView>.textWidth(in: 4, style: .legacy), 0)
+    }
+
     private func agent(_ name: String, live: Bool = true, asks: Bool = false) -> Agent {
         Agent(name: name, harness: "claude", isLive: live, isWorking: true, needsYou: asks, ago: "1m", summary: "", hasTerminal: true)
     }
