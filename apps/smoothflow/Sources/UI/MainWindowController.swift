@@ -48,6 +48,16 @@ final class MainWindowController: NSWindowController {
         splitVC.addSplitViewItem(railItem)
         w.contentViewController = splitVC
         if !w.setFrameUsingName("SmoothFlow.main") { w.setFrame(NSRect(x: 60, y: 120, width: 1320, height: 820), display: true) }
+        if let screen = w.screen ?? .main { w.setFrame(Self.fitted(w.frame, in: screen.visibleFrame), display: true) }
+    }
+
+    /// The window whole on the screen: a small display, or one that was unplugged,
+    /// must not leave the panel or the end of the list out of reach.
+    static func fitted(_ frame: NSRect, in screen: NSRect) -> NSRect {
+        let size = NSSize(width: min(frame.width, screen.width), height: min(frame.height, screen.height))
+        return NSRect(x: min(max(frame.minX, screen.minX), screen.maxX - size.width),
+                      y: min(max(frame.minY, screen.minY), screen.maxY - size.height),
+                      width: size.width, height: size.height)
     }
 
     @available(*, unavailable)

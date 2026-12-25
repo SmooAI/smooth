@@ -165,7 +165,7 @@ enum Theme {
     enum Chrome {
         static let sidebarMinWidth: CGFloat = 256
         static let railMinWidth: CGFloat = 260
-        static let boardRailMinWidth: CGFloat = 360
+        static let boardRailMinWidth: CGFloat = 340
         static let tabBarHeight: CGFloat = 34
         static let paneHeaderHeight: CGFloat = 32
         static let pageMaxWidth: CGFloat = 920

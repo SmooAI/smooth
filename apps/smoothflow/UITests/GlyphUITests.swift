@@ -19,7 +19,7 @@ final class GlyphUITests: FlowUITestCase {
     }
 
     func testShellGlyphsReachThePaneIntact() throws {
-        let before = Self.brightPixels(app.windows["SmoothFlow"].screenshot().image)
+        let before = app.windows["SmoothFlow"].screenshot().image
         // What a starship prompt prints: the prompt char, a Powerline branch
         // icon (Nerd Font private use), a cloud.
         let r = http("POST", "/api/flow/sessions/\(id)/send", body: ["text": "printf 'GLYPHS \\342\\235\\257 \\356\\202\\240 \\342\\230\\201 END\\n'"])
@@ -33,8 +33,8 @@ final class GlyphUITests: FlowUITestCase {
         XCTAssertTrue(streamed.contains("GLYPHS ❯ \u{e0a0} ☁ END"), "flow.output carried the UTF-8 intact, got: \(streamed.suffix(200))")
         XCTAssertFalse(streamed.contains("GLYPHS _ _ _"), "tmux drew underscores — a non-UTF-8 attach client")
         // 3. …and the pane drew something for them (not blank cells).
-        let after = Self.brightPixels(app.windows["SmoothFlow"].screenshot().image)
-        XCTAssertGreaterThan(after, before + 40, "the glyph line lit up pixels in the pane")
+        let after = app.windows["SmoothFlow"].screenshot().image
+        XCTAssertGreaterThan(Self.changedPixels(before, after), 40, "the glyph line drew something in the pane")
     }
 
     /// Attach to the session over the flow WebSocket as a second client and
@@ -66,13 +66,15 @@ final class GlyphUITests: FlowUITestCase {
         return collected.replacingOccurrences(of: "\u{1b}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
     }
 
-    /// Pixels clearly lighter than the dark pane ground.
-    static func brightPixels(_ image: NSImage) -> Int {
-        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return 0 }
+    /// How many pixels differ. The terminal is light or dark, as the Mac is, so
+    /// text can make it brighter or darker.
+    static func changedPixels(_ a: NSImage, _ b: NSImage) -> Int {
+        guard let a = a.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)),
+              let b = b.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)) else { return 0 }
         var n = 0
-        for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
-            for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
-                if let c = rep.colorAt(x: x, y: y), c.brightnessComponent > 0.6 { n += 1 }
+        for y in stride(from: 0, to: min(a.pixelsHigh, b.pixelsHigh), by: 2) {
+            for x in stride(from: 0, to: min(a.pixelsWide, b.pixelsWide), by: 2) {
+                if let p = a.colorAt(x: x, y: y), let q = b.colorAt(x: x, y: y), abs(p.brightnessComponent - q.brightnessComponent) > 0.2 { n += 1 }
             }
         }
         return n
