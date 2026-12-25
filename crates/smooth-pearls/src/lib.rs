@@ -4,6 +4,7 @@
 //! project's pearls, keyed by the canonical project root (pearl
 //! th-d3e842). `~/.smooth/registry.json` lists the known projects.
 
+pub mod links;
 pub mod mail_store;
 pub mod memory;
 pub mod memory_tools;

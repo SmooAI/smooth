@@ -20,7 +20,8 @@ queue on SQLite's lock instead of wedging "database is read only", and
 `ADD COLUMN IF NOT EXISTS` / `NOW()`-timezone footguns are gone.
 
 Tables: `pearls`, `pearl_dependencies`, `pearl_labels`, `pearl_comments`,
-`pearl_history`, `memories`, `config` — all keyed `(project, …)`. Ids stay
+`pearl_history`, `memories`, `config` — all keyed `(project, …)`; and
+`pearl_links`, `pearl_projects`, which join projects and so have no such key. Ids stay
 `th-xxxxxx` and are unique per project. Timestamps are fixed-width UTC RFC3339
 text; queries compare against a Rust `Utc::now()` literal, never SQLite `now`.
 
@@ -83,7 +84,7 @@ th pearls checkpoint <id> --note "…" --next "…"   # Record a handoff checkpo
 th pearls show <id> --handoff [--json]   # Handoff packet: what / where / what happened / next
 th pearls prime --in-progress [--cwd .]  # Handoff packets for in-progress pearls (this worktree's with --cwd)
 th pearls blocked                     # Show blocked pearls
-th pearls projects                    # List all registered pearl projects
+th pearls projects                    # Every project, under the one it is part of
 th pearls push / pull                 # Exit-0 notice — sync is pearl th-19cca5
 ```
 
