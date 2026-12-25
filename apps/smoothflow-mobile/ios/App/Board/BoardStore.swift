@@ -1,0 +1,136 @@
+import Foundation
+import Observation
+
+/// The Mac's projects and agents, and what the person does on them, asked for
+/// over the flow socket (`flow.board`). The Mac app's `BoardStore` does the same
+/// over HTTP.
+@MainActor
+@Observable
+final class BoardStore {
+    struct Key: Hashable, Sendable { var root, id: String }
+    /// Why something didn't work, in words for the person.
+    struct Refusal: Error, Equatable { var text: String }
+    /// What `th` said about it.
+    struct Answer: Decodable, Equatable { var note, id, root: String? }
+    typealias Ask = @MainActor (_ what: String, _ with: JSONValue) async throws -> Data
+
+    private(set) var board: Board?
+    private(set) var stories: [Key: Story] = [:]
+    private(set) var problem: String?
+    /// Half-written messages, by what they are for.
+    var drafts: [String: String] = [:]
+    @ObservationIgnored private let ask: Ask
+    /// Answers can overtake each other; an old one must not undo a new one.
+    @ObservationIgnored private var turn = 0
+    @ObservationIgnored private var storyTurns: [Key: Int] = [:]
+
+    init(ask: @escaping Ask) { self.ask = ask }
+
+    /// Another Mac, or none: nothing here is true any more. What the person was
+    /// writing stays.
+    func reset() {
+        turn += 1
+        storyTurns = storyTurns.mapValues { $0 + 1 }
+        board = nil
+        stories = [:]
+        problem = nil
+    }
+
+    // MARK: reading
+
+    /// Fresh for as long as the view that asks is there.
+    func follow() async {
+        while !Task.isCancelled {
+            await refresh()
+            // A Mac that doesn't answer may be too old to; don't nag it.
+            try? await Task.sleep(for: .seconds(problem == nil ? 4 : 30))
+        }
+    }
+
+    func follow(_ key: Key) async {
+        while !Task.isCancelled {
+            await read(key)
+            try? await Task.sleep(for: .seconds(4))
+        }
+    }
+
+    func refresh() async {
+        turn += 1
+        let mine = turn
+        do {
+            let next = try Board.decode(await ask("", .null))
+            guard mine == turn else { return }
+            if next != board { board = next }
+            if problem != nil { problem = nil }
+        } catch {
+            guard mine == turn, let said = Self.refusal(error) else { return }
+            if problem != said.text { problem = said.text }
+        }
+    }
+
+    func read(_ key: Key) async {
+        let mine = storyTurns[key, default: 0] + 1
+        storyTurns[key] = mine
+        do {
+            let story = try await Story.read(await ask("card", ["root": .string(key.root), "id": .string(key.id)].json))
+            guard storyTurns[key] == mine, stories[key] != story else { return }
+            stories[key] = story
+        } catch {
+            // What was known stays; the overview says when the Mac is gone.
+        }
+    }
+
+    // MARK: doing something
+
+    /// Say something to an agent, or answer what it asked.
+    func send(_ text: String, to agent: Agent) async -> Result<Answer, Refusal> {
+        guard let board, let root = board.job(of: agent).root ?? board.repos.first?.root else { return .failure(Refusal(text: "\(agent.name) is not running any more.")) }
+        return await act("send", ["root": .string(root), "to": .string(agent.name), "body": .string(text),
+                                  "about": board.job(of: agent).about.map { .string($0.id) } ?? .null])
+    }
+
+    /// Put an agent on a project nobody is on. Without `on`, its own leader.
+    func start(_ project: Project, saying text: String, on harness: String? = nil) async -> Result<Answer, Refusal> {
+        await act("start", ["root": .string(project.root), "id": .string(project.card.id), "said": .string(text), "on": harness.map { .string($0) } ?? .null])
+    }
+
+    func create(_ title: String, about: String, in root: String) async -> Result<Answer, Refusal> {
+        await act("create", ["root": .string(root), "title": .string(title), "about": .string(about)])
+    }
+
+    func rename(_ project: Project, to name: String) async -> Result<Answer, Refusal> {
+        await act("rename", ["root": .string(project.root), "id": .string(project.card.id), "name": .string(name)])
+    }
+
+    private func act(_ what: String, _ with: [String: JSONValue]) async -> Result<Answer, Refusal> {
+        do {
+            let answer = try JSONDecoder().decode(Answer.self, from: await ask(what, with.json))
+            await refresh()
+            return .success(answer)
+        } catch {
+            return .failure(Self.refusal(error) ?? Refusal(text: "The connection to your Mac was lost. Try again."))
+        }
+    }
+
+    /// Nil when the connection went away: the app says that in its own place.
+    private static func refusal(_ error: Error) -> Refusal? {
+        switch error {
+        case let said as Refusal: said
+        case is DecodingError: Refusal(text: "Can't read what your Mac says. Update SmoothFlow or Smooth.")
+        default: nil
+        }
+    }
+
+    /// The answer to one `flow.board`, or what went wrong in the Mac's own words.
+    nonisolated static func unwrap(status: Int, data: Data) throws -> Data {
+        guard status != 200 else { return data }
+        let said = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+        throw Refusal(text: said ?? "Your Mac couldn't do that (\(status)).")
+    }
+
+    nonisolated static let tooOld = Refusal(text: "Your Mac doesn't answer about projects. Update Smooth on it.")
+}
+
+private extension [String: JSONValue] {
+    var json: JSONValue { .object(self) }
+}

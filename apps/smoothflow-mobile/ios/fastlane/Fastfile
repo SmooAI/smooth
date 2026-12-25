@@ -1,0 +1,54 @@
+# SmoothFlow for iPhone → TestFlight. Run by .github/workflows/smoothflow-ios-release.yml;
+# docs/Engineering/SmoothFlow-iOS.md says what to set up once.
+#
+# Needs: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (App Store Connect API key),
+# APPLE_TEAM_ID, MATCH_PASSWORD, and read access to the certificates repository.
+require "json"
+
+default_platform(:ios)
+
+APP_IDENTIFIER = "ai.smoo.smoothflow"
+PROFILE_NAME = "match AppStore #{APP_IDENTIFIER}" # as in Config/Release.xcconfig
+
+platform :ios do
+    desc "Build and upload to TestFlight"
+    lane :beta do
+        setup_ci # a throwaway keychain for the certificate
+
+        key_path = File.expand_path("asc_key.p8")
+        File.write(key_path, ENV.fetch("ASC_KEY_P8"))
+        api_key = app_store_connect_api_key(
+            key_id: ENV.fetch("ASC_KEY_ID"),
+            issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+            key_filepath: key_path,
+        )
+
+        # Before the long build: Apple's API can't create this record.
+        unless Spaceship::ConnectAPI::App.find(APP_IDENTIFIER)
+            UI.user_error!("App Store Connect has no app for #{APP_IDENTIFIER} yet. Create it once: My Apps, +, New App, iOS, SmoothFlow.")
+        end
+
+        match(type: "appstore", app_identifier: APP_IDENTIFIER, api_key: api_key, readonly: true)
+
+        Dir.chdir("..") { sh("xcodegen", "generate") }
+        version = JSON.parse(File.read(File.expand_path("../../package.json", __dir__)))["version"]
+        build_app(
+            project: "SmoothFlow.xcodeproj",
+            scheme: "SmoothFlow",
+            export_method: "app-store",
+            export_options: {
+                signingStyle: "manual",
+                teamID: ENV.fetch("APPLE_TEAM_ID"),
+                provisioningProfiles: { APP_IDENTIFIER => PROFILE_NAME },
+            },
+            xcargs: "CURRENT_PROJECT_VERSION=#{ENV.fetch("BUILD_NUMBER")} MARKETING_VERSION=#{version}",
+        )
+
+        # The newest part of CHANGELOG.md is TestFlight's "What to Test". Apple's
+        # processing can outlast the job, so don't wait for it.
+        notes = File.read(File.expand_path("../../CHANGELOG.md", __dir__)).split(/^## /)[1].lines.drop(1).join.strip
+        upload_to_testflight(api_key: api_key, changelog: notes[0, 3900], skip_waiting_for_build_processing: true)
+    ensure
+        File.delete(key_path) if key_path && File.exist?(key_path)
+    end
+end

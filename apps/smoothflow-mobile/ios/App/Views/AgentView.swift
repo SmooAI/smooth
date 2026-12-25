@@ -1,0 +1,362 @@
+import SwiftUI
+
+/// One agent: status, project link, chat with Markdown, task, docs, pending question card,
+/// and a composer. (An agent's terminal isn't shown on phone yet — intentionally omitted.)
+struct AgentView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let board: BoardStore
+    let agentName: String
+    var onBigSmooth: (() -> Void)?
+
+    @State private var tab: Tab = .chat
+    @State private var sending = false
+    @State private var refusal: String?
+    @State private var showNavTitle = false
+
+    enum Tab: String, CaseIterable, Identifiable {
+        case chat = "Chat"
+        case tasks = "Task"
+        case docs = "Docs"
+        var id: String { rawValue }
+    }
+
+    private var agent: Agent? { board.board?.agents.first(where: { $0.name == agentName }) }
+    private var job: Job? { agent.flatMap { board.board?.job(of: $0) } }
+
+    private var storyKey: BoardStore.Key? {
+        guard let root = job?.root, let id = job?.about?.id else { return nil }
+        return BoardStore.Key(root: root, id: id)
+    }
+
+    private var story: Story? {
+        storyKey.flatMap { board.stories[$0] }
+    }
+
+    private var draftKey: String { "agent:\(agentName)" }
+    private var draft: Binding<String> {
+        Binding(
+            get: { board.drafts[draftKey] ?? "" },
+            set: { board.drafts[draftKey] = $0 }
+        )
+    }
+
+    private var trimmedDraft: String {
+        (board.drafts[draftKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        headerBlock
+                        if let refusal {
+                            FlowInlineError(message: refusal) { self.refusal = nil }
+                                .padding(.horizontal, FlowTheme.Space.lg)
+                                .padding(.bottom, FlowTheme.Space.sm)
+                        }
+                        tabBar
+                        FlowHairline()
+                        tabContent
+                            .padding(FlowTheme.Space.lg)
+                        Color.clear.frame(height: 1).id("bottom")
+                    }
+                }
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    geo.contentOffset.y + geo.contentInsets.top > 40
+                } action: { _, scrolledPast in
+                    if showNavTitle != scrolledPast {
+                        showNavTitle = scrolledPast
+                    }
+                }
+                .onChange(of: story?.lines.count ?? 0) { _, _ in
+                    guard tab == .chat else { return }
+                    withAnimation(FlowTheme.transition(reduceMotion: reduceMotion)) { proxy.scrollTo("bottom") }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            FlowHairline()
+            composer
+        }
+        .background(FlowTheme.ground.ignoresSafeArea())
+        .navigationTitle(showNavTitle ? agentName : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let onBigSmooth {
+                    BigSmoothCompactDot(action: onBigSmooth)
+                }
+            }
+        }
+        .task(id: storyKey) {
+            guard let storyKey else { return }
+            await board.follow(storyKey)
+        }
+    }
+
+    // MARK: - Header
+
+    private var headerBlock: some View {
+        VStack(alignment: .leading, spacing: FlowTheme.Space.xs) {
+            HStack(spacing: FlowTheme.Space.sm) {
+                if let agent {
+                    StateIndicator(kind: FlowTheme.indicator(for: agent))
+                }
+                Text(agentName)
+                    .font(FlowTheme.TextStyle.heroTitle)
+                    .foregroundStyle(FlowTheme.ink)
+                Spacer()
+            }
+
+            HStack(spacing: FlowTheme.Space.xs) {
+                if let agent {
+                    Text("\(agent.harnessName) · \(agent.doing)")
+                        .font(FlowTheme.TextStyle.caption)
+                        .foregroundStyle(agent.needsYou ? FlowTheme.amber : FlowTheme.muted)
+                }
+                if let root = job?.root, let projectCard = job?.project {
+                    Text("·")
+                        .font(FlowTheme.TextStyle.caption)
+                        .foregroundStyle(FlowTheme.faint)
+                    NavigationLink(value: HomeRoute.project(root: root, id: projectCard.id)) {
+                        Text("on \(WorkName.of(projectCard.title))")
+                            .font(FlowTheme.TextStyle.caption.weight(.medium))
+                            .foregroundStyle(FlowTheme.ink)
+                            .underline()
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if let summary = agent?.summary, !summary.isEmpty {
+                Text(summary)
+                    .font(FlowTheme.TextStyle.callout)
+                    .foregroundStyle(FlowTheme.muted)
+                    .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, FlowTheme.Space.lg)
+        .padding(.top, FlowTheme.Space.xs)
+        .padding(.bottom, FlowTheme.Space.sm)
+    }
+
+    // MARK: - Tabs
+
+    private var tabBar: some View {
+        HStack(spacing: FlowTheme.Space.xs) {
+            ForEach(Tab.allCases) { item in
+                let selected = tab == item
+                Button {
+                    withAnimation(FlowTheme.transition(reduceMotion: reduceMotion)) { tab = item }
+                } label: {
+                    Text(item.rawValue)
+                        .font(FlowTheme.TextStyle.label)
+                        .foregroundStyle(selected ? FlowTheme.ink : FlowTheme.muted)
+                        .padding(.horizontal, FlowTheme.Space.md)
+                        .frame(minHeight: FlowTheme.touchTarget)
+                        .background(selected ? FlowTheme.surfaceElevated : .clear, in: Capsule())
+                        .overlay(Capsule().strokeBorder(selected ? FlowTheme.borderStrong : .clear, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("agent.tab.\(item.rawValue.lowercased())")
+            }
+            Spacer()
+        }
+        .padding(.horizontal, FlowTheme.Space.lg)
+        .padding(.bottom, FlowTheme.Space.sm)
+    }
+
+    // MARK: - Content
+
+    @ViewBuilder
+    private var tabContent: some View {
+        switch tab {
+        case .chat:
+            chatTab
+        case .tasks:
+            taskTab
+        case .docs:
+            docsTab
+        }
+    }
+
+    private var chatTab: some View {
+        LazyVStack(alignment: .leading, spacing: FlowTheme.Space.md) {
+            if let story {
+                if story.lines.isEmpty && agent?.needsYou != true {
+                    Text("No messages yet.")
+                        .font(FlowTheme.TextStyle.callout)
+                        .foregroundStyle(FlowTheme.muted)
+                        .padding(.top, FlowTheme.Space.lg)
+                } else {
+                    ForEach(story.lines) { line in
+                        StoryLineRow(line: line)
+                    }
+                }
+            } else if storyKey != nil {
+                HStack(spacing: FlowTheme.Space.sm) {
+                    AuroraSpinner()
+                    Text("Reading…").font(FlowTheme.TextStyle.callout).foregroundStyle(FlowTheme.muted)
+                }
+                .padding(.top, FlowTheme.Space.lg)
+            } else if agent?.needsYou != true {
+                Text("Send a message to \(agentName) below.")
+                    .font(FlowTheme.TextStyle.callout)
+                    .foregroundStyle(FlowTheme.muted)
+                    .padding(.top, FlowTheme.Space.lg)
+            }
+
+            if let job, job.who.needsYou {
+                BoardAskCard(job: job, board: board, showOpenAgent: false)
+            }
+        }
+    }
+
+    private var taskTab: some View {
+        VStack(alignment: .leading, spacing: FlowTheme.Space.md) {
+            if let card = job?.card {
+                FlowSurfaceCard {
+                    VStack(alignment: .leading, spacing: FlowTheme.Space.xs) {
+                        Text(WorkName.of(card.title))
+                            .font(FlowTheme.TextStyle.sectionTitle)
+                            .foregroundStyle(FlowTheme.ink)
+                        Text(card.references)
+                            .font(FlowTheme.mono)
+                            .foregroundStyle(FlowTheme.muted)
+                        if let about = story?.about, !about.isEmpty {
+                            FlowHairline().padding(.vertical, FlowTheme.Space.xxs)
+                            MarkdownBlockView(source: about, font: FlowTheme.TextStyle.callout)
+                        }
+                    }
+                }
+            } else {
+                Text("\(agentName) isn't assigned to a specific task right now.")
+                    .font(FlowTheme.TextStyle.callout)
+                    .foregroundStyle(FlowTheme.muted)
+                    .padding(.top, FlowTheme.Space.lg)
+            }
+
+            if let tasks = story?.tasks, !tasks.isEmpty {
+                ForEach(tasks) { task in
+                    FlowSurfaceCard(padding: FlowTheme.Space.md) {
+                        HStack(spacing: FlowTheme.Space.sm) {
+                            Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(task.isDone ? FlowTheme.online : FlowTheme.faint)
+                            Text(WorkName.of(task.title))
+                                .font(FlowTheme.TextStyle.cardTitle)
+                                .foregroundStyle(task.isDone ? FlowTheme.muted : FlowTheme.ink)
+                                .strikethrough(task.isDone)
+                            Spacer()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var docsTab: some View {
+        VStack(alignment: .leading, spacing: FlowTheme.Space.md) {
+            if let docs = story?.docs, !docs.isEmpty {
+                ForEach(docs) { doc in
+                    FlowSurfaceCard {
+                        VStack(alignment: .leading, spacing: FlowTheme.Space.sm) {
+                            HStack {
+                                Text(doc.name)
+                                    .font(FlowTheme.TextStyle.sectionTitle)
+                                    .foregroundStyle(FlowTheme.ink)
+                                Spacer()
+                                if !doc.by.isEmpty {
+                                    Text("by \(doc.by)")
+                                        .font(FlowTheme.TextStyle.caption)
+                                        .foregroundStyle(FlowTheme.muted)
+                                }
+                            }
+                            FlowHairline()
+                            MarkdownBlockView(source: doc.content, font: FlowTheme.TextStyle.callout)
+                        }
+                    }
+                }
+            } else {
+                Text("No docs yet.")
+                    .font(FlowTheme.TextStyle.callout)
+                    .foregroundStyle(FlowTheme.muted)
+                    .padding(.top, FlowTheme.Space.lg)
+            }
+        }
+    }
+
+    // MARK: - Composer
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: FlowTheme.Space.sm) {
+            TextField("Message \(agentName)…", text: draft, axis: .vertical)
+                .lineLimit(1 ... 4)
+                .font(FlowTheme.TextStyle.callout)
+                .foregroundStyle(FlowTheme.ink)
+                .padding(.horizontal, FlowTheme.Space.md)
+                .padding(.vertical, FlowTheme.Space.sm + 2)
+                .background(FlowTheme.fieldGround, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous).strokeBorder(FlowTheme.borderStrong, lineWidth: 1))
+                .submitLabel(.send)
+                .onSubmit(sendMessage)
+                .accessibilityIdentifier("agent.composer.field")
+
+            Button(action: sendMessage) {
+                Image(systemName: "arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(canSend ? .white : FlowTheme.faint)
+                    .frame(width: FlowTheme.touchTarget, height: FlowTheme.touchTarget)
+                    .background(canSend ? FlowTheme.coral : FlowTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .accessibilityLabel("Send message")
+            .accessibilityIdentifier("agent.composer.send")
+        }
+        .padding(.horizontal, FlowTheme.Space.lg)
+        .padding(.vertical, FlowTheme.Space.sm + 2)
+        .background(FlowTheme.panelGround)
+    }
+
+    private var canSend: Bool {
+        !trimmedDraft.isEmpty && !sending && agent != nil
+    }
+
+    private func sendMessage() {
+        let text = trimmedDraft
+        guard !text.isEmpty, let agent, !sending else { return }
+        sending = true
+        refusal = nil
+        if agent.needsYou { FlowHaptics.answer() }
+        Task {
+            let result = await board.send(text, to: agent)
+            sending = false
+            switch result {
+            case .success:
+                board.drafts[draftKey] = ""
+                if let storyKey { await board.read(storyKey) }
+            case let .failure(err):
+                refusal = err.text
+            }
+        }
+    }
+}
+
+#Preview("Agent asking (Dark)") {
+    let store = BoardPreviewFixture.store()
+    NavigationStack {
+        AgentView(board: store, agentName: "bob")
+            .task { await store.refresh() }
+    }
+    .preferredColorScheme(.dark)
+}
+
+#Preview("Agent asking (Light)") {
+    let store = BoardPreviewFixture.store()
+    NavigationStack {
+        AgentView(board: store, agentName: "bob")
+            .task { await store.refresh() }
+    }
+    .preferredColorScheme(.light)
+}

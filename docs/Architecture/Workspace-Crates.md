@@ -31,7 +31,8 @@ smooth/
 │   └── smooth-web/          # Library — embedded Vite SPA via rust-embed
 │       └── web/             # React + Vite source (TypeScript)
 ├── apps/
-│   └── smoothflow/          # macOS app (Swift/AppKit + libghostty) — the SmoothFlow fleet console; docs/Architecture/SmoothFlow-macOS.md
+│   ├── smoothflow/          # macOS app (Swift/AppKit + libghostty) — the SmoothFlow fleet console; docs/Architecture/SmoothFlow-macOS.md
+│   └── smoothflow-mobile/   # iPhone app (SwiftUI + libghostty) and its mock server; docs/Engineering/SmoothFlow-iOS.md
 ├── Cargo.toml               # Workspace root
 ├── rustfmt.toml             # Format: 160 width, field init shorthand
 ├── install.sh               # Curl installer

@@ -1,0 +1,432 @@
+import XCTest
+
+/// SmoothFlow iOS UI tests against the mock flow server (SMOODEV-3139).
+///
+/// Contract: `SMOOTHFLOW_MOCK_URL` (e.g. `ws://127.0.0.1:8787/ws`) must be in the
+/// runner's environment — `TEST_RUNNER_SMOOTHFLOW_MOCK_URL=… xcodebuild test` on
+/// the simulator — with `node mock/server.mjs <port>` already listening. Every
+/// test skips without it. The app gets the URL + `SMOOTHFLOW_UI_TEST=1` as its
+/// launch environment, so it dials the mock over a bare WebSocket and keeps its
+/// settings in a throwaway defaults suite.
+@MainActor
+final class SmoothFlowUITests: XCTestCase {
+    private var app: XCUIApplication!
+    private var mockURL = ""
+
+    // Async overrides on purpose: under Swift 6 XCTest's synchronous `setUp` /
+    // `tearDown` are nonisolated, so a main-actor test class cannot touch `app`
+    // from them; the async variants may carry the class's isolation.
+    override func setUp() async throws {
+        continueAfterFailure = false
+        guard let url = ProcessInfo.processInfo.environment["SMOOTHFLOW_MOCK_URL"], !url.isEmpty else {
+            throw XCTSkip("SMOOTHFLOW_MOCK_URL is not set — run `node mock/server.mjs 8787` and export TEST_RUNNER_SMOOTHFLOW_MOCK_URL=ws://127.0.0.1:8787/ws")
+        }
+        mockURL = url
+        // The mock is stateful for the whole run; put it back to its seed so no test
+        // sees what another left behind (test order is not a contract).
+        let reset = try MockObserver(url: url)
+        reset.send(["channel": "flow", "type": "flow.mock.reset"])
+        let wasReset = reset.wait(timeout: 10) { $0["type"] as? String == "flow.mock.reset.ok" }
+        reset.close()
+        XCTAssertTrue(wasReset, "the mock never acknowledged flow.mock.reset")
+        app = XCUIApplication()
+        app.launchEnvironment["SMOOTHFLOW_MOCK_URL"] = url
+        app.launchEnvironment["SMOOTHFLOW_UI_TEST"] = "1"
+        app.launch()
+    }
+
+    override func tearDown() async throws {
+        if let run = testRun, run.totalFailureCount > 0, let app {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "failure-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        app?.terminate()
+    }
+
+    // MARK: - helpers
+
+    /// Any element carrying `identifier`, whatever its type (SwiftUI decides).
+    private func element(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    private func waitFor(_ identifier: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let el = element(identifier)
+        XCTAssertTrue(el.waitForExistence(timeout: timeout), "no element `\(identifier)` within \(timeout)s", file: file, line: line)
+        return el
+    }
+
+    /// Swipes the sessions list up until `identifier` is on screen: rows below the
+    /// fold are lazy (not in the tree), and the grouped list (th-741245) moves
+    /// rows around, so tests find rows by identifier, never by position.
+    private func scrollTo(_ identifier: String, maxSwipes: Int = 8, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let el = element(identifier)
+        let list = waitFor("sessions.list", file: file, line: line)
+        var swipes = 0
+        while !(el.exists && el.isHittable), swipes < maxSwipes {
+            list.swipeUp(velocity: .slow)
+            swipes += 1
+        }
+        XCTAssertTrue(el.waitForExistence(timeout: 5) && el.isHittable, "no on-screen `\(identifier)` after \(swipes) swipes", file: file, line: line)
+        return el
+    }
+
+    private func waitForText(containing text: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
+        let q = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        XCTAssertTrue(q.waitForExistence(timeout: timeout), "no text containing `\(text)` within \(timeout)s", file: file, line: line)
+    }
+
+    // MARK: - tests
+
+    /// The fixture fleet (mock/server.mjs seedSessions) renders with each row's
+    /// state in its identifier, needs-you pinned first, and the limit/usage rows
+    /// carry their subtitles. Rows below the fold are lazy (not in the tree), so
+    /// the working row is scrolled to and the done row reached through its chip.
+    func testSessionsListRendersFixtureWithStates() {
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
+        _ = waitFor("sessions.row.fs-3041bbbb.limited", timeout: 5)
+        waitForText(containing: "usage limit · resumes at", timeout: 5)
+        waitForText(containing: "allow: git push", timeout: 5)
+        let connection = waitFor("sessions.connection", timeout: 5)
+        XCTAssertTrue(waitUntil(timeout: 5) { connection.label.contains("· connected") }, "header never said connected: \(connection.label)")
+        // The needs-you chip carries its count (the permission row, plus the limited one on this fixture).
+        let chip = waitFor("sessions.filter.needs_you", timeout: 5)
+        XCTAssertTrue(waitUntil(timeout: 5) { chip.label.hasPrefix("Needs you · ") && chip.label != "Needs you · 0" }, "needs-you chip: \(chip.label)")
+        _ = scrollTo("sessions.row.fs-1b8e05cc.working")
+        waitFor("sessions.filter.done", timeout: 5).tap()
+        _ = waitFor("sessions.row.fs-3033eeee.done", timeout: 5)
+        waitForText(containing: "PR #2901 green", timeout: 5)
+        element("sessions.filter.done").tap() // clear the filter
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 5)
+    }
+
+    /// The list is grouped (th-741245, Client Spec §4): every needs-you session
+    /// sits in the pinned "Needs you" section, and — under the Working filter,
+    /// where the whole fixture fits on screen — each session sits under its
+    /// project's header, with the plain shell last under "shells" although it is
+    /// fresher than the smooth rows. Empty groups hide under a filter.
+    func testSessionsGroupedByProjectShellsLast() {
+        let pinned = waitFor("sessions.group.needs-you")
+        let needs = waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 5)
+        XCTAssertGreaterThan(needs.frame.minY, pinned.frame.minY, "the permission row sits under the pinned header")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "sessions.row.fs-d3e842aa.needs_you").count, 1, "a pinned row is not repeated under its project")
+
+        waitFor("sessions.filter.working", timeout: 5).tap()
+        let smooai = waitFor("sessions.group.smooai", timeout: 5)
+        let smooth = waitFor("sessions.group.smooth", timeout: 5)
+        let shells = waitFor("sessions.group.shells", timeout: 5)
+        let relay = waitFor("sessions.row.fs-3040dddd.working", timeout: 5)
+        let supervisor = waitFor("sessions.row.fs-1b8e05cc.working", timeout: 5)
+        let shell = waitFor("sessions.row.fs-devshell.working", timeout: 5)
+        XCTAssertFalse(element("sessions.group.needs-you").exists, "an empty group hides under a filter")
+        XCTAssertTrue(relay.frame.minY > smooai.frame.minY && relay.frame.minY < smooth.frame.minY, "the smooai row sits under its header")
+        XCTAssertTrue(supervisor.frame.minY > smooth.frame.minY && supervisor.frame.minY < shells.frame.minY, "the smooth row sits under its header")
+        XCTAssertGreaterThan(shells.frame.minY, smooth.frame.minY, "shells last")
+        XCTAssertGreaterThan(shells.frame.minY, smooai.frame.minY, "shells last")
+        XCTAssertGreaterThan(shell.frame.minY, shells.frame.minY, "the shell sits under shells")
+        element("sessions.filter.working").tap() // clear the filter
+        _ = waitFor("sessions.group.needs-you", timeout: 5)
+    }
+
+    /// A session started from the composer reaches needs-you (the mock asks for
+    /// permission 5 s in); tapping Allow on ITS inline card sends `flow.approve`:
+    /// the mock flips it to working ("pushing"), which the row and a second
+    /// observer socket both see — the observer proves the frame reached the
+    /// server, not just the store. Creating a fresh session keeps the seeded
+    /// fixture untouched for the other tests (the mock is stateful for the run).
+    func testApproveAllowSendsFlowApprove() throws {
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
+        let observer = try MockObserver(url: mockURL)
+        defer { observer.close() }
+        let title = "ui-approve \(Int.random(in: 1000 ... 9999))"
+        waitFor("home.new", timeout: 5).tap()
+        let field = waitFor("sessions.new.field", timeout: 5)
+        field.tap()
+        field.typeText(title)
+        waitFor("sessions.new.send", timeout: 5).tap()
+        // The new row, once it needs us: identifier `sessions.row.<id>.needs_you` and the title inside it.
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'sessions.row.' AND identifier ENDSWITH '.needs_you'"))
+            .containing(NSPredicate(format: "label CONTAINS %@", title))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "the new session never reached needs_you")
+        row.descendants(matching: .any).matching(identifier: "approval.allow").firstMatch.tap()
+        let seen = observer.wait(timeout: 10) { frame in
+            guard frame["type"] as? String == "flow.session", let session = frame["session"] as? [String: Any] else { return false }
+            return (session["title"] as? String)?.contains(title) == true && session["state"] as? String == "working" && session["detail"] as? String == "pushing"
+        }
+        XCTAssertTrue(seen, "the mock never broadcast the new session → working after Allow")
+        // 3 s after an allow the mock finishes the session; the done filter brings its row on screen.
+        waitFor("sessions.filter.done", timeout: 5).tap()
+        let done = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'sessions.row.' AND identifier ENDSWITH '.done'"))
+            .containing(NSPredicate(format: "label CONTAINS %@", title))
+            .firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 15), "the app row never showed the allowed session as done")
+        element("sessions.filter.done").tap() // clear the filter
+        // The seeded permission row is still pending — this test did not consume it.
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 5)
+    }
+
+    /// (SMOODEV-4136) An engine `flow.error` — here the one `flow.new` gets for a
+    /// harness the Mac can't launch — shows as a banner until dismissed, never
+    /// silently dropped; and a sparse `flow.session` (no kind, title or unread,
+    /// which Android always defaulted and iOS used to reject) still renders its
+    /// row. Both arrive through the mock's `flow.mock.emit` hook.
+    func testEngineErrorBannerAndSparseSession() throws {
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
+        let observer = try MockObserver(url: mockURL)
+        defer { observer.close() }
+        observer.send(["channel": "flow", "type": "flow.mock.emit",
+                       "frame": ["type": "flow.error", "code": "harness_unavailable", "message": "opencode is not on PATH"]])
+        let banner = waitFor("flow.error", timeout: 10)
+        XCTAssertTrue(banner.label.contains("opencode is not on PATH"), "banner: \(banner.label)")
+        waitFor("flow.error.dismiss", timeout: 5).tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !self.element("flow.error").exists }, "the banner stayed after Dismiss")
+
+        observer.send(["channel": "flow", "type": "flow.mock.emit",
+                       "frame": ["type": "flow.session", "session": ["id": "fs-sparse01", "state": "working"]]])
+        waitFor("sessions.filter.working", timeout: 5).tap()
+        _ = waitFor("sessions.row.fs-sparse01.working", timeout: 10)
+        element("sessions.filter.working").tap() // clear the filter
+    }
+
+    /// Opening a session shows the four tabs; Terminal renders the mock pane and
+    /// Pearl the pearl id.
+    func testSessionViewTabsRender() {
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
+        scrollTo("sessions.row.fs-1b8e05cc.working").tap()
+        _ = waitFor("session.state.working")
+        for tab in ["chat", "terminal", "diff", "pearl"] { _ = waitFor("session.tab.\(tab)", timeout: 5) }
+        element("session.tab.terminal").tap()
+        let screen = waitFor("session.terminal.screen")
+        XCTAssertTrue(waitUntil(timeout: 10) { (screen.label).contains("claude · th-1b8e05-supervisor") }, "terminal pane never showed the mock screen: \(screen.label)")
+        element("session.tab.pearl").tap()
+        waitForText(containing: "th-1b8e05", timeout: 5)
+        element("session.tab.diff").tap()
+        _ = waitFor("diff.summary", timeout: 10)
+    }
+
+    /// The Diff tab (th-26f5b9, Client Spec §14) against the mock's fixture: the
+    /// file list for the last turn, the Uncommitted base with noise collapsed, a
+    /// budget stub paged in by `flow.diff{path}`, Stage → `staged` → Unstage, a
+    /// confirmed Revert (Cancel first, and nothing leaves), a long-press comment
+    /// sent as ONE `flow.diff.review` steer, and a review to an agent waiting on
+    /// an approval refused with the engine's `blocked` reason shown verbatim.
+    func testDiffReviewStageRevertAndBlocked() throws {
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
+        let observer = try MockObserver(url: mockURL)
+        defer { observer.close() }
+        scrollTo("sessions.row.fs-3040dddd.working").tap()
+        waitFor("session.tab.diff", timeout: 5).tap()
+
+        // Last turn (an agent's default): just the two files the turn touched.
+        _ = waitFor("diff.summary")
+        XCTAssertTrue(waitFor("diff.base.turn", timeout: 5).isSelected, "an agent opens on its last turn")
+        _ = waitFor("diff.file.crates/smooth-pearls/src/store.rs", timeout: 5)
+        _ = waitFor("diff.file.crates/smooth-pearls/src/migrate.rs", timeout: 5)
+        XCTAssertFalse(element("diff.file.Cargo.lock").exists, "the lockfile is not part of the turn")
+
+        // Uncommitted: the lockfile collapsed as noise; the budget stub opens by paging.
+        element("diff.base.uncommitted").tap()
+        let lock = waitFor("diff.file.Cargo.lock")
+        XCTAssertEqual(lock.value as? String, "collapsed", "noise starts collapsed")
+        waitFor("diff.file.docs/Decisions/ADR-012-pearls-sqlite.md", timeout: 5).tap()
+        _ = waitFor("diff.hunk.h-adr-1", timeout: 10) // fetched with flow.diff{path}
+        element("diff.files.back").tap()
+
+        // Stage → the hunk reads staged (after flow.diff.changed → refresh) → Unstage.
+        waitFor("diff.file.crates/smooth-pearls/src/store.rs", timeout: 5).tap()
+        waitFor("diff.hunk.h-store-open.stage", timeout: 5).tap()
+        XCTAssertTrue(observer.wait(timeout: 10) { $0["type"] as? String == "flow.diff.changed" && $0["id"] as? String == "fs-3040dddd" }, "no flow.diff.changed after stage")
+        _ = waitFor("diff.hunk.h-store-open.staged", timeout: 10)
+        waitFor("diff.hunk.h-store-open.unstage", timeout: 5).tap()
+        _ = waitFor("diff.hunk.h-store-open.stage", timeout: 10)
+
+        // Revert confirms: Cancel keeps the hunk; confirming reverts it.
+        waitFor("diff.hunk.h-store-close.revert", timeout: 5).tap()
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5), "revert asks first")
+        cancel.tap()
+        XCTAssertTrue(element("diff.hunk.h-store-close").waitForExistence(timeout: 2))
+        element("diff.hunk.h-store-close.revert").tap()
+        let confirm = app.buttons["Revert hunk"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("diff.hunk.h-store-close").exists }, "the reverted hunk never left the diff")
+        waitForText(containing: "Reverted a hunk", timeout: 5)
+
+        // Long-press a line → comment → Send review: one steer, and the pending list clears.
+        waitFor("diff.line.h-store-open.2", timeout: 5).press(forDuration: 1.0)
+        let field = waitFor("diff.comment.field", timeout: 5)
+        field.tap()
+        field.typeText("why WAL here?")
+        waitFor("diff.comment.add", timeout: 5).tap()
+        _ = waitFor("diff.comment", timeout: 5)
+        waitFor("diff.review.send", timeout: 5).tap()
+        XCTAssertTrue(observer.wait(timeout: 10) { frame in
+            frame["type"] as? String == "flow.event" && frame["id"] as? String == "fs-3040dddd" && (frame["text"] as? String)?.contains("why WAL here?") == true
+        }, "the review never reached the agent as a steer")
+        waitForText(containing: "Review sent", timeout: 10)
+        XCTAssertFalse(element("diff.review.send").exists, "a sent review clears the pending comments")
+
+        // An agent waiting on an approval refuses a review — said verbatim, comments kept.
+        app.navigationBars.buttons.firstMatch.tap()
+        waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 5).tap()
+        waitFor("session.tab.diff", timeout: 5).tap()
+        waitFor("diff.file.crates/smooth-pearls/src/store.rs", timeout: 10).tap()
+        waitFor("diff.file.comment", timeout: 5).tap()
+        let general = waitFor("diff.comment.field", timeout: 5)
+        general.tap()
+        general.typeText("split this file")
+        waitFor("diff.comment.add", timeout: 5).tap()
+        waitFor("diff.review.send", timeout: 5).tap()
+        let notice = waitFor("diff.notice", timeout: 10)
+        XCTAssertTrue(waitUntil(timeout: 5) { notice.label.hasPrefix("blocked:") && notice.label.contains("answer its approval first") }, "blocked reason: \(notice.label)")
+        XCTAssertTrue(element("diff.review.send").exists, "a refused review keeps its comments")
+    }
+
+    /// In and out of sessions quickly, the one that waits for an approval included. The
+    /// app once locked up for good when a session was opened right after leaving another.
+    func testInAndOutOfSessionsStaysResponsive() {
+        let rows = ["sessions.row.fs-d3e842aa.needs_you", "sessions.row.fs-3041bbbb.limited"]
+        for round in 0 ..< 10 {
+            for tab in ["session.tab.diff", "session.tab.chat", "session.tab.terminal"] {
+                waitFor(rows[round % 2], timeout: 10).tap()
+                waitFor(tab, timeout: 10).tap()
+                app.navigationBars.buttons.firstMatch.tap()
+            }
+        }
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 10)
+    }
+
+    /// The Terminal tab is a live libghostty surface (th-a33f6a, Client Spec §10
+    /// "phones must render live flow.output in a real terminal"): opening it
+    /// sends `flow.attach`, the mock answers with a full redraw as
+    /// `flow.output`, and the surface flips to `live` with that text in its
+    /// viewport (read back from libghostty, not the snapshot). An accessory-bar
+    /// key leaves as `flow.input` — the mock echoes input as output, which a
+    /// second socket observes.
+    func testTerminalIsLiveGhosttySurfaceAndSendsKeys() throws {
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
+        scrollTo("sessions.row.fs-1b8e05cc.working").tap()
+        let observer = try MockObserver(url: mockURL)
+        defer { observer.close() }
+        waitFor("session.tab.terminal", timeout: 5).tap()
+        let screen = waitFor("session.terminal.screen")
+        XCTAssertTrue(waitUntil(timeout: 20) { screen.value as? String == "live" }, "the surface never went live (flow.attach → flow.output): \(String(describing: screen.value))")
+        XCTAssertTrue(waitUntil(timeout: 10) { screen.label.contains("claude · th-1b8e05-supervisor") }, "libghostty's viewport never showed the redraw: \(screen.label)")
+        waitFor("session.terminal.key.ctrlC", timeout: 5).tap()
+        let ctrlC = Data([0x03]).base64EncodedString()
+        let seen = observer.wait(timeout: 10) { frame in
+            frame["type"] as? String == "flow.output" && frame["id"] as? String == "fs-1b8e05cc" && frame["data_b64"] as? String == ctrlC
+        }
+        XCTAssertTrue(seen, "^C from the accessory bar never reached the mock as flow.input")
+    }
+
+    /// Steering sends `flow.send`: the mock echoes the text as a user event card,
+    /// flips the row to working, then replies as the agent.
+    func testSteerSendsFlowSend() {
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
+        waitFor("sessions.filter.working", timeout: 5).tap() // the row sits below the fold unfiltered
+        waitFor("sessions.row.fs-3040dddd.working").tap()
+        let field = waitFor("session.steer.field")
+        field.tap()
+        field.typeText("run the tests")
+        waitFor("session.steer.send", timeout: 5).tap()
+        waitForText(containing: "run the tests", timeout: 10)
+        waitForText(containing: "On it — \"run the tests\"", timeout: 10)
+    }
+
+    /// The composer renders the engine's harness list from `flow.hello` (th-90c53c):
+    /// the fixture's order, the hidden `th-code` skipped, the uninstalled `opencode`
+    /// disabled with the engine's reason, the first installed selected. Picking
+    /// Codex and sending puts `kind: codex` on the wire — the mock's new session,
+    /// seen by an observer socket, carries it.
+    func testComposerHarnessPickerFromHello() throws {
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
+        let observer = try MockObserver(url: mockURL)
+        defer { observer.close() }
+        waitFor("home.new", timeout: 5).tap()
+        let claude = waitFor("sessions.new.kind.claude", timeout: 5)
+        let codex = waitFor("sessions.new.kind.codex", timeout: 5)
+        let opencode = waitFor("sessions.new.kind.opencode", timeout: 5)
+        XCTAssertFalse(element("sessions.new.kind.th-code").exists, "a hidden harness is not offered")
+        XCTAssertLessThan(claude.frame.minX, codex.frame.minX, "engine order")
+        XCTAssertLessThan(codex.frame.minX, opencode.frame.minX, "engine order")
+        XCTAssertTrue(claude.isSelected, "the first installed harness is the default")
+        XCTAssertFalse(codex.isSelected)
+        XCTAssertFalse(opencode.isEnabled, "a missing binary cannot be picked")
+        XCTAssertTrue(opencode.label.contains("not found on PATH"), "the engine's reason is surfaced: \(opencode.label)")
+        codex.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { codex.isSelected && !claude.isSelected }, "tapping a chip selects it")
+        let title = "ui-codex \(Int.random(in: 1000 ... 9999))"
+        let field = waitFor("sessions.new.field", timeout: 5)
+        field.tap()
+        field.typeText(title)
+        waitFor("sessions.new.send", timeout: 5).tap()
+        let seen = observer.wait(timeout: 10) { frame in
+            guard frame["type"] as? String == "flow.session", let session = frame["session"] as? [String: Any] else { return false }
+            return session["title"] as? String == title && session["kind"] as? String == "codex"
+        }
+        XCTAssertTrue(seen, "the mock never created a codex session titled \(title)")
+    }
+
+    private func waitUntil(timeout: TimeInterval, _ cond: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if cond() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return cond()
+    }
+}
+
+/// A second client on the mock: records every frame so a test can prove a
+/// broadcast happened server-side.
+final class MockObserver: @unchecked Sendable {
+    private let task: URLSessionWebSocketTask
+    private let lock = NSLock()
+    private var frames: [[String: Any]] = []
+
+    init(url: String) throws {
+        guard let u = URL(string: url) else { throw NSError(domain: "MockObserver", code: 1, userInfo: [NSLocalizedDescriptionKey: "bad url \(url)"]) }
+        task = URLSession.shared.webSocketTask(with: u)
+        task.resume()
+        receive()
+    }
+
+    private func receive() {
+        task.receive { [weak self] result in
+            guard let self, case let .success(msg) = result else { return }
+            if case let .string(text) = msg, let data = text.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                lock.lock()
+                frames.append(obj)
+                lock.unlock()
+            }
+            receive()
+        }
+    }
+
+    func wait(timeout: TimeInterval, _ match: ([String: Any]) -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            lock.lock()
+            let hit = frames.contains(where: match)
+            lock.unlock()
+            if hit { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return false
+    }
+
+    /// Send one frame (the mock's test hook `flow.mock.reset`).
+    func send(_ frame: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: frame), let text = String(data: data, encoding: .utf8) else { return }
+        task.send(.string(text)) { _ in }
+    }
+
+    func close() { task.cancel(with: .normalClosure, reason: nil) }
+}
