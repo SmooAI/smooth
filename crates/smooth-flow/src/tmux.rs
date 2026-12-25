@@ -700,7 +700,15 @@ mod tests {
         rename_session(&socket, "flowspare-a", "fs-a").unwrap();
         assert_eq!(list_sessions(&socket), vec!["fs-a"]);
         assert!(rename_session(&socket, "flowspare-a", "fs-b").is_err(), "gone after the rename");
-        let f = pane_facts(&socket, "fs-a").unwrap();
+        // Until the shell is up, the pane runs tmux itself.
+        let mut f = pane_facts(&socket, "fs-a").unwrap();
+        for _ in 0..100 {
+            if crate::autotitle::is_shell(&f.command) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            f = pane_facts(&socket, "fs-a").unwrap();
+        }
         assert!(crate::autotitle::is_shell(&f.command), "{f:?}");
         assert!(!f.hosts.is_empty(), "{f:?}");
         kill_server(&socket);

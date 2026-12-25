@@ -1500,45 +1500,60 @@ mod tests {
         assert!(body_json(resp).await["error"].is_string());
     }
 
+    type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+    async fn next_frame(ws: &mut Ws) -> Value {
+        let m = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.unwrap().unwrap().unwrap();
+        serde_json::from_str(&m.into_text().unwrap()).unwrap()
+    }
+
+    async fn connect_flow(app: Router) -> Ws {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut ws = tokio_tungstenite::connect_async(format!("ws://{addr}/api/flow/ws?token=tok")).await.unwrap().0;
+        assert_eq!(next_frame(&mut ws).await["type"], "flow.hello");
+        ws
+    }
+
     #[tokio::test]
     async fn a_phone_asks_the_board_over_the_socket() {
-        type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-        async fn next(ws: &mut Ws) -> Value {
-            let m = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.unwrap().unwrap().unwrap();
-            serde_json::from_str(&m.into_text().unwrap()).unwrap()
-        }
-        async fn connect(app: Router) -> Ws {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
-            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            let mut ws = tokio_tungstenite::connect_async(format!("ws://{addr}/api/flow/ws?token=tok")).await.unwrap().0;
-            assert_eq!(next(&mut ws).await["type"], "flow.hello");
-            ws
-        }
         let say = |t: &str| tokio_tungstenite::tungstenite::Message::Text(t.into());
         let tmp = tempfile::tempdir().unwrap();
 
         // `th board` takes its time; what is asked after it doesn't wait.
         let argv = ["sh", "-c", r#"sleep 1; echo '{"repos":[]}'"#].map(std::ffi::OsString::from).to_vec();
         let board = BoardState::with_argv(Some(argv), Some("tok".into()));
-        let mut ws = connect(flow_router_with(engine(tmp.path()), Some("tok".into()), Some(board))).await;
+        let mut ws = connect_flow(flow_router_with(engine(tmp.path()), Some("tok".into()), Some(board))).await;
         ws.send(say(r#"{"channel":"flow","type":"flow.board","seq":4}"#)).await.unwrap();
         ws.send(say(r#"{"channel":"flow","type":"flow.snapshot","id":"fs-nope","seq":5}"#))
             .await
             .unwrap();
-        assert_eq!(next(&mut ws).await["ref"], 5);
-        let v = next(&mut ws).await;
+        assert_eq!(next_frame(&mut ws).await["ref"], 5);
+        let v = next_frame(&mut ws).await;
         assert_eq!(v, json!({"channel":"flow","type":"flow.board","ref":4,"status":200,"data":{"repos":[]}}));
 
-        // An agent's terminal goes by the frames of a session's.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ws = connect_flow(flow_router(engine(tmp.path()), Some("tok".into()))).await;
+        ws.send(say(r#"{"channel":"flow","type":"flow.board","seq":6}"#)).await.unwrap();
+        let v = next_frame(&mut ws).await;
+        assert_eq!((&v["type"], &v["ref"]), (&json!("flow.error"), &json!(6)));
+    }
+
+    /// An agent's terminal goes by the frames of a session's. The stand-in for
+    /// `th` says its size with `stty`, which a Windows console has no use for.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_phone_opens_an_agents_terminal() {
+        let say = |t: &str| tokio_tungstenite::tungstenite::Message::Text(t.into());
+        let tmp = tempfile::tempdir().unwrap();
         let argv = ["sh", "-c", r#"echo "$*"; stty size; read -r x; stty size; echo "heard $x"; read -r x"#, "th"];
         let board = BoardState::with_argv(Some(argv.map(std::ffi::OsString::from).to_vec()), Some("tok".into()));
-        let mut ws = connect(flow_router_with(engine(tmp.path()), Some("tok".into()), Some(board))).await;
+        let mut ws = connect_flow(flow_router_with(engine(tmp.path()), Some("tok".into()), Some(board))).await;
         async fn until(ws: &mut Ws, what: &str) -> String {
             use base64::Engine as _;
             let mut seen = String::new();
             while !seen.contains(what) {
-                let v = next(ws).await;
+                let v = next_frame(ws).await;
                 assert_eq!((&v["type"], &v["id"]), (&json!("flow.output"), &json!("agent:bob")), "{v}");
                 let bytes = base64::engine::general_purpose::STANDARD.decode(v["data_b64"].as_str().unwrap()).unwrap();
                 seen.push_str(&String::from_utf8_lossy(&bytes));
@@ -1563,14 +1578,8 @@ mod tests {
         ws.send(say(r#"{"channel":"flow","type":"flow.input","id":"agent:bob","data_b64":"aGkK","seq":9}"#))
             .await
             .unwrap();
-        let v = next(&mut ws).await;
+        let v = next_frame(&mut ws).await;
         assert_eq!((&v["type"], &v["ref"]), (&json!("flow.error"), &json!(9)));
-
-        let tmp = tempfile::tempdir().unwrap();
-        let mut ws = connect(flow_router(engine(tmp.path()), Some("tok".into()))).await;
-        ws.send(say(r#"{"channel":"flow","type":"flow.board","seq":6}"#)).await.unwrap();
-        let v = next(&mut ws).await;
-        assert_eq!((&v["type"], &v["ref"]), (&json!("flow.error"), &json!(6)));
     }
 
     #[tokio::test]
