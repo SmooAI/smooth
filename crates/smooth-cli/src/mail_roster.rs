@@ -34,6 +34,8 @@ const TAIL_BYTES: u64 = 1_500_000;
 const WORKING: Duration = Duration::from_secs(15);
 /// A turn left open is a long tool call for this long; after that, a dead session.
 const OPEN_TURN: Duration = Duration::from_secs(900);
+/// Without a process or a window to go by, one that spoke this recently is open.
+const JUST_BUSY_SECS: i64 = 600;
 /// Nothing said for this long: kept, but listed apart.
 const QUIET_SECS: i64 = 86_400;
 /// Closed sessions older than this are left out.
@@ -197,6 +199,7 @@ fn line(me: &str, m: MailMessage) -> Line {
 fn agents(all: Vec<MailAgent>, me: &str, dirs: &Dirs, terminals: &HashSet<String>, session_of: impl Fn(&str) -> Option<String>) -> Vec<Entry> {
     let recorded = sessions_by_handle(&dirs.sessions);
     let commands = commands();
+    let mut codex_windows = codex_windows(&commands);
     let now = Utc::now();
     let mut all = all;
     all.sort_by_key(|a| std::cmp::Reverse(a.last_seen));
@@ -218,14 +221,18 @@ fn agents(all: Vec<MailAgent>, me: &str, dirs: &Dirs, terminals: &HashSet<String
             let (session, said) = read_session(dirs, &a.harness, &ids);
             let started_in = session.as_deref().and_then(|s| crate::agent_session::terminal_in(&dirs.sessions, s));
             let has_terminal = started_in.as_ref().is_some_and(|t| terminals.contains(t));
-            // Codex records no process: it ended with the terminal it was started
-            // in, unless somebody opened the session again elsewhere.
+            // Codex sessions live in a server of its own that outlasts every
+            // window, and an agent that only registered its name has none
+            // either. Such a one is open while something shows it.
             let has_ended = a.pid.is_none()
-                && started_in.is_some()
                 && !has_terminal
-                && !session
-                    .as_deref()
-                    .is_some_and(|s| commands.values().any(|c| crate::agent_session::is_codex_in(c, s)));
+                && session.as_deref().is_some_and(|s| {
+                    let is_named = commands.values().any(|c| crate::agent_session::is_codex_in(c, s));
+                    let was_busy = || (now - said.replied_at.unwrap_or(a.last_seen)).num_seconds() < JUST_BUSY_SECS;
+                    let has_window = a.harness == "codex" && take_window(&mut codex_windows, a.worktree.as_deref());
+                    // One that th gave a terminal ended with it.
+                    !is_named && !has_window && (started_in.is_some() || !was_busy())
+                });
             if has_ended || !is_running(&a) {
                 // Without a reply there is nothing to go back to.
                 let session = session.filter(|_| said.replied_at.is_some())?;
@@ -356,6 +363,35 @@ pub fn commands() -> HashMap<i64, String> {
             (i64::from(pid.as_u32()), c)
         })
         .collect()
+}
+
+/// The folders of the open Codex windows that don't say which session they show.
+fn codex_windows(commands: &HashMap<i64, String>) -> Vec<PathBuf> {
+    let pids: Vec<sysinfo::Pid> = commands
+        .iter()
+        .filter(|(_, c)| is_codex_window(c))
+        .filter_map(|(p, _)| u32::try_from(*p).ok().map(sysinfo::Pid::from_u32))
+        .collect();
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&pids),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_cwd(sysinfo::UpdateKind::Always),
+    );
+    pids.iter().filter_map(|p| Some(sys.process(*p)?.cwd()?.to_path_buf())).collect()
+}
+
+fn is_codex_window(command: &str) -> bool {
+    command.starts_with("codex") && !command.split(' ').any(|w| matches!(w, "app-server" | "mcp-server" | "resume"))
+}
+
+/// Whether one of the windows is in `worktree`. Each stands for one session.
+fn take_window(windows: &mut Vec<PathBuf>, worktree: Option<&str>) -> bool {
+    let Some(worktree) = worktree.and_then(|w| Path::new(w).canonicalize().ok()) else {
+        return false;
+    };
+    let found = windows.iter().position(|w| w.starts_with(&worktree));
+    found.map(|i| windows.swap_remove(i)).is_some()
 }
 
 /// The hooks write one file per session, named by its id and holding its handle.
@@ -819,6 +855,47 @@ mod tests {
         let s = codex(&d.home, "c1").unwrap();
         assert_eq!((s.title.as_str(), s.last_words(), s.turns.len()), ("Add retries", "Added retries", 2));
         assert!(codex(&d.home, "nope").is_none());
+    }
+
+    #[test]
+    fn a_codex_session_is_open_while_a_window_shows_it_or_it_was_just_busy() {
+        let (_t, d) = dirs();
+        std::fs::create_dir_all(d.home.join(".codex")).unwrap();
+        let rollout = d.home.join("rollout.jsonl");
+        let db = Connection::open(d.home.join(".codex/state_1.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE threads (id TEXT, title TEXT, rollout_path TEXT)").unwrap();
+        db.execute("INSERT INTO threads VALUES ('c1', 'Add retries', ?1)", [rollout.to_str().unwrap()])
+            .unwrap();
+        let is_closed = |mins_ago| {
+            let at = Utc::now() - chrono::Duration::minutes(mins_ago);
+            let reply = serde_json::json!({"type": "response_item", "timestamp": at, "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Done"}]}});
+            std::fs::write(&rollout, format!("{reply}\n")).unwrap();
+            agents(vec![agent("cx", "codex", None)], "me", &d, &HashSet::new(), |_| Some("c1".into()))
+                .remove(0)
+                .is_closed
+        };
+        assert!(!is_closed(2));
+        assert!(is_closed(60), "nothing shows it any more");
+    }
+
+    #[test]
+    fn a_codex_window_stands_for_one_session_in_its_folder() {
+        assert!(is_codex_window("codex /opt/codex codex") && is_codex_window("codex /opt/codex codex -m gpt"));
+        for other in [
+            "codex /opt/codex codex app-server --listen x",
+            "codex /opt/codex codex resume abc",
+            "node /bin/codex",
+        ] {
+            assert!(!is_codex_window(other), "{other}");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir(at.join("web")).unwrap();
+        let mut windows = vec![PathBuf::from("/elsewhere"), at.join("web")];
+        let dir = at.to_str();
+        assert!(take_window(&mut windows, dir));
+        assert!(!take_window(&mut windows, dir) && !take_window(&mut windows, None));
+        assert_eq!(windows, [PathBuf::from("/elsewhere")]);
     }
 
     #[test]
