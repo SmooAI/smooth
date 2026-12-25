@@ -10,6 +10,10 @@ final class SurfaceTabBar: NSView {
     var onNew: (() -> Void)?
 
     private let row = NSStackView()
+    /// Tabs shrink to share the strip, down to a title that can still be read.
+    /// Past that they scroll.
+    private let scroll = NSScrollView()
+    static let shortestTitle: CGFloat = 72
     private let hairline = NSView()
 
     init() {
@@ -18,16 +22,26 @@ final class SurfaceTabBar: NSView {
         row.orientation = .horizontal
         row.spacing = Theme.Space.xs
         row.alignment = .centerY
-        row.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        row.setClippingResistancePriority(.required, for: .horizontal)
         row.edgeInsets = NSEdgeInsets(top: 0, left: Theme.Space.md, bottom: 0, right: Theme.Space.md)
         row.translatesAutoresizingMaskIntoConstraints = false
         hairline.wantsLayer = true
         hairline.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = row
+        addSubview(scroll)
+        let shares = row.widthAnchor.constraint(lessThanOrEqualTo: scroll.widthAnchor)
+        shares.priority = .init(400)
         addSubview(hairline)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), row.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            row.heightAnchor.constraint(equalTo: scroll.heightAnchor), shares,
             hairline.leadingAnchor.constraint(equalTo: leadingAnchor), hairline.trailingAnchor.constraint(equalTo: trailingAnchor),
             hairline.bottomAnchor.constraint(equalTo: bottomAnchor), hairline.heightAnchor.constraint(equalToConstant: 1),
             heightAnchor.constraint(equalToConstant: Theme.Chrome.tabBarHeight),
@@ -53,6 +67,7 @@ final class SurfaceTabBar: NSView {
         let view: NSView
         let button: NSButton
         let close: NSButton
+        let titleWidth: NSLayoutConstraint
     }
 
     private var cells: [Cell] = []
@@ -70,6 +85,8 @@ final class SurfaceTabBar: NSView {
 
     func update(titles: [String], active: Int) {
         let change = Self.change(from: shown, to: (titles, active))
+        let isNew = shown.active != active || change == .rebuild
+        defer { if isNew { reveal(active) } }
         shown = (titles, active)
         switch change {
         case .none:
@@ -108,6 +125,12 @@ final class SurfaceTabBar: NSView {
         row.addArrangedSubview(plus)
     }
 
+    private func reveal(_ index: Int) {
+        guard let c = cell(at: index) else { return }
+        layoutSubtreeIfNeeded()
+        c.scrollToVisible(c.bounds.insetBy(dx: -Theme.Space.md, dy: 0))
+    }
+
     /// Tab `index`'s cell, while the strip shows — where ⌘⇧R's popover points.
     func cell(at index: Int) -> NSView? {
         guard !isHidden, cells.indices.contains(index) else { return nil }
@@ -125,6 +148,8 @@ final class SurfaceTabBar: NSView {
     private func style(_ c: Cell, title: String, active: Bool) {
         if c.button.title != title { c.button.title = title }
         c.button.font = active ? Theme.NSFontStyle.uiSmallSemibold : Theme.NSFontStyle.uiSmall
+        c.titleWidth.constant = min(Self.shortestTitle, c.button.intrinsicContentSize.width)
+        c.button.toolTip = title
         c.button.contentTintColor = active ? Theme.ink : Theme.muted
         c.close.contentTintColor = active ? Theme.muted : Theme.faint
         c.view.layer?.backgroundColor = active ? Theme.cgColor(Theme.surface, for: self) : NSColor.clear.cgColor
@@ -167,7 +192,9 @@ final class SurfaceTabBar: NSView {
             labels.topAnchor.constraint(equalTo: pill.topAnchor, constant: Theme.Space.xxs),
             labels.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -Theme.Space.xxs),
         ])
-        let c = Cell(view: pill, button: button, close: close)
+        let titleWidth = button.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        titleWidth.isActive = true
+        let c = Cell(view: pill, button: button, close: close, titleWidth: titleWidth)
         style(c, title: title, active: active)
         return c
     }

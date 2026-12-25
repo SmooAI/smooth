@@ -39,6 +39,29 @@ final class SurfaceTabBarTests: XCTestCase {
         XCTAssertTrue(bar.isHidden, "one tab, renamed: still no strip")
     }
 
+    func testManyTabsKeepReadableTitlesAndTheActiveOneInSight() throws {
+        let bar = SurfaceTabBar()
+        bar.frame = NSRect(x: 0, y: 0, width: 600, height: 26)
+        let titles = (0 ..< 20).map { "a-long-agent-name-\($0)" }
+        bar.update(titles: titles, active: 0)
+        bar.layoutSubtreeIfNeeded()
+        for i in titles.indices { XCTAssertGreaterThan(try XCTUnwrap(bar.cell(at: i)).frame.width, SurfaceTabBar.shortestTitle) }
+        func isInSight(_ i: Int) throws -> Bool {
+            let c = try XCTUnwrap(bar.cell(at: i))
+            let f = c.convert(c.bounds, to: bar)
+            XCTAssertTrue((0 ... bar.bounds.height).contains(f.midY), "\(f)")
+            return f.minX >= 0 && f.maxX <= bar.bounds.width
+        }
+        XCTAssertTrue(try isInSight(0))
+        XCTAssertFalse(try isInSight(19))
+        bar.update(titles: titles, active: 19)
+        XCTAssertTrue(try isInSight(19), "a tab that is chosen scrolls into sight")
+
+        bar.update(titles: ["one", "two"], active: 0)
+        bar.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(try XCTUnwrap(bar.cell(at: 0)).frame.width, SurfaceTabBar.shortestTitle, "a short title takes no more than it needs")
+    }
+
     func testMiddleClickClosesTheTabUnderThePointer() throws {
         let bar = SurfaceTabBar()
         bar.frame = NSRect(x: 0, y: 0, width: 600, height: 26)

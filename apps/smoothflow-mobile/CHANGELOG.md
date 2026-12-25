@@ -1,5 +1,9 @@
 # SmoothFlow for iPhone
 
+## 0.12.1
+
+- Terminals show what is in them. They were connected, but stayed blank.
+
 ## 0.12.0
 
 - See all your pearls in 3D: every project is a sphere of its pearls around you, with the links between them. Drag to look around, pinch to fly, or search and go straight there.

@@ -360,10 +360,7 @@ pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
     let name = store.resolve_recipient(&name)?;
     let agent = store.get_agent(&name)?.with_context(|| format!("no agent called '{name}'"))?;
     let dirs = Dirs::real();
-    let session = store
-        .session_of(&name)?
-        .filter(|s| is_safe_id(s))
-        .with_context(|| format!("'{name}' has no recorded session to open. th resume lists the ones that do"))?;
+    let session = session_of(store, &dirs, &agent)?.with_context(|| format!("'{name}' has no recorded session to open. th resume lists the ones that do"))?;
     let harness = harness_of(&agent.harness)?;
     let person = has_person() && !args.background && !args.pane;
 
@@ -445,10 +442,8 @@ pub fn bring_back(store: &MailStore, name: &str, engine: &Engine) -> Result<bool
         return Ok(true);
     }
     let Some(agent) = store.get_agent(name)? else { return Ok(false) };
-    let Some(session) = store.session_of(name)?.filter(|s| is_safe_id(s)) else {
-        return Ok(false);
-    };
     let dirs = Dirs::real();
+    let Some(session) = session_of(store, &dirs, &agent)? else { return Ok(false) };
     if running(&dirs.sessions, &agent, &session) != Running::No {
         return Ok(true);
     }
@@ -839,6 +834,19 @@ enum Running {
     No,
 }
 
+/// The harness session of an agent. One that has been running since before th
+/// noted sessions with the mail gets it noted now, for everything else that asks.
+fn session_of(store: &MailStore, dirs: &Dirs, agent: &MailAgent) -> Result<Option<String>> {
+    if let Some(known) = store.session_of(&agent.name)? {
+        return Ok(Some(known).filter(|s| is_safe_id(s)));
+    }
+    let found = crate::mail_roster::recorded_session(dirs, &agent.harness, &agent.name);
+    if let Some(s) = &found {
+        store.set_session(&agent.name, s)?;
+    }
+    Ok(found)
+}
+
 fn running(state: &Path, agent: &MailAgent, session: &str) -> Running {
     if let Some(terminal) = terminal_in(state, session).filter(|t| agent_terminal::exists(t)) {
         return Running::Background(terminal);
@@ -900,17 +908,18 @@ pub fn own_terminal(store: &MailStore, name: &str) -> Option<String> {
 pub fn take_over(store: &MailStore, name: &str) -> Result<String> {
     let agent = store.get_agent(name)?.with_context(|| format!("no agent called '{name}'"))?;
     let dirs = Dirs::real();
-    let session = store
-        .session_of(name)?
-        .filter(|s| is_safe_id(s))
-        .with_context(|| format!("{name} has no session to go on with"))?;
+    let session = session_of(store, &dirs, &agent)?.with_context(|| format!("{name} has no session to go on with"))?;
     let harness = harness_of(&agent.harness)?;
     // Everything that can go wrong should, while it still runs over there.
     let mut launch = reopening(&harness, &Engine::default(), folder(&dirs, &agent, &session)?, &session)?;
     match running(&dirs.sessions, &agent, &session) {
         Running::Background(terminal) => return Ok(terminal),
         Running::Elsewhere(pid) => {
-            launch.argv.extend(kept_flags(&harness.name, &arguments(pid)));
+            let args = arguments(pid);
+            if is_remote(&args) {
+                bail!("{name} was started from the Claude app, which still runs it. You can write to it here");
+            }
+            launch.argv.extend(kept_flags(&harness.name, &args));
             let window = terminal_of(pid);
             close(pid).with_context(|| format!("{name} is still in its own window"))?;
             if let Some(tty) = window {
@@ -934,6 +943,12 @@ fn arguments(pid: i64) -> Vec<String> {
     );
     let args = sys.process(pid).map(|p| p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect());
     args.unwrap_or_default()
+}
+
+/// Claude Code that the Claude app drives over the network (`claude remote-control`).
+/// It has no window to close, and the app would start it again.
+fn is_remote(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--sdk-url" || a.starts_with("--sdk-url="))
 }
 
 /// What the person chose when they started it, and the session doesn't remember.
@@ -1080,8 +1095,8 @@ pub async fn show_terminal(agent: &str) -> Result<()> {
     let store = local(&mail)?;
     let nothing = || format!("{agent} isn't running, so it has no terminal to show here");
     let known = store.get_agent(agent)?.with_context(nothing)?;
-    let session = store.session_of(agent)?.filter(|s| is_safe_id(s)).with_context(nothing)?;
     let dirs = Dirs::real();
+    let session = session_of(store, &dirs, &known)?.with_context(nothing)?;
     match running(&dirs.sessions, &known, &session) {
         Running::Background(terminal) => agent_terminal::open(&terminal, agent, Window::Its),
         Running::Elsewhere(_) => watch(&mail, agent, Window::Its),
@@ -1361,6 +1376,35 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let s = MailStore::open(&tmp.path().join("mail.db")).unwrap();
         (tmp, s)
+    }
+
+    #[test]
+    fn a_session_the_mail_never_noted_is_found_and_noted() {
+        let (tmp, s) = store();
+        let dirs = Dirs {
+            home: tmp.path().into(),
+            sessions: tmp.path().join("sessions"),
+        };
+        std::fs::create_dir_all(&dirs.sessions).unwrap();
+        std::fs::write(dirs.sessions.join("s-1"), "tickets\n").unwrap();
+        std::fs::write(dirs.sessions.join("s-2"), "other").unwrap();
+        for a in ["tickets", "nobody"] {
+            s.register(a, "claude-code", None, tmp.path()).unwrap();
+        }
+        let of = |a: &str| session_of(&s, &dirs, &s.get_agent(a).unwrap().unwrap()).unwrap();
+        assert_eq!(of("tickets").as_deref(), Some("s-1"));
+        assert_eq!(s.session_of("tickets").unwrap().as_deref(), Some("s-1"));
+        assert_eq!(of("nobody"), None);
+        // What the mail says wins.
+        s.set_session("tickets", "s-3").unwrap();
+        assert_eq!(of("tickets").as_deref(), Some("s-3"));
+    }
+
+    #[test]
+    fn the_claude_apps_own_sessions_are_told_apart() {
+        let args = |l: &str| l.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(is_remote(&args("claude --print --sdk-url https://x/y --session-id c")));
+        assert!(!is_remote(&args("claude --resume abc")));
     }
 
     #[test]
