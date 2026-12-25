@@ -1372,8 +1372,10 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
     // which shares the daemon's relay identity so the QR names THIS daemon.
     // Opened BEFORE the tool provider (th-8b3918) so the provider can hand
     // Big Smooth the in-process `flow_*` tools over this same engine.
+    // One state for the page and for phones, so they share what was just read.
+    let board = crate::board_route::BoardState::from_th(Some(token.clone()));
     let (flow_router, flow_engine) =
-        crate::flow_route::install(workspace.clone(), token.clone(), Some(loopback_url(addr))).context("opening the SmoothFlow engine")?;
+        crate::flow_route::install(workspace.clone(), token.clone(), Some(loopback_url(addr)), board.clone()).context("opening the SmoothFlow engine")?;
     // th-0937a1: told at shutdown, so the next start reads the fleet's
     // missing processes as interrupted rather than crashed.
     let flow_shutdown = flow_engine.clone();
@@ -1408,12 +1410,15 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
     } else {
         crate::relay_status::RelayStatusHandle::disabled()
     };
+    let engine_ws = Arc::new(std::sync::OnceLock::new());
     let pairing = Arc::new(crate::flow_e2e::PairingState::new(
         flow_engine,
         relay_identity.device.clone(),
         relay_identity.label.clone(),
         crate::flow_e2e::PairingState::required_from_env(),
     ));
+    let nearby = Arc::new(crate::flow_nearby::Nearby::new(pairing.clone()));
+    let phone_share = Arc::new(crate::flow_phone_share::PhoneShare::new(pairing.clone()));
 
     // The gateway is read ONCE here; `llm_provider` remembers whether it had a
     // key so a provider added later is reported as "restart required".
@@ -1491,7 +1496,16 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
                 // /api/flow/pair* — phone pairing for end-to-end encrypted relay
                 // frames (th-d98fde): the QR the macOS app / `th flow pair` show,
                 // the pairing list, revoke. Shares the flow engine's store.
-                .merge(crate::flow_pair_route::pair_router(pairing.clone(), Some(token.clone()), relay_status.clone()))
+                .merge(crate::flow_pair_route::pair_router(
+                    pairing.clone(),
+                    Some(token.clone()),
+                    relay_status.clone(),
+                    phone_share.clone(),
+                    nearby.clone(),
+                ))
+                // GET /api/flow/phone — a paired phone's own socket, for the
+                // tailnet: same sealed frames as the relay, no token, no account.
+                .merge(crate::flow_phone_route::phone_router(pairing.clone(), engine_ws.clone(), nearby))
                 // GET /api/skills — the one skill catalog every face renders
                 // (the web SPA has no disk access; th code prefers this over
                 // its local discover). Pearl th-a5952d.
@@ -1538,7 +1552,7 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
                 .merge(crate::ci_queue_route::ci_queue_router(crate::ci_queue_route::CiQueueState::from_th()))
                 // /api/board: projects and agents of every repo, and their
                 // terminals (th-aa788a). Token-gated: it can type into them.
-                .merge(crate::board_route::board_router(crate::board_route::BoardState::from_th(Some(token.clone())))),
+                .merge(crate::board_route::board_router(board)),
         )
         .spawn()
         .await
@@ -1579,6 +1593,8 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
         None => false,
     };
 
+    let _ = engine_ws.set(crate::relay::flow_ws_url(server.addr().port(), &token));
+
     // Reachability: if Tailscale is present and the node is up, expose the daemon
     // over the user's *tailnet* via `tailscale serve` (never funnel — tailnet-
     // private) so other devices reach it at https://<host>.<tailnet>.ts.net with
@@ -1589,7 +1605,9 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
     let tailscale_guard = crate::tailscale::TailscaleServe::start(server.addr().port());
     if let Some(url) = tailscale_guard.as_ref().and_then(crate::tailscale::TailscaleServe::url) {
         tracing::info!(%url, "tailnet reachability armed via `tailscale serve` (tailnet-private, not funnel)");
+        pairing.set_direct(url);
     }
+    phone_share.ready(server.addr().port()).await;
 
     // Smoo Relay (th-2f626d): dial OUT to relay.smoo.ai and bridge phones to
     // this operator — remote control with NO tailnet membership. Best-effort
@@ -1619,6 +1637,7 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
 
     shutdown_signal().await;
     tracing::info!("shutdown signal received");
+    phone_share.turn_off().await;
     flow_spares.drop_spares();
     match tokio::task::spawn_blocking(move || flow_shutdown.shutdown()).await {
         Ok(Ok(())) => {}

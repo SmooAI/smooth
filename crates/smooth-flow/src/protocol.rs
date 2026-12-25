@@ -51,6 +51,17 @@ pub enum ClientFrame {
     Resize { id: String, cols: u16, rows: u16 },
     #[serde(rename = "flow.snapshot")]
     Snapshot { id: String },
+    /// Additive (SMOODEV-4311): ask the board, or do something on it. For a
+    /// client that only has this socket, as a phone behind the relay. `ask` is
+    /// what follows `/api/board/` (empty = the overview) and `with` its query or
+    /// body. Reply is [`ServerFrame::Board`] with this frame's `seq` as `ref`.
+    #[serde(rename = "flow.board")]
+    Board {
+        #[serde(default)]
+        ask: String,
+        #[serde(default)]
+        with: Value,
+    },
     #[serde(rename = "flow.new")]
     New {
         kind: SessionKind,
@@ -357,6 +368,16 @@ pub enum ServerFrame {
         r#ref: Option<Value>,
         code: String,
         message: String,
+    },
+    /// Additive (SMOODEV-4311): the answer to `flow.board`, for the client that
+    /// asked. `status` is what the HTTP route would have said; when it isn't
+    /// 200, `data.error` says why.
+    #[serde(rename = "flow.board")]
+    Board {
+        #[serde(rename = "ref")]
+        r#ref: Option<Value>,
+        status: u16,
+        data: Value,
     },
     /// Additive (th-d33afa): one event line of a session's stream.
     #[serde(rename = "flow.event")]
@@ -749,6 +770,10 @@ mod tests {
                 rows: 2,
             },
             ClientFrame::Snapshot { id: "a".into() },
+            ClientFrame::Board {
+                ask: "card".into(),
+                with: serde_json::json!({ "id": "th-1" }),
+            },
             ClientFrame::New {
                 kind: SessionKind::Claude,
                 worktree: None,
