@@ -39,6 +39,8 @@ pub struct BoardState {
     /// `th board`, before what is asked of it. `None` = no `th` found.
     argv: Option<Vec<OsString>>,
     token: Option<Arc<str>>,
+    /// The pearls themselves, for the graph.
+    db: Arc<Path>,
     overview: Arc<Mutex<Option<(Instant, Value)>>>,
 }
 
@@ -54,6 +56,7 @@ impl BoardState {
         Self {
             argv,
             token: token.map(Into::into),
+            db: smooth_pearls::default_db_path().into(),
             overview: Arc::default(),
         }
     }
@@ -158,6 +161,7 @@ pub fn board_router(state: BoardState) -> Router {
     Router::new()
         .route("/api/board", get(overview))
         .route("/api/board/card", get(card))
+        .route("/api/board/graph", get(graph))
         .route("/api/board/send", post(send))
         .route("/api/board/start", post(start))
         .route("/api/board/create", post(create))
@@ -180,6 +184,18 @@ async fn gate(State(st): State<BoardState>, Query(q): Query<HashMap<String, Stri
 
 async fn overview(State(st): State<BoardState>) -> Result<Json<Value>, Failure> {
     st.overview().await.map(Json)
+}
+
+/// Every pearl on the machine and what connects them, for the view to fly through.
+/// Read here, not through `th`: it is only data.
+async fn graph(State(st): State<BoardState>) -> Result<Json<smooth_pearls::links::PearlGraph>, Failure> {
+    let db = st.db.clone();
+    let read = move || smooth_pearls::PearlStore::open_with_db(&db, Path::new("/"))?.graph();
+    match tokio::task::spawn_blocking(read).await {
+        Ok(Ok(g)) => Ok(Json(g)),
+        Ok(Err(e)) => Err(failure(StatusCode::INTERNAL_SERVER_ERROR, &format!("could not read the pearls: {e:#}"))),
+        Err(e) => Err(failure(StatusCode::INTERNAL_SERVER_ERROR, &format!("could not read the pearls: {e}"))),
+    }
 }
 
 #[derive(Deserialize)]
@@ -426,6 +442,7 @@ mod tests {
         for (method, uri) in [
             ("GET", "/api/board"),
             ("GET", "/api/board/card?root=x&id=y"),
+            ("GET", "/api/board/graph"),
             ("GET", "/api/board/terminal?agent=bob"),
             ("POST", "/api/board/send"),
             ("POST", "/api/board/start"),
@@ -438,6 +455,33 @@ mod tests {
             assert_eq!(ask(app(root), method, uri, "wrong", json!({})).await.0, StatusCode::UNAUTHORIZED, "{uri}");
         }
         assert_eq!(ask(app(root), "GET", "/api/board", "tok", json!({})).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_graph_has_the_pearls_of_every_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("pearls.db");
+        for project in ["one", "two"] {
+            let store = smooth_pearls::PearlStore::open_with_db(&db, &tmp.path().join(project)).unwrap();
+            store
+                .create(&smooth_pearls::NewPearl {
+                    title: format!("in {project}"),
+                    description: "not sent".into(),
+                    pearl_type: smooth_pearls::PearlType::Task,
+                    priority: smooth_pearls::Priority::Medium,
+                    assigned_to: None,
+                    parent_id: None,
+                    labels: vec![],
+                })
+                .unwrap();
+        }
+        let mut state = BoardState::with_argv(None, Some("tok".into()));
+        state.db = db.into();
+        let (status, said) = ask(board_router(state), "GET", "/api/board/graph", "tok", json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        assert_eq!(said["pearls"].as_array().unwrap().len(), 2);
+        assert_eq!(said["projects"][1]["name"], "two");
+        assert!(!said.to_string().contains("not sent"), "titles are enough to fly past");
     }
 
     #[tokio::test]
