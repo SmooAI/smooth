@@ -122,7 +122,7 @@ struct SettingsView: View {
         let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
         return ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.lg) {
-                pageHeader("Attention", subtitle: "Choose which events send a notification. Clicking one opens that session.")
+                pageHeader("Attention", subtitle: "Choose what sends a notification, from sessions and from the agents on your projects. You can answer an agent's question right in it.")
 
                 VStack(alignment: .leading, spacing: Theme.Space.sm) {
                     Toggle("Permission requests", isOn: $notify.permission)
@@ -135,7 +135,7 @@ struct SettingsView: View {
                     PresenceDivider()
                     Toggle("Sessions held by another process", isOn: $notify.held)
                     PresenceDivider()
-                    Toggle("Finished sessions", isOn: $notify.finished)
+                    Toggle("Finished sessions and projects", isOn: $notify.finished)
                     PresenceDivider()
                     Toggle("Play a sound", isOn: $notify.sound)
                 }

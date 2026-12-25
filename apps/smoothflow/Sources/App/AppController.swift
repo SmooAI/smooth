@@ -134,7 +134,8 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
 
         board.address = { [weak self] in self?.client.address }
         // @Published fires on willSet, as above.
-        board.$board.receive(on: DispatchQueue.main).sink { [weak self] _ in
+        board.$board.receive(on: DispatchQueue.main).sink { [weak self] now in
+            self?.tellNews(now)
             self?.mainWindow.center.boardChanged()
             self?.updateBadge()
         }.store(in: &subscriptions)
@@ -238,6 +239,36 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     /// Some sessions are on the board as well, so the counts are not added up.
+    /// The board as it was last looked at for news. The first one only sets the
+    /// stage: what waited before the app opened is on screen already.
+    private var toldBoard: Board?
+
+    private func tellNews(_ now: Board?) {
+        guard let now else { return }
+        defer { toldBoard = now }
+        guard let old = toldBoard, old != now else { return }
+        let stale = BoardNotification.settled(from: old, to: now)
+        if !stale.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: stale) }
+        for n in BoardNotification.news(from: old, to: now, settings: notifySettings, sessionsWait: store.counts.needsYou > 0) {
+            n.post(sound: notifySettings.sound)
+        }
+    }
+
+    /// Send what was typed into a notification. When it doesn't arrive, say so
+    /// the same way, and keep the text in the answer field.
+    private func answer(_ name: String, _ said: String) async {
+        let failed: String
+        if let now = board.board, let who = now.agent(name), let root = now.job(of: who).root ?? now.repos.first?.root {
+            let body = BoardStore.SendBody(root: root, to: name, body: said, about: now.job(of: who).about?.id)
+            guard case let .failure(why) = await board.act("send", body) else { return }
+            failed = why.text
+        } else {
+            failed = "\(name) is not running any more."
+        }
+        board.stories.drafts["answer:\(name)"] = said
+        BoardNotification(id: "unsent:\(name)", title: "Your answer didn't reach \(name)", body: failed, place: .agent(name)).post(sound: notifySettings.sound)
+    }
+
     private func updateBadge() {
         let waiting = max(store.counts.needsYou, board.board?.agents.filter(\.needsYou).count ?? 0)
         NSApp.dockTile.badgeLabel = waiting > 0 ? String(waiting) : nil
@@ -654,6 +685,18 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         let info = response.notification.request.content.userInfo
         let sessionId = info[AttentionNotifier.sessionKey] as? String ?? ""
         let action = response.actionIdentifier
+        if let place = (info[AttentionNotifier.placeKey] as? Data).flatMap({ try? JSONDecoder().decode(BoardPlace.self, from: $0) }) {
+            if let typed = (response as? UNTextInputNotificationResponse)?.userText.trimmed, let agent = info[AttentionNotifier.agentKey] as? String {
+                if !typed.isEmpty { await answer(agent, typed) }
+            } else if action == UNNotificationDefaultActionIdentifier {
+                await MainActor.run {
+                    open(place)
+                    NSApp.activate(ignoringOtherApps: true)
+                    mainWindow.window?.makeKeyAndOrderFront(nil)
+                }
+            }
+            return
+        }
         await MainActor.run {
             guard let s = store.sessions[sessionId] else { return }
             switch action {

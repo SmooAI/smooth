@@ -65,4 +65,54 @@ final class AttentionNotifierTests: XCTestCase {
         XCTAssertEqual(back, s)
         XCTAssertTrue(NotifySettings.load(UserDefaults(suiteName: "smoothflow.tests.empty.\(UUID())")!).permission, "defaults are on")
     }
+
+    // MARK: the board
+
+    private func agent(_ name: String, asks: Bool = true, question: String? = nil, live: Bool = true, terminal: Bool = true) -> Agent {
+        Agent(name: name, harness: "claude", isLive: live, isWorking: false, needsYou: asks, ago: "1m", summary: "", hasTerminal: terminal, question: question)
+    }
+
+    private func board(_ agents: [Agent], lane: String = "projects") -> Board {
+        let card = Board.Card(id: "p", kind: "project", lane: lane, title: "SMOODEV-1: Faster login", who: agents.first, project: nil, helpers: [], done: 2, total: 2)
+        return Board(agents: agents, repos: [.init(root: "/r", project: "r", cards: [card])])
+    }
+
+    private func news(_ a: Board, _ b: Board, _ s: NotifySettings = NotifySettings(), sessionsWait: Bool = false) -> [BoardNotification] {
+        BoardNotification.news(from: a, to: b, settings: s, sessionsWait: sessionsWait)
+    }
+
+    func testAnAgentsQuestionCanBeAnsweredInTheNotification() {
+        let quiet = board([agent("bob", asks: false)]), asks = board([agent("bob", question: "Which color?")])
+        let n = news(quiet, asks)
+        XCTAssertEqual(n.map(\.title), ["bob asks · Faster login"])
+        XCTAssertEqual(n.first?.body, "Which color?")
+        XCTAssertEqual(n.first?.category, AttentionNotifier.categoryQuestion)
+        XCTAssertEqual(n.first?.agent, "bob")
+        XCTAssertEqual(news(asks, asks), [], "said once")
+        XCTAssertEqual(news(asks, board([agent("bob", question: "And the size?")])).count, 1, "another question is news")
+        XCTAssertEqual(BoardNotification.settled(from: asks, to: quiet), [BoardNotification.id(asks: "bob")])
+        XCTAssertEqual(BoardNotification.settled(from: asks, to: asks), [])
+    }
+
+    func testPermissionIsNotToldTwiceForASession() {
+        let quiet = board([agent("bob", asks: false, terminal: false)]), asks = board([agent("bob", terminal: false)])
+        XCTAssertEqual(news(quiet, asks).first?.title, "bob needs your permission · Faster login")
+        XCTAssertEqual(news(quiet, asks).first?.category, AttentionNotifier.categoryGeneric, "nothing to type")
+        XCTAssertEqual(news(quiet, asks, sessionsWait: true), [])
+        XCTAssertEqual(news(quiet, board([agent("bob", live: false)])), [], "a dead agent waits for nobody")
+    }
+
+    func testAFinishedProjectIsNews() {
+        let open = board([agent("bob", asks: false)]), done = board([agent("bob", asks: false)], lane: "done")
+        XCTAssertEqual(news(open, done).map(\.title), ["Faster login is finished"])
+        XCTAssertEqual(news(done, done), [])
+    }
+
+    func testBoardNewsFollowsTheSettings() {
+        var off = NotifySettings()
+        off.question = false; off.permission = false; off.finished = false
+        let quiet = board([agent("bob", asks: false)])
+        XCTAssertEqual(news(quiet, board([agent("bob", question: "?")], lane: "done"), off), [])
+        XCTAssertEqual(news(quiet, board([agent("bob")]), off), [])
+    }
 }
