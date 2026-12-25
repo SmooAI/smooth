@@ -1,5 +1,11 @@
 # @smooai/smooth
 
+## 0.105.1
+
+### Patch Changes
+
+- 8fd4d8e: SmoothFlow lists agents with the most recently active first, on the Mac and on the phone. They were in alphabetical order, so the ones in use were mixed in with ones from months ago.
+
 ## 0.105.0
 
 ### Minor Changes
