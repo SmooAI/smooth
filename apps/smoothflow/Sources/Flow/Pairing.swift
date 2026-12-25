@@ -54,9 +54,23 @@ struct PairingsList: Decodable, Equatable {
     /// The live relay link (th-37c286). Optional so an older engine that
     /// doesn't report it still decodes.
     var relay: RelayLinkStatus?
+    /// Phones coming straight here over Tailscale: `on`, `off`, or `all` (the
+    /// whole daemon is shared, nothing to switch). Nil = an engine without it.
+    var tailnet: String?
     var pairings: [PairedPhone]
 
-    enum CodingKeys: String, CodingKey { case device, label, relayEnabled = "relay_enabled", relay, pairings }
+    enum CodingKeys: String, CodingKey { case device, label, relayEnabled = "relay_enabled", relay, tailnet, pairings }
+
+    var overTailnet: Bool { tailnet == "on" || tailnet == "all" }
+}
+
+/// Why Tailscale can't let phones in (`PUT /api/flow/phones` → 409).
+struct TailnetRefusal: Decodable, Equatable, Error {
+    var error: String
+    /// Tailscale's own page to allow it, when that is all it takes.
+    var helpURL: URL?
+
+    enum CodingKeys: String, CodingKey { case error, helpURL = "help_url" }
 }
 
 /// What the engine's relay link is doing (`relay.state` from

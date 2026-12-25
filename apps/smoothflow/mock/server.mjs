@@ -621,6 +621,7 @@ function newSession(m) {
 
 // ---------- phone pairing state (th-d98fde) ----------
 const pendingPairs = new Map();
+let tailnet = 'off';
 const pairings = new Map([
     [
         'phone-mock0000000',
@@ -745,8 +746,13 @@ const server = http.createServer((req, res) => {
                 detail: 'The relay accepted the socket but never authenticated this daemon (no ack in 15s), so it is NOT a peer.',
                 since: new Date().toISOString(),
             },
+            tailnet,
             pairings: [...pairings.values()],
         });
+    if (req.method === 'PUT' && url.pathname === '/api/flow/phones') {
+        tailnet = tailnet === 'on' ? 'off' : 'on';
+        return json(200, { tailnet });
+    }
     if (req.method === 'DELETE' && (m = url.pathname.match(/^\/api\/flow\/pairings\/([^/]+)$/)))
         return json(200, { device: m[1], revoked: pairings.delete(m[1]) });
     json(404, { code: 'not_found', message: url.pathname });

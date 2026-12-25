@@ -55,6 +55,18 @@ final class PairingTests: XCTestCase {
         XCTAssertFalse(authenticating.reachable); XCTAssertEqual(authenticating.glyph, "◐")
     }
 
+    func testPhonesOverTheTailnet() throws {
+        func list(_ tailnet: String) throws -> PairingsList {
+            try JSONDecoder().decode(PairingsList.self, from: Data(#"{"device":"d","label":"l","relay_enabled":true,"tailnet":"\#(tailnet)","pairings":[]}"#.utf8))
+        }
+        XCTAssertTrue(try list("on").overTailnet)
+        XCTAssertTrue(try list("all").overTailnet)
+        XCTAssertFalse(try list("off").overTailnet)
+        let no = try JSONDecoder().decode(TailnetRefusal.self, from: Data(#"{"error":"Your tailnet has to allow this once.","help_url":"https://login.tailscale.com/f/serve?node=a"}"#.utf8))
+        XCTAssertEqual(no.helpURL?.host(), "login.tailscale.com")
+        XCTAssertNil(try JSONDecoder().decode(TailnetRefusal.self, from: Data(#"{"error":"x","help_url":null}"#.utf8)).helpURL)
+    }
+
     func testAnOlderEngineWithoutRelayStatusStillDecodes() throws {
         let raw = #"{"device":"d","label":"l","relay_enabled":true,"pairings":[]}"#
         XCTAssertNil(try JSONDecoder().decode(PairingsList.self, from: Data(raw.utf8)).relay)

@@ -131,6 +131,11 @@ final class MockServerUITests: FlowUITestCase {
         let relay = settings.descendants(matching: .any)["settings.phones.relay"]
         XCTAssertTrue(relay.waitForExistence(timeout: 10), "relay link state is shown")
         XCTAssertTrue(relay.label.contains("NOT authenticated"), "unauthenticated is named: \(relay.label)")
+        // Straight over Tailscale: once that is on, the relay's trouble is no longer worth a word.
+        let tailnet = settings.descendants(matching: .any)["settings.phones.tailnet"]
+        XCTAssertTrue(tailnet.waitForExistence(timeout: 5), "Tailscale switch")
+        tailnet.click()
+        XCTAssertTrue(waitUntil { !relay.exists }, "relay card leaves")
         settings.buttons["settings.phones.pair"].click()
         XCTAssertTrue(settings.descendants(matching: .any)["settings.phones.qr"].waitForExistence(timeout: 10), "QR on screen")
         XCTAssertTrue(settings.staticTexts["Mock iPhone"].waitForExistence(timeout: 15), "the mock's scan lands as a paired row")

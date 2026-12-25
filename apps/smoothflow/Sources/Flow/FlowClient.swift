@@ -155,6 +155,20 @@ final class FlowClient {
         return r.revoked
     }
 
+    /// `PUT /api/flow/phones` — let paired phones in over Tailscale, or not.
+    func shareWithPhones(_ on: Bool) async throws {
+        guard let address else { throw URLError(.cannotConnectToHost) }
+        var req = URLRequest(url: address.httpBase.appendingPathComponent("api/flow/phones"))
+        req.httpMethod = "PUT"
+        req.httpBody = try JSONEncoder().encode(["tailnet": on])
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let t = address.token { req.setValue(t, forHTTPHeaderField: "X-Smooth-Token") }
+        let (data, resp) = try await session.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode != 200 else { return }
+        if let refusal = try? JSONDecoder().decode(TailnetRefusal.self, from: data) { throw refusal }
+        throw URLError(.badServerResponse)
+    }
+
     private func jsonCall<T: Decodable>(method: String, path: String) async throws -> T {
         guard let address else { throw URLError(.cannotConnectToHost) }
         var req = URLRequest(url: address.httpBase.appendingPathComponent(path))

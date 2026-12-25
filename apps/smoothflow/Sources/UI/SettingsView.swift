@@ -468,6 +468,51 @@ struct TerminalPane: View {
 struct PhonesPane: View {
     @ObservedObject var app: AppController
 
+    /// The direct way in: over the person's own Tailscale network.
+    private func tailnetCard(_ tailnet: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        let on = tailnet != "off"
+        return VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            HStack(alignment: .top, spacing: Theme.Space.sm) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Reach this Mac over Tailscale")
+                        .font(Theme.TextStyle.callout.weight(.medium))
+                        .foregroundStyle(Color(Theme.ink))
+                    Text(on ? "Paired phones can reach this Mac from anywhere, as long as Tailscale is on, here and on the phone."
+                        : "Your own private network. Paired phones connect straight to this Mac, without an account.")
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Theme.Space.sm)
+                if app.isSharingWithPhones { ProgressView().controlSize(.small) }
+                if tailnet != "all" {
+                    Toggle("Reach this Mac over Tailscale", isOn: Binding(get: { on }, set: { v in Task { await app.shareWithPhones(v) } }))
+                        .toggleStyle(PresenceSwitchToggleStyle())
+                        .labelsHidden()
+                        .disabled(app.isSharingWithPhones)
+                        .accessibilityIdentifier("settings.phones.tailnet")
+                }
+            }
+            if let refusal = app.tailnetRefusal {
+                Text(refusal.error)
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.ink))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("settings.phones.tailnet.refusal")
+                if let page = refusal.helpURL {
+                    Button("Allow it at Tailscale…") { NSWorkspace.shared.open(page) }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                        .controlSize(.small)
+                }
+            }
+        }
+        .padding(Theme.Space.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(Theme.surface), in: shape)
+        .overlay(shape.strokeBorder(Color(Theme.border), lineWidth: 1))
+    }
+
     var body: some View {
         let cardShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         ScrollView {
@@ -476,17 +521,18 @@ struct PhonesPane: View {
                     Text("Phones")
                         .font(Theme.TextStyle.sectionTitle)
                         .foregroundStyle(Color(Theme.ink))
-                    Text("A paired phone talks to this Mac through the Smoo Relay in frames only the two of them can read. Scan the QR with the SmoothFlow app (Connect ▸ Pair a Mac) or the Camera app. Re-pairing a phone rotates its key.")
+                    Text("Answer agents and see how they are doing from your phone. Pair it by scanning a code with SmoothFlow or the Camera app. What they say to each other is encrypted; only this Mac and your phone can read it.")
                         .font(Theme.TextStyle.callout)
                         .foregroundStyle(Color(Theme.muted))
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if let list = app.pairedPhones, !list.relayEnabled {
-                    Text("The relay is off for this engine (SMOOTH_RELAY=0) — phones cannot reach it.")
-                        .font(Theme.TextStyle.caption)
-                        .foregroundStyle(Color(Theme.muted))
-                } else if let relay = app.pairedPhones?.relay {
+                if let list = app.pairedPhones, let tailnet = list.tailnet {
+                    tailnetCard(tailnet)
+                }
+
+                // The other way in. Only worth a word when it works, or when it is the only one.
+                if let list = app.pairedPhones, let relay = list.relay, list.relayEnabled, relay.reachable || !list.overTailnet {
                     HStack(alignment: .top, spacing: Theme.Space.sm) {
                         StateIndicator(kind: relay.reachable ? .on : relay.needsAttention ? .ask : .quiet)
                             .padding(.top, 3)

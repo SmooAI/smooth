@@ -39,6 +39,9 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     /// Settings ▸ Phones (th-d98fde): the paired phones, the QR on screen, and
     /// what the last scan produced.
     @Published private(set) var pairedPhones: PairingsList?
+    /// Tailscale is being asked right now / why it said no.
+    @Published private(set) var isSharingWithPhones = false
+    @Published private(set) var tailnetRefusal: TailnetRefusal?
     @Published private(set) var pendingPairing: PairingBegin?
     @Published private(set) var pairingMessage: String?
     private var pairingPoll: Task<Void, Never>?
@@ -537,6 +540,20 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
 
     func loadPairings() async {
         do { pairedPhones = try await client.pairings() } catch { pairingMessage = "pairings: \(error.localizedDescription)" }
+    }
+
+    func shareWithPhones(_ on: Bool) async {
+        isSharingWithPhones = true
+        tailnetRefusal = nil
+        do {
+            try await client.shareWithPhones(on)
+        } catch {
+            tailnetRefusal = error as? TailnetRefusal ?? TailnetRefusal(error: error.localizedDescription)
+        }
+        await loadPairings()
+        isSharingWithPhones = false
+        // A code on screen carries the address: show one that fits.
+        if pendingPairing != nil { await beginPairing() }
     }
 
     /// Mint a QR and poll until a phone scans it (or it expires). One at a time.
