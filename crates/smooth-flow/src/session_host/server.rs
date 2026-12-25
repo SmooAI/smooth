@@ -82,6 +82,11 @@ mod imp {
     const TICK: Duration = Duration::from_millis(50);
     /// `key{repeat}` is capped, so one message can't queue unbounded input.
     const MAX_KEY_REPEAT: u32 = 1000;
+    /// The terminal keeps the size of the viewer that typed last. Once that was
+    /// this long ago, another one gets its own size by just opening.
+    const HOLD: Duration = Duration::from_secs(120);
+    /// Viewers of one host. Far more than anybody has devices.
+    const MAX_VIEWERS: usize = 32;
     /// The spawn request is small; refuse a runaway stdin.
     const MAX_STDIN: u64 = 1024 * 1024;
 
@@ -206,6 +211,8 @@ mod imp {
                 reaped: false,
                 eof: false,
                 conn: None,
+                viewers: Vec::new(),
+                typing: None,
                 idle_since: Instant::now(),
                 pending: Vec::new(),
                 record,
@@ -373,7 +380,11 @@ mod imp {
         /// The PTY reader saw EOF.
         eof: bool,
         conn: Option<Arc<Conn>>,
-        /// Since when no daemon has been connected.
+        /// Everyone who looks on, in the order they came.
+        viewers: Vec<Arc<Conn>>,
+        /// The viewer that typed last, and when.
+        typing: Option<(Arc<Conn>, Instant)>,
+        /// Since when nobody has been connected.
         idle_since: Instant,
         /// Snapshots waiting for the stream to reach a sequence boundary.
         pending: Vec<PendingSnap>,
@@ -384,6 +395,7 @@ mod imp {
         conn: Arc<Conn>,
         req: u64,
         max: usize,
+        screen_only: bool,
         since: Instant,
     }
 
@@ -466,7 +478,7 @@ mod imp {
             }
             st.seq += 1;
             let seq = st.seq;
-            if let Some(c) = &st.conn {
+            for c in st.conn.iter().chain(&st.viewers) {
                 c.push_output(seq, bytes, self.max_queue);
             }
             if !st.pending.is_empty() {
@@ -504,7 +516,7 @@ mod imp {
             let _ = write_record(&self.dir, &st.record);
             st.idle_since = Instant::now();
             let seq = st.seq;
-            if let Some(c) = &st.conn {
+            for c in st.conn.iter().chain(&st.viewers) {
                 c.push_control(&HostMsg::Exit { code, signal, seq }, &[]);
             }
             Self::answer_pending(&mut st, true);
@@ -516,7 +528,7 @@ mod imp {
             if st.pending.iter().any(|p| p.since.elapsed() >= SNAPSHOT_GROUND_WAIT) {
                 Self::answer_pending(&mut st, true);
             }
-            if st.exit.is_some() && st.conn.is_none() && st.idle_since.elapsed() >= self.linger {
+            if st.exit.is_some() && st.conn.is_none() && st.viewers.is_empty() && st.idle_since.elapsed() >= self.linger {
                 self.finish(st);
             }
         }
@@ -560,6 +572,8 @@ mod imp {
             if st.conn.as_ref().is_some_and(|c| Arc::ptr_eq(c, &conn)) {
                 st.conn = None;
                 st.idle_since = Instant::now();
+            } else if conn.viewer {
+                self.viewer_left(&mut st, &conn);
             }
         }
 
@@ -582,7 +596,7 @@ mod imp {
                     return None;
                 }
             };
-            let Classified::Known(ClientMsg::Hello { protocol, token, .. }) = classify::<ClientMsg>(&frame, CLIENT_TYPES) else {
+            let Classified::Known(ClientMsg::Hello { protocol, token, viewer, .. }) = classify::<ClientMsg>(&frame, CLIENT_TYPES) else {
                 reject(&mut w, code::BAD_REQUEST, "the first message must be a valid hello".into());
                 return None;
             };
@@ -596,13 +610,20 @@ mod imp {
             };
             let _ = stream.set_read_timeout(None);
             let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-            let conn = Arc::new(Conn::new(stream.try_clone().ok()?));
+            let conn = Arc::new(Conn::new(stream.try_clone().ok()?, viewer));
             let writer = conn.clone();
             let out = stream.try_clone().ok()?;
             spawn("flow-host-conn-out", move || writer.write_loop(out));
 
             let mut st = self.state();
-            if let Some(old) = st.conn.replace(conn.clone()) {
+            if viewer {
+                if st.viewers.len() >= MAX_VIEWERS {
+                    conn.push_control(&HostMsg::error(None, code::BAD_REQUEST, "too many viewers"), &[]);
+                    conn.close();
+                    return None;
+                }
+                st.viewers.push(conn.clone());
+            } else if let Some(old) = st.conn.replace(conn.clone()) {
                 old.push_control(&HostMsg::error(None, code::SUPERSEDED, "another connection took over this host"), &[]);
                 old.close();
             }
@@ -643,15 +664,20 @@ mod imp {
                 ClientMsg::Hello { .. } => conn.push_control(&HostMsg::error(None, code::BAD_REQUEST, "already said hello"), &[]),
                 ClientMsg::Input => {
                     if !frame.body.is_empty() {
+                        if crate::replies::is_typing(&frame.body) {
+                            self.typed(conn);
+                        }
                         let _ = self.pty_in.send(frame.body);
                     }
                 }
                 ClientMsg::Paste => {
+                    self.typed(conn);
                     let text = String::from_utf8_lossy(&frame.body);
                     let bytes = self.state().vt.encode_paste(&text);
                     let _ = self.pty_in.send(bytes);
                 }
                 ClientMsg::Key { name, repeat, req } => {
+                    self.typed(conn);
                     let encoded = self.state().vt.encode_key(&name);
                     match encoded {
                         Some(bytes) => {
@@ -666,7 +692,7 @@ mod imp {
                     }
                 }
                 ClientMsg::Resize { req, cols, rows } => self.resize(conn, req, cols, rows),
-                ClientMsg::Snapshot { req, max_bytes } => self.snapshot(conn, req, max_bytes),
+                ClientMsg::Snapshot { req, max_bytes, screen_only } => self.snapshot(conn, req, max_bytes, screen_only),
                 ClientMsg::Screen { req } => self.screen(conn, req),
                 ClientMsg::Kill { req, signal, grace_ms } => {
                     self.kill(signal, Duration::from_millis(grace_ms.unwrap_or(3000)));
@@ -685,28 +711,81 @@ mod imp {
             true
         }
 
-        fn resize(&self, conn: &Conn, req: u64, cols: u16, rows: u16) {
+        fn resize(&self, conn: &Arc<Conn>, req: u64, cols: u16, rows: u16) {
             if cols == 0 || rows == 0 {
                 conn.push_control(&HostMsg::error(Some(req), code::BAD_REQUEST, format!("size {cols}x{rows} is invalid")), &[]);
                 return;
             }
             let mut st = self.state();
-            let changed = st.vt.size() != (cols, rows);
-            if changed {
-                if let Err(e) = st.vt.resize(cols, rows) {
-                    conn.push_control(&HostMsg::error(Some(req), code::BAD_REQUEST, e.to_string()), &[]);
+            if conn.viewer {
+                *lock(&conn.window) = Some((cols, rows));
+                let is_free = match &st.typing {
+                    Some((who, at)) => Arc::ptr_eq(who, conn) || at.elapsed() >= HOLD,
+                    None => st.conn.is_none(),
+                };
+                if !is_free {
+                    let seq = st.seq;
+                    conn.push_control(&HostMsg::Resized { req, seq, changed: false }, &[]);
                     return;
                 }
-                // SIGWINCH reaches the child's foreground group.
-                let _ = lock(&self.master).resize(PtySize {
-                    rows,
-                    cols,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                });
             }
+            match self.set_size(&mut st, cols, rows) {
+                Ok(changed) => {
+                    let seq = st.seq;
+                    conn.push_control(&HostMsg::Resized { req, seq, changed }, &[]);
+                }
+                Err(e) => conn.push_control(&HostMsg::error(Some(req), code::BAD_REQUEST, e.to_string()), &[]),
+            }
+        }
+
+        /// Size the terminal and tell every viewer, between two outputs.
+        fn set_size(&self, st: &mut State, cols: u16, rows: u16) -> Result<bool, smooth_flow_vt::Error> {
+            if st.vt.size() == (cols, rows) {
+                return Ok(false);
+            }
+            st.vt.resize(cols, rows)?;
+            // SIGWINCH reaches the child's foreground group.
+            let _ = lock(&self.master).resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
             let seq = st.seq;
-            conn.push_control(&HostMsg::Resized { req, seq, changed }, &[]);
+            for v in &st.viewers {
+                v.push_control(&HostMsg::Size { cols, rows, seq }, &[]);
+            }
+            Ok(true)
+        }
+
+        /// Somebody types on `conn`, so the terminal fits their window. Before
+        /// the keys go in: what the program draws for them already fits.
+        fn typed(&self, conn: &Arc<Conn>) {
+            // Not the daemon, nor a program that only wants to press a key.
+            let window = *lock(&conn.window);
+            let Some((cols, rows)) = window else { return };
+            let mut st = self.state();
+            st.typing = Some((conn.clone(), Instant::now()));
+            let _ = self.set_size(&mut st, cols, rows);
+        }
+
+        /// The size it had goes to whoever came last of those who still look.
+        fn viewer_left(&self, st: &mut State, conn: &Arc<Conn>) {
+            st.viewers.retain(|v| !Arc::ptr_eq(v, conn));
+            if st.viewers.is_empty() {
+                st.idle_since = Instant::now();
+            }
+            let had_window = lock(&conn.window).is_some();
+            if !had_window || st.typing.as_ref().is_some_and(|(who, _)| !Arc::ptr_eq(who, conn)) {
+                return;
+            }
+            st.typing = None;
+            if st.conn.is_none() {
+                let window = st.viewers.iter().rev().find_map(|v| *lock(&v.window));
+                if let Some((cols, rows)) = window {
+                    let _ = self.set_size(st, cols, rows);
+                }
+            }
         }
 
         /// A snapshot taken while the last chunk ended mid-escape would let
@@ -714,16 +793,17 @@ mod imp {
         /// terminal. So it waits for a chunk that ends at a sequence
         /// boundary, at most [`SNAPSHOT_GROUND_WAIT`] (a program that stops
         /// mid-sequence must not stall an attach).
-        fn snapshot(&self, conn: &Arc<Conn>, req: u64, max_bytes: usize) {
+        fn snapshot(&self, conn: &Arc<Conn>, req: u64, max_bytes: usize, screen_only: bool) {
             let mut st = self.state();
             let max = max_bytes.min(MAX_BODY);
             if st.vt.stream_is_ground() || st.eof || st.exit.is_some() {
-                answer_snapshot(&mut st, conn, req, max);
+                answer_snapshot(&mut st, conn, req, max, screen_only);
             } else {
                 st.pending.push(PendingSnap {
                     conn: conn.clone(),
                     req,
                     max,
+                    screen_only,
                     since: Instant::now(),
                 });
             }
@@ -734,7 +814,7 @@ mod imp {
                 return;
             }
             for p in std::mem::take(&mut st.pending) {
-                answer_snapshot(st, &p.conn, p.req, p.max);
+                answer_snapshot(st, &p.conn, p.req, p.max, p.screen_only);
             }
         }
 
@@ -798,8 +878,8 @@ mod imp {
         }
     }
 
-    fn answer_snapshot(st: &mut State, conn: &Conn, req: u64, max: usize) {
-        let snap = st.vt.snapshot(max);
+    fn answer_snapshot(st: &mut State, conn: &Conn, req: u64, max: usize, screen_only: bool) {
+        let snap = if screen_only { st.vt.snapshot_screen(max) } else { st.vt.snapshot(max) };
         let fidelity = match snap.screen {
             Fidelity::Full => "full",
             Fidelity::History { .. } => "history",
@@ -922,16 +1002,21 @@ mod imp {
         }
     }
 
-    /// One daemon connection: its queue and its socket.
+    /// One connection, the daemon's or a viewer's: its queue and its socket.
     struct Conn {
+        viewer: bool,
+        /// How big a viewer's window is.
+        window: Mutex<Option<(u16, u16)>>,
         outbox: Mutex<Outbox>,
         cv: Condvar,
         stream: UnixStream,
     }
 
     impl Conn {
-        fn new(stream: UnixStream) -> Self {
+        fn new(stream: UnixStream, viewer: bool) -> Self {
             Self {
+                viewer,
+                window: Mutex::new(None),
                 outbox: Mutex::new(Outbox::default()),
                 cv: Condvar::new(),
                 stream,

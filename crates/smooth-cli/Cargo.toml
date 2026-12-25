@@ -18,6 +18,10 @@ path = "src/main.rs"
 # (see the root package.json `install:th` script).
 default = []
 admin = []
+# Agents that `th spawn` starts in the background get a terminal of our own
+# instead of a tmux one. Links the Zig-built libghostty-vt, so it is off by
+# default; everything that ships `th` builds with it.
+pty-host = ["smooth-flow/pty-host"]
 
 [dependencies]
 smooth-tmux.workspace = true
@@ -85,6 +89,7 @@ uuid.workspace = true
 # SMOODEV-2090: `th testing runs report` converts a JUnit XML report (e.g.
 # cargo-nextest output) into CTRF before submitting, so CI never needs a
 # separate junit-to-ctrf step. quick-xml is the de-facto Rust XML parser.
+unicode-width = "0.2"
 quick-xml = { version = "0.37", features = ["serialize"] }
 # Pretty tables for `th admin` default output (with --json opt-out).
 # `tabled` is what nushell uses — best-of-class in the Rust table-

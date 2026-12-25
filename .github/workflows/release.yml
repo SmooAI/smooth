@@ -118,13 +118,14 @@ jobs:
               run: |
                   cargo build -p smooai-smooth-daemon --examples --features pty-host
                   cargo test -p smooai-smooth-flow --features pty-host
+                  cargo test -p smooai-smooth-cli --features pty-host --test agent_terminal
                   cargo test -p smooai-smooth-daemon --features pty-host --test flow_host --test flow_e2e -- pty:: restart::
               env:
                   RUST_MIN_STACK: 8388608
                   LANG: C.UTF-8
 
             - name: Build
-              run: cargo build --release -p smooai-smooth-cli
+              run: cargo build --release -p smooai-smooth-cli --features pty-host
 
             - name: Version Update 🦋
               id: changesets
@@ -259,7 +260,8 @@ jobs:
                   # (libcap-ng-dev was dropped with the microVM stack, 2026-07,
                   # pearl th-f4a801 — only microsandbox's Linux VM host shim
                   # needed -lcap-ng.)
-                  sudo apt-get install -y pkg-config libdbus-1-dev protobuf-compiler
+                  # llvm: llvm-objcopy for build-ghostty-vt.sh below.
+                  sudo apt-get install -y pkg-config libdbus-1-dev protobuf-compiler llvm
 
             - name: Install macOS build deps
               if: runner.os == 'macOS'
@@ -285,8 +287,20 @@ jobs:
                   pnpm install --no-frozen-lockfile
                   pnpm build
 
+            # The terminals of the agents that `th spawn` starts (`pty-host`).
+            # Same cache and script as pr-checks.yml.
+            - name: Cache libghostty-vt
+              uses: actions/cache@v4
+              with:
+                  path: .ghostty-vt/out
+                  key: ghostty-vt-ws-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ghostty-vt/ghostty-vt.lock', 'scripts/ghostty-vt/build-ghostty-vt.sh') }}
+            - name: Build libghostty-vt
+              run: |
+                  echo "GHOSTTY_VT_WORK=$PWD/.ghostty-vt" >>"$GITHUB_ENV"
+                  GHOSTTY_VT_WORK="$PWD/.ghostty-vt" scripts/ghostty-vt/build-ghostty-vt.sh ${{ matrix.target }}
+
             - name: Build binary
-              run: cargo build --release --target ${{ matrix.target }} -p smooai-smooth-cli
+              run: cargo build --release --target ${{ matrix.target }} -p smooai-smooth-cli --features pty-host
 
             - name: Package (tar.gz)
               shell: bash

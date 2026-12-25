@@ -1966,8 +1966,11 @@ th resume docs                                    # open it in this terminal
 ```
 
 - **In your terminal** the agent opens right there. **Run by an agent**, or with
-  `--background`, it starts in tmux (server `th`), and `th resume <name>` opens it.
-  Leave it running with tmux's own detach key (ctrl+b, then d).
+  `--background`, it starts in a terminal of its own, and `th resume <name>` opens
+  it. `Ctrl-\` leaves it running. Several windows can show the same agent, and it
+  fits the one you type in. (On Windows, and in a `th` you built without
+  `--features pty-host`, it starts in tmux on the server `th`, and ctrl+b, then d,
+  leaves it. An agent that an older `th` started stays in tmux until it ends.)
 - **`th resume` goes back to the same conversation**, in the folder it was working
   in. If the session is already open in another terminal it says where, because
   two copies would overwrite each other. Codex doesn't say where it runs, so for

@@ -896,3 +896,39 @@ fn vt_is_send() {
     fn assert_send<T: Send>() {}
     assert_send::<Vt>();
 }
+
+#[test]
+fn styled_rows_are_the_screen_row_by_row() {
+    let mut v = vt(10, 3);
+    v.feed(b"old\r\n\x1b[1;31mred\x1b[0m\r\n0123456789wrap\r\n");
+    let rows: Vec<String> = v.styled_rows().into_iter().map(|r| String::from_utf8(r).unwrap()).collect();
+    assert_eq!(rows[..2], ["0123456789", "wrap"], "a full row is a row of its own: {rows:?}");
+    let mut v = vt(10, 3);
+    v.feed(b"a\r\n\r\n\x1b[31mred");
+    let rows = v.styled_rows();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0], b"a");
+    let red = String::from_utf8(rows[2].clone()).unwrap();
+    assert!(red.contains("red") && red.contains("38;5;1m"), "{red:?}");
+}
+
+#[test]
+fn a_screen_snapshot_leaves_history_out_and_keeps_the_cursor() {
+    let mut v = vt(20, 4);
+    for i in 0..30 {
+        v.feed(format!("line {i}\r\n").as_bytes());
+    }
+    v.feed(b"end");
+    let snap = v.snapshot_screen(BIG);
+    assert_eq!(snap.screen, Fidelity::History { dropped_rows: 27 });
+    let mut c = replay(&snap);
+    assert_eq!((c.plain_screen(), c.cursor()), (v.plain_screen(), v.cursor()));
+    // On the alternate screen neither part brings its history.
+    v.feed(b"\x1b[?1049hfull");
+    let snap = v.snapshot_screen(BIG);
+    let mut c = replay(&snap);
+    assert_eq!(c.plain_screen(), v.plain_screen());
+    c.feed(b"\x1b[?1049l");
+    v.feed(b"\x1b[?1049l");
+    assert_eq!(c.plain_screen(), v.plain_screen());
+}

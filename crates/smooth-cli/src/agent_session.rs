@@ -2,12 +2,11 @@
 //! again by that name.
 //!
 //! No daemon: a person's terminal becomes the agent, and an agent (which has no
-//! terminal to give) starts it in the background under tmux, where `th resume`
-//! finds it. Claude Code and `OpenCode` accept a session id up front, so their
+//! terminal to give) starts it in the background, in a terminal of its own
+//! (see [`crate::agent_terminal`]), where `th resume` finds it. Claude Code and `OpenCode` accept a session id up front, so their
 //! name is on record before they start. Codex and Antigravity choose their own;
 //! they get a single-use token and claim the name in their first hook.
 
-use std::collections::HashSet;
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,6 +17,7 @@ use owo_colors::OwoColorize;
 use smooth_flow::harness::{render_argv, Manifest, Registry, Vars};
 use smooth_pearls::{MailAgent, MailStore};
 
+use crate::agent_terminal::{self, Window};
 use crate::mail::{current_session_id, session_state_dir, SESSION_ID_VARS};
 use crate::mail_backend::Mail;
 use crate::mail_delivery::is_safe_id;
@@ -25,11 +25,9 @@ use crate::mail_roster::{commands, is_harness, with_closed, Dirs};
 
 /// Carries the token to a harness that picks its own session id.
 pub const TOKEN_VAR: &str = "TH_SPAWN_TOKEN";
-/// A tmux server of its own, so nothing here touches the person's sessions.
-const TMUX_SOCKET: &str = "th";
 const REOPENED: &str = "This session was reopened in the background so that other agents can reach it. Say \"ready\" and wait for a message.";
 /// Says which session a process belongs to. A new agent must not inherit it.
-const OUTER_SESSION_VARS: [&str; 15] = [
+const OUTER_SESSION_VARS: [&str; 21] = [
     "SMOOTH_AGENT_HANDLE",
     "SMOOTH_AGENT",
     "SMOOTH_AGENT_PID",
@@ -45,7 +43,35 @@ const OUTER_SESSION_VARS: [&str; 15] = [
     "CLAUDE_CODE_MESSAGING_SOCKET",
     "CLAUDE_CODE_MESSAGING_TOKEN",
     "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+    "CLAUDE_CODE_SSE_PORT",
+    "AI_AGENT",
+    "CODEX_SANDBOX",
+    "CODEX_SANDBOX_NETWORK_DISABLED",
 ];
+/// Describes the terminal that the starter is in, or how a harness runs the
+/// commands of its agent. A background agent has a terminal of its own.
+const OUTER_TERMINAL_VARS: [&str; 17] = [
+    "TERM",
+    "TERM_PROGRAM",
+    "TERM_PROGRAM_VERSION",
+    "TERM_SESSION_ID",
+    "TERMINFO",
+    "COLORTERM",
+    "NO_COLOR",
+    "FORCE_COLOR",
+    "COLUMNS",
+    "LINES",
+    "TMUX",
+    "TMUX_PANE",
+    "GIT_EDITOR",
+    "GIT_PAGER",
+    "GH_PAGER",
+    "PAGER",
+    "VTE_VERSION",
+];
+const OUTER_TERMINAL_PREFIXES: [&str; 4] = ["CMUX_", "GHOSTTY_", "KITTY_", "ITERM_"];
 
 /// Every effort th passes on. Codex and Claude Code have a few of their own on
 /// top, which start whole teams of agents.
@@ -197,7 +223,7 @@ pub async fn cmd_spawn(args: SpawnArgs) -> Result<()> {
     }
     let started = start_in_background(store, name, &harness, &engine, dir, &prompt)?;
     println!("{} started {} on {} in the background", "✓".green().bold(), name.green().bold(), seat.runs_on());
-    show_pane(name, &started.tmux, args.pane);
+    show_pane(name, &started.terminal, args.pane);
     println!("  open it      th resume {name}");
     println!("  message it   th msg send {name} \"…\"");
     if !started.has_name {
@@ -211,16 +237,16 @@ pub async fn cmd_spawn(args: SpawnArgs) -> Result<()> {
 }
 
 pub struct Started {
-    pub tmux: String,
+    pub terminal: String,
     /// It can be messaged already. Otherwise it takes its name once it runs.
     pub has_name: bool,
 }
 
 pub fn start_in_background(store: &MailStore, name: &str, harness: &Manifest, engine: &Engine, dir: PathBuf, prompt: &str) -> Result<Started> {
-    let tmux = tmux_name(name);
+    let terminal = agent_terminal::new_name(name);
     let engine = &engine.starting_in(&dir);
-    let (launch, session) = prepare(store, name, harness, engine, dir, prompt, Some(&tmux))?;
-    if let Err(e) = launch.in_tmux(&tmux) {
+    let (launch, session) = prepare(store, name, harness, engine, dir, prompt, Some(&terminal))?;
+    if let Err(e) = launch.in_background(&terminal) {
         // Nothing runs under this name, so don't leave it taken.
         if let Some(id) = &session {
             let _ = store.remove_agent(name);
@@ -230,11 +256,11 @@ pub fn start_in_background(store: &MailStore, name: &str, harness: &Manifest, en
     }
     match (harness.name.as_str(), &session) {
         ("opencode", Some(id)) => title_later(name, &["--session", id], true),
-        ("codex" | "antigravity", _) => title_later(name, &["--tmux", &tmux], true),
+        ("codex" | "antigravity", _) => title_later(name, &["--terminal", &terminal], true),
         _ => {}
     }
     Ok(Started {
-        tmux,
+        terminal,
         has_name: session.is_some(),
     })
 }
@@ -248,7 +274,7 @@ fn prepare(
     engine: &Engine,
     dir: PathBuf,
     prompt: &str,
-    tmux: Option<&str>,
+    terminal: Option<&str>,
 ) -> Result<(Launch, Option<String>)> {
     check_name(name)?;
     engine.check(&harness.name)?;
@@ -289,9 +315,9 @@ fn prepare(
         std::fs::write(state.join(id), name)?;
         // It has its name, so the "pick a better one" reminder is not for it.
         std::fs::write(state.join(format!("{id}.nudged")), "")?;
-        remember_tmux(&state, id, tmux)?;
+        remember_terminal(&state, id, terminal)?;
     } else {
-        token = Some(leave_name(&state, name, tmux)?);
+        token = Some(leave_name(&state, name, terminal)?);
     }
     let answers_trust = engine.trust && harness.name == "claude";
     Ok((
@@ -313,12 +339,12 @@ pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
         return list(&mail).await;
     };
     // It may still be asking its first question, before it could take its name.
-    if let Some(tmux) = starting(&session_state_dir(), name.trim()) {
+    if let Some(terminal) = starting(&session_state_dir(), name.trim()) {
         if has_person() && !args.background && !args.pane {
-            return Err(attach(&tmux));
+            return agent_terminal::open(&terminal, name.trim(), Window::Persons);
         }
         if args.pane {
-            show_pane(name.trim(), &tmux, true);
+            show_pane(name.trim(), &terminal, true);
             return Ok(());
         }
         println!("{name} is still starting. It may be waiting for your user to answer a question: th resume {name}");
@@ -335,9 +361,9 @@ pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
     let person = has_person() && !args.background && !args.pane;
 
     match running(&dirs.sessions, &agent, &session) {
-        Running::Background(tmux) if person => return Err(attach(&tmux)),
-        Running::Background(tmux) if args.pane => {
-            show_pane(&name, &tmux, true);
+        Running::Background(terminal) if person => return agent_terminal::open(&terminal, &name, Window::Persons),
+        Running::Background(terminal) if args.pane => {
+            show_pane(&name, &terminal, true);
             return Ok(());
         }
         Running::Background(_) => {
@@ -355,14 +381,14 @@ pub async fn cmd_resume(args: ResumeArgs) -> Result<()> {
     if person {
         return Err(launch.here());
     }
-    let tmux = reopen(store, &dirs, &agent, &session, &harness, launch)?;
+    let terminal = reopen(store, &dirs, &agent, &session, &harness, launch)?;
     println!(
         "{} {} is back, in the background on {}",
         "✓".green().bold(),
         name.green().bold(),
         label(&harness)
     );
-    show_pane(&name, &tmux, args.pane);
+    show_pane(&name, &terminal, args.pane);
     println!("  open it      th resume {name}");
     println!("  message it   th msg send {name} \"…\"");
     Ok(())
@@ -386,18 +412,18 @@ fn reopening(harness: &Manifest, engine: &Engine, dir: PathBuf, session: &str) -
     })
 }
 
-/// Open a closed session in the background. Returns its tmux session.
+/// Open a closed session in the background. Returns its terminal.
 fn reopen(store: &MailStore, dirs: &Dirs, agent: &MailAgent, session: &str, harness: &Manifest, mut launch: Launch) -> Result<String> {
     if harness.name == "antigravity" {
         // It listens for mail from its first turn on, so it needs one.
         launch.argv.extend(["-i".to_string(), REOPENED.to_string()]);
     }
-    let tmux = tmux_name(&agent.name);
-    launch.in_tmux(&tmux)?;
+    let terminal = agent_terminal::new_name(&agent.name);
+    launch.in_background(&terminal)?;
     // Until its hooks run again the list would call it closed.
-    store.register(&agent.name, &agent.harness, pane_pid(&tmux), &launch.dir)?;
-    remember_tmux(&dirs.sessions, session, Some(&tmux))?;
-    Ok(tmux)
+    store.register(&agent.name, &agent.harness, agent_terminal::pid(&terminal), &launch.dir)?;
+    remember_terminal(&dirs.sessions, session, Some(&terminal))?;
+    Ok(terminal)
 }
 
 /// Make sure that an agent th started before is running, opening it again if it
@@ -416,8 +442,8 @@ pub fn bring_back(store: &MailStore, name: &str, engine: &Engine) -> Result<bool
     }
     let Ok(dir) = folder(&dirs, &agent, &session) else { return Ok(false) };
     let harness = harness_of(&agent.harness)?;
-    let tmux = reopen(store, &dirs, &agent, &session, &harness, reopening(&harness, engine, dir, &session)?)?;
-    show_pane(name, &tmux, false);
+    let terminal = reopen(store, &dirs, &agent, &session, &harness, reopening(&harness, engine, dir, &session)?)?;
+    show_pane(name, &terminal, false);
     Ok(true)
 }
 
@@ -556,17 +582,20 @@ fn own_session_id(kind: &str) -> Option<String> {
 
 // ── Handing a name to a session that picks its own id ─────────────────
 
-fn leave_name(state: &Path, name: &str, tmux: Option<&str>) -> Result<String> {
+fn leave_name(state: &Path, name: &str, terminal: Option<&str>) -> Result<String> {
     let token = uuid::Uuid::new_v4().simple().to_string();
     let dir = state.join("spawned");
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join(&token), format!("{name}\n{}", tmux.unwrap_or_default()))?;
+    std::fs::write(dir.join(&token), format!("{name}\n{}", terminal.unwrap_or_default()))?;
     Ok(token)
 }
 
-/// The tmux session of an agent that runs but has not taken its name yet.
+/// The terminal of an agent that runs but has not taken its name yet.
 fn starting(state: &Path, name: &str) -> Option<String> {
-    waiting_names(state).into_iter().find(|(n, t)| n == name && has_tmux(t)).map(|(_, t)| t)
+    waiting_names(state)
+        .into_iter()
+        .find(|(n, t)| n == name && agent_terminal::exists(t))
+        .map(|(_, t)| t)
 }
 
 fn waiting_names(state: &Path) -> Vec<(String, String)> {
@@ -592,27 +621,28 @@ pub fn claim_name(state: &Path, session: &str, store: &MailStore) -> Option<Stri
 /// Give a session its agent's name in the harness's own list of sessions too.
 /// On its own, because the session has to be up first. A name that doesn't get
 /// there changes nothing else, so nobody waits for it.
-fn title_later(name: &str, session: &[&str], in_tmux: bool) {
+fn title_later(name: &str, session: &[&str], is_alone: bool) {
     let Ok(th) = std::env::current_exe() else { return };
     let args = ["agent", "title", name].into_iter().chain(session.iter().copied());
-    if in_tmux {
-        // Harnesses end everything that a command of theirs has started. The
-        // tmux server is not one of those.
-        let command: Vec<String> = std::iter::once(th.to_string_lossy().as_ref()).chain(args).map(quoted).collect();
-        let _ = tmux().args(["run-shell", "-b", &format!("{} >/dev/null 2>&1", command.join(" "))]).output();
-        return;
-    }
     let mut c = Command::new(th);
     c.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    // Harnesses end the whole group of a command of theirs when it is done.
+    #[cfg(unix)]
+    if is_alone {
+        use std::os::unix::process::CommandExt as _;
+        c.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = is_alone;
     let _ = c.spawn();
 }
 
 /// The other end of [`title_later`]: `OpenCode` has a request for it, Codex and
 /// Antigravity a command to type.
-pub fn title(name: &str, session: Option<&str>, tmux_name: Option<&str>) -> Result<()> {
+pub fn title(name: &str, session: Option<&str>, terminal: Option<&str>) -> Result<()> {
     check_name(name)?;
     let every = std::time::Duration::from_millis(700);
     if let Some(id) = session.filter(|s| is_safe_id(s)) {
@@ -628,27 +658,22 @@ pub fn title(name: &str, session: Option<&str>, tmux_name: Option<&str>) -> Resu
             }
         }
     }
-    let Some(tmux_name) = tmux_name else { return Ok(()) };
-    let pane = format!("={tmux_name}:");
+    let Some(terminal) = terminal else { return Ok(()) };
     let mut has_typed = false;
     // The person may first have to answer a question, so be patient.
     let mut looks = 800;
     while looks > 0 {
         looks -= 1;
         std::thread::sleep(every);
-        let screen = tmux().args(["capture-pane", "-p", "-t", &pane]).output()?;
-        let cursor = tmux().args(["display-message", "-p", "-t", &pane, "#{cursor_x} #{cursor_y}"]).output()?;
-        if !screen.status.success() {
-            return Ok(());
-        }
-        let screen = String::from_utf8_lossy(&screen.stdout);
-        if !can_type(&screen, &String::from_utf8_lossy(&cursor.stdout)) || (has_typed && is_titled(&screen, name)) {
+        let Some(shown) = agent_terminal::screen(terminal) else { return Ok(()) };
+        let screen = shown.text;
+        if !can_type(&screen, shown.cursor) || (has_typed && is_titled(&screen, name)) {
             continue;
         }
-        tmux().args(["send-keys", "-t", &pane, "-l", &format!("/rename {name}")]).output()?;
+        agent_terminal::type_text(terminal, &format!("/rename {name}"));
         // Text and Enter at once would look like a paste.
         std::thread::sleep(every);
-        tmux().args(["send-keys", "-t", &pane, "Enter"]).output()?;
+        agent_terminal::press(terminal, "Enter");
         // Codex thinks of a title of its own after its first turn, and that
         // replaces this one. So look again until the time is up.
         if has_typed || !screen.contains('›') {
@@ -669,10 +694,8 @@ fn is_titled(screen: &str, name: &str) -> bool {
 
 /// The cursor waits in an empty prompt: no question is open that the keys would
 /// answer, and nobody is typing.
-fn can_type(screen: &str, cursor: &str) -> bool {
+fn can_type(screen: &str, (x, y): (usize, usize)) -> bool {
     use smooth_tmux::detect::{detect_state, PaneState};
-    let mut at = cursor.split_whitespace().map(str::parse::<usize>);
-    let (Some(Ok(x)), Some(Ok(y))) = (at.next(), at.next()) else { return false };
     let in_prompt = screen.lines().nth(y).is_some_and(|l| l.starts_with(['›', '>']));
     x == 2 && in_prompt && detect_state(screen) != PaneState::AwaitingApproval
 }
@@ -686,8 +709,8 @@ fn claim_name_with(token: &str, state: &Path, session: &str, store: &MailStore) 
     std::fs::rename(state.join("spawned").join(token), &taken).ok()?;
     let note = std::fs::read_to_string(&taken).ok()?;
     let _ = std::fs::remove_file(&taken);
-    let (name, tmux) = note.split_once('\n')?;
-    let _ = remember_tmux(state, session, Some(tmux).filter(|t| !t.is_empty()));
+    let (name, terminal) = note.split_once('\n')?;
+    let _ = remember_terminal(state, session, Some(terminal).filter(|t| !t.is_empty()));
     // Someone may have taken the name while it was starting.
     let is_free = store.get_agent(name).ok()?.is_none();
     is_free.then(|| name.to_string())
@@ -697,17 +720,15 @@ fn claim_name_with(token: &str, state: &Path, session: &str, store: &MailStore) 
 
 #[derive(Debug, PartialEq, Eq)]
 enum Running {
-    /// Started by th; the tmux session it is in.
+    /// Started by th; the terminal it is in.
     Background(String),
     Elsewhere(i64),
     No,
 }
 
 fn running(state: &Path, agent: &MailAgent, session: &str) -> Running {
-    let tmux = std::fs::read_to_string(state.join("tmux").join(session)).unwrap_or_default();
-    let tmux = tmux.trim();
-    if !tmux.is_empty() && has_tmux(tmux) {
-        return Running::Background(tmux.to_string());
+    if let Some(terminal) = terminal_in(state, session).filter(|t| agent_terminal::exists(t)) {
+        return Running::Background(terminal);
     }
     // OpenCode sessions live in its shared server, so any number can look on.
     if agent.harness == "opencode" {
@@ -756,14 +777,10 @@ fn folder(dirs: &Dirs, agent: &MailAgent, session: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn tmux_name(name: &str) -> String {
-    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
-    format!("{safe}-{}", &uuid::Uuid::new_v4().simple().to_string()[..4])
-}
-
-fn remember_tmux(state: &Path, session: &str, tmux: Option<&str>) -> Result<()> {
+/// The folder is called `tmux` since agents ran nowhere else.
+fn remember_terminal(state: &Path, session: &str, terminal: Option<&str>) -> Result<()> {
     let file = state.join("tmux").join(session);
-    match tmux {
+    match terminal {
         Some(t) => {
             std::fs::create_dir_all(state.join("tmux"))?;
             std::fs::write(file, t)?;
@@ -775,13 +792,7 @@ fn remember_tmux(state: &Path, session: &str, tmux: Option<&str>) -> Result<()> 
     Ok(())
 }
 
-fn tmux() -> Command {
-    let mut c = Command::new("tmux");
-    c.args(["-L", TMUX_SOCKET]);
-    c
-}
-
-/// The tmux session a background agent was started in.
+/// The terminal a background agent was started in.
 pub fn terminal_name(session: &str) -> Option<String> {
     terminal_in(&session_state_dir(), session)
 }
@@ -799,29 +810,26 @@ pub fn terminal_in(state: &Path, session: &str) -> Option<String> {
 pub async fn show_terminal(agent: &str) -> Result<()> {
     let mail = Mail::open().await?;
     let session = local(&mail)?.session_of(agent)?;
-    let name = session
+    let terminal = session
         .as_deref()
         .and_then(terminal_name)
-        .filter(|n| has_tmux(n))
+        .filter(|t| agent_terminal::exists(t))
         .with_context(|| format!("{agent} doesn't run in the background, so it has no terminal to show here"))?;
-    Err(attach(&name))
+    agent_terminal::open(&terminal, agent, Window::Its)
 }
 
 /// The person said that agents may trust `dir`, so answer Claude Code's question
 /// about it. Gives up quietly: then the question is there for the person.
-fn answer_trust(tmux_name: &str, dir: &Path) {
-    let pane = format!("={tmux_name}:");
+fn answer_trust(terminal: &str, dir: &Path) {
     for _ in 0..60 {
-        let Ok(o) = tmux().args(["capture-pane", "-p", "-t", &pane]).output() else {
-            return;
-        };
-        let screen = String::from_utf8_lossy(&o.stdout).into_owned();
+        let Some(shown) = agent_terminal::screen(terminal) else { return };
+        let screen = shown.text;
         let key = trust_key(&screen, dir);
         if let Some(key) = key {
-            let _ = tmux().args(["send-keys", "-t", &pane, key]).output();
+            agent_terminal::press(terminal, key);
         }
         let has_prompt = || !screen.contains("Trust this folder?") && screen.lines().any(|l| l.starts_with('❯'));
-        if !o.status.success() || key == Some("Enter") || has_prompt() {
+        if key == Some("Enter") || has_prompt() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -843,40 +851,16 @@ fn trust_key(screen: &str, dir: &Path) -> Option<&'static str> {
 
 /// This background session has stopped at a permission question.
 pub fn is_asking(session: &str) -> bool {
-    let Some(name) = terminal_name(session) else {
-        return false;
-    };
-    tmux().args(["capture-pane", "-p", "-t", &format!("={name}:")]).output().is_ok_and(|o| {
-        o.status.success() && smooth_tmux::detect::detect_state(&String::from_utf8_lossy(&o.stdout)) == smooth_tmux::detect::PaneState::AwaitingApproval
-    })
-}
-
-/// The tmux sessions of all background agents.
-pub fn terminals() -> HashSet<String> {
-    let out = tmux().args(["list-sessions", "-F", "#{session_name}"]).output();
-    out.map_or_else(
-        |_| HashSet::new(),
-        |o| String::from_utf8_lossy(&o.stdout).lines().map(ToString::to_string).collect(),
-    )
-}
-
-fn has_tmux(name: &str) -> bool {
-    tmux()
-        .args(["has-session", "-t", &format!("={name}")])
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
-fn pane_pid(name: &str) -> Option<i64> {
-    let out = tmux().args(["list-panes", "-t", &format!("={name}"), "-F", "#{pane_pid}"]).output().ok()?;
-    String::from_utf8_lossy(&out.stdout).lines().next()?.trim().parse().ok()
+    terminal_name(session)
+        .and_then(|t| agent_terminal::screen(&t))
+        .is_some_and(|s| smooth_tmux::detect::detect_state(&s.text) == smooth_tmux::detect::PaneState::AwaitingApproval)
 }
 
 // ── Panes ─────────────────────────────────────────────────────────────
 
 /// Show a background agent beside this terminal, when asked to or when the
 /// setting says so. The agent runs either way, so trouble here is only a note.
-pub fn show_pane(name: &str, tmux: &str, asked: bool) {
+pub fn show_pane(name: &str, terminal: &str, asked: bool) {
     if !asked && !smooth_policy::settings::get_bool("spawn.panes") {
         return;
     }
@@ -886,7 +870,7 @@ pub fn show_pane(name: &str, tmux: &str, asked: bool) {
         }
         return;
     };
-    match open_pane(&cmux, &caller, &session_state_dir(), tmux) {
+    match open_pane(&cmux, &caller, &session_state_dir(), terminal) {
         Ok(()) => println!(
             "  {}",
             format!("{name} is in a pane beside this one. Closing the pane leaves it running.").dimmed()
@@ -925,9 +909,10 @@ fn quoted(s: &str) -> String {
 }
 
 /// The first agent goes to the right of its starter, the next ones below it.
-fn open_pane(cmux: &str, caller: &str, state: &Path, tmux: &str) -> Result<()> {
+fn open_pane(cmux: &str, caller: &str, state: &Path, terminal: &str) -> Result<()> {
     let last = state.join("panes").join(caller);
-    let command = format!("env -u TMUX tmux -L {TMUX_SOCKET} attach-session -t '={tmux}'");
+    let command: Vec<String> = agent_terminal::view_command(terminal)?.iter().map(|w| quoted(w)).collect();
+    let command = command.join(" ");
     let below = std::fs::read_to_string(&last).ok();
     let id = below
         // Fails when that pane has been closed.
@@ -967,16 +952,8 @@ fn split(cmux: &str, side: &str, of: &str, command: &str, focus: bool) -> Result
     Ok(id.to_string())
 }
 
-/// Returns only when it fails.
-fn attach(name: &str) -> anyhow::Error {
-    let mut c = tmux();
-    // tmux refuses to open inside another tmux unless told it's fine.
-    c.env_remove("TMUX").args(["attach-session", "-t", &format!("={name}")]);
-    become_command(c)
-}
-
 /// Turn this process into `c`, so the terminal is the agent's alone.
-fn become_command(mut c: Command) -> anyhow::Error {
+pub fn become_command(mut c: Command) -> anyhow::Error {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
@@ -1040,26 +1017,32 @@ impl Launch {
         out
     }
 
-    fn in_tmux(&self, name: &str) -> Result<()> {
-        let out = tmux()
-            .args(["new-session", "-d", "-x", "200", "-y", "50", "-s", name, "-c"])
-            .arg(&self.dir)
-            .arg("--")
-            .args(self.pane_command())
-            .output()
-            .context("starting an agent in the background needs tmux (brew install tmux)")?;
-        if !out.status.success() {
-            bail!("tmux could not start it: {}", String::from_utf8_lossy(&out.stderr).trim());
+    /// All of the environment for a terminal of its own.
+    fn environment(&self, own: impl Iterator<Item = (String, String)>) -> Vec<(String, String)> {
+        let is_outer = |k: &str| Self::cleared().chain(OUTER_TERMINAL_VARS).any(|v| v == k) || OUTER_TERMINAL_PREFIXES.iter().any(|p| k.starts_with(p));
+        let mut env: Vec<_> = own.filter(|(k, _)| !is_outer(k)).collect();
+        for (k, v) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")] {
+            env.push((k.into(), v.into()));
         }
-        // The page and the pane around it already say whose terminal this is.
-        let _ = tmux().args(["set-option", "-t", &format!("={name}:"), "status", "off"]).output();
-        // A harness that can't start is gone right away, and its pane with it.
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        if !has_tmux(name) {
-            bail!("{} stopped right after it started. Try it in a terminal to see why", self.program.display());
+        if let Some(t) = &self.token {
+            env.push((TOKEN_VAR.into(), t.clone()));
         }
+        env
+    }
+
+    fn in_background(&self, terminal: &str) -> Result<()> {
+        // One that isn't text can't be passed on, and nothing here needs it.
+        let own = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+        let program = self.program.to_string_lossy().into_owned();
+        let job = agent_terminal::Job {
+            dir: &self.dir,
+            command: std::iter::once(program).chain(self.argv.iter().cloned()).collect(),
+            env: self.environment(own),
+            pane_command: self.pane_command(),
+        };
+        agent_terminal::start(terminal, &job)?;
         if self.answers_trust {
-            answer_trust(name, &self.dir);
+            answer_trust(terminal, &self.dir);
         }
         Ok(())
     }
@@ -1081,7 +1064,6 @@ mod tests {
         for bad in ["", "-x", "Fix", "a b", "a.b", "a:b", "../x", "all", &"x".repeat(61)] {
             assert!(check_name(bad).is_err(), "{bad:?}");
         }
-        assert!(tmux_name("cc.smoo:x@y").starts_with("cc-smoo-x-y-"));
     }
 
     #[cfg(unix)]
@@ -1176,11 +1158,11 @@ mod tests {
     #[test]
     fn a_name_is_typed_only_into_an_empty_prompt() {
         let screen = "• Done\n────\n› Ask Codex to do anything\n────\n";
-        assert!(can_type(screen, "2 2\n"));
-        assert!(!can_type(screen, "9 2\n"), "someone is typing");
-        assert!(!can_type(screen, "2 0\n") && !can_type(screen, ""));
+        assert!(can_type(screen, (2, 2)));
+        assert!(!can_type(screen, (9, 2)), "someone is typing");
+        assert!(!can_type(screen, (2, 0)) && !can_type(screen, (2, 40)));
         let asks = "  Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit\n  Press enter to continue";
-        assert!(!can_type(asks, "2 1"));
+        assert!(!can_type(asks, (2, 1)));
         let codex = |title: &str| format!("• fix-login\n› Ask Codex\n────\n  GPT-6.3 Astra low · /work · {title}\n  ? for shortcuts\n");
         assert!(is_titled(&codex("fix-login"), "fix-login"));
         assert!(!is_titled(&codex("Repair the login"), "fix-login"), "it chose its own");
@@ -1262,6 +1244,29 @@ mod tests {
             assert!(c.windows(2).any(|w| w[0] == "-u" && w[1] == v), "{v}");
         }
         assert_eq!(&c[c.len() - 4..], ["TH_SPAWN_TOKEN=t1", "/bin/agy", "-i", "do it"]);
+
+        let own = [
+            ("PATH", "/bin"),
+            ("CLAUDE_CODE_USE_BEDROCK", "1"),
+            ("CLAUDECODE", "1"),
+            ("CODEX_SANDBOX", "seatbelt"),
+            ("CMUX_SURFACE_ID", "x"),
+            ("TERM", "dumb"),
+            ("NO_COLOR", "1"),
+            ("TH_SPAWN_TOKEN", "old"),
+        ];
+        let env = l.environment(own.into_iter().map(|(k, v)| (k.into(), v.into())));
+        let env: Vec<_> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            env,
+            [
+                ("PATH", "/bin"),
+                ("CLAUDE_CODE_USE_BEDROCK", "1"),
+                ("TERM", "xterm-256color"),
+                ("COLORTERM", "truecolor"),
+                ("TH_SPAWN_TOKEN", "t1")
+            ]
+        );
     }
 
     #[test]

@@ -246,7 +246,7 @@ async fn launch(store: &MailStore, plan: &Plan, dir: std::path::PathBuf, project
         let started = agent_session::start_in_background(store, &p.name, &harness, &agent_session::Engine::default(), dir.clone(), prompt)
             .with_context(|| format!("start {}. The agents started before it are still running (th resume)", p.name))?;
         println!("{} started {} on {}", "✓".green().bold(), p.name.green().bold(), agent_session::label(&harness));
-        agent_session::show_pane(&p.name, &started.tmux, false);
+        agent_session::show_pane(&p.name, &started.terminal, false);
     }
     let late = wait_for(store, plan).await?;
     let Some(session) = store.session_of(&plan.leader.name)? else {
