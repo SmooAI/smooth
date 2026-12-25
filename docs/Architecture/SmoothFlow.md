@@ -557,6 +557,20 @@ A `PermissionRequest` adds no line of its own — its `needs_you` state change
 carries the detail, so the prompt isn't reported twice. `PostToolUse`
 produces no line either (the state stays `working`).
 
+### `flow.board` over WS
+
+A phone behind the relay has only this socket, so it reads and works the board
+through it. `flow.board {ask, with, seq}` → `flow.board {ref, status, data}`,
+to the asking client only. `ask` is what follows `/api/board/` on HTTP: empty
+for the overview, else `card`, `teams`, `send`, `start`, `create`, `rename`,
+`team` or `template`. `with` is that route's query or body, and `status` and
+`data` are what it answers (`data.error` says why when `status` is not 200).
+
+Answers take as long as `th board` does and may overtake each other, so match
+them by `ref`. Everything else on the socket goes on meanwhile. Agent terminals
+(`/api/board/terminal`) are not available this way. A daemon without this frame
+ignores it, so a client needs a time limit.
+
 ### `flow.handoff` over WS
 
 `flow.handoff {id}` → `flow.handoff {id, pearl, handoff, checkpoints, blocks,

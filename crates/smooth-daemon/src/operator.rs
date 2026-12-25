@@ -1372,8 +1372,10 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
     // which shares the daemon's relay identity so the QR names THIS daemon.
     // Opened BEFORE the tool provider (th-8b3918) so the provider can hand
     // Big Smooth the in-process `flow_*` tools over this same engine.
+    // One state for the page and for phones, so they share what was just read.
+    let board = crate::board_route::BoardState::from_th(Some(token.clone()));
     let (flow_router, flow_engine) =
-        crate::flow_route::install(workspace.clone(), token.clone(), Some(loopback_url(addr))).context("opening the SmoothFlow engine")?;
+        crate::flow_route::install(workspace.clone(), token.clone(), Some(loopback_url(addr)), board.clone()).context("opening the SmoothFlow engine")?;
     // th-0937a1: told at shutdown, so the next start reads the fleet's
     // missing processes as interrupted rather than crashed.
     let flow_shutdown = flow_engine.clone();
@@ -1538,7 +1540,7 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
                 .merge(crate::ci_queue_route::ci_queue_router(crate::ci_queue_route::CiQueueState::from_th()))
                 // /api/board: projects and agents of every repo, and their
                 // terminals (th-aa788a). Token-gated: it can type into them.
-                .merge(crate::board_route::board_router(crate::board_route::BoardState::from_th(Some(token.clone())))),
+                .merge(crate::board_route::board_router(board)),
         )
         .spawn()
         .await
