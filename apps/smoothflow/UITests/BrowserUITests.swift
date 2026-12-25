@@ -29,6 +29,18 @@ final class BrowserUITests: FlowUITestCase {
         return url
     }
 
+    /// A busy CI machine can lose a Shift, and `javascript;alert(1)` is a host.
+    /// So look at what arrived before pressing Return.
+    private func typeInBar(_ text: String) {
+        for _ in 0 ..< 3 {
+            app.typeKey("l", modifierFlags: .command)
+            app.typeKey("a", modifierFlags: .command)
+            app.typeText(text)
+            if waitUntil({ self.barText == text }) { return }
+        }
+        XCTFail("typed \(text), the bar has \(barText)")
+    }
+
     func testCommandShiftLOpensAPageBesideTheTerminal() {
         selectSession()
         _ = openPage()
@@ -42,8 +54,8 @@ final class BrowserUITests: FlowUITestCase {
         selectSession()
         let url = openPage()
         for typed in ["javascript:alert(1)", "file:///etc/passwd"] {
-            app.typeKey("l", modifierFlags: .command)
-            app.typeText("\(typed)\r")
+            typeInBar(typed)
+            app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
             XCTAssertTrue(waitUntil { self.label("browser.message").contains("Only http and https") }, "\(typed): \(dump())")
             app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
             XCTAssertTrue(waitUntil { self.barText == url }, "Esc puts the page back in the bar: \(barText)")

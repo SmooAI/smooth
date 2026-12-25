@@ -192,7 +192,12 @@ final class BrowserPaneView: NSView, NSTextFieldDelegate, WKNavigationDelegate, 
     }
 
     private func record(_ url: String) {
-        if !barEdited { location.stringValue = url }
+        if !barEdited, location.stringValue != url {
+            location.stringValue = url
+            // ⌘L was pressed while the page was still loading: keep it all
+            // selected, or typing would add to the address.
+            location.currentEditor()?.selectAll(nil)
+        }
         guard url != currentURL else { return }
         currentURL = url
         onURLChange?(url)
