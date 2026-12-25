@@ -1,5 +1,14 @@
 # @smooai/smooth
 
+## 0.103.0
+
+### Minor Changes
+
+- 3bfa314: **Projects can reach your phone.** The connection a paired phone uses now also carries projects and their agents: reading them, answering a question, sending a message, starting and renaming. The SmoothFlow phone apps will use it.
+- 3bfa314: **Your phone can talk to your machine directly.** With `tailscale.phones` on, the pairing code carries your machine's tailnet address, and a paired phone connects straight to it: no Smoo account and no relay in between, still end-to-end encrypted. Only the socket for phones is shared, and devices that aren't paired are turned away. Big Smooth no longer ends other `tailscale serve` shares on the machine when it stops.
+
+  **And it finds your machine by itself.** While Settings, Phones is open, the phone app lists the machine, over Wi-Fi or Tailscale. Tap it, check that both screens show the same number, and click Allow. The code to scan is still there.
+
 ## 0.102.0
 
 ### Minor Changes
