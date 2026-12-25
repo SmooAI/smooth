@@ -1,0 +1,5 @@
+// Manual App Store signing for the archive the TestFlight lane uploads
+// (fastlane/Fastfile). Inert under CODE_SIGNING_ALLOWED=NO.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = Apple Distribution
+PROVISIONING_PROFILE_SPECIFIER = match AppStore ai.smoo.smoothflow

@@ -1,0 +1,105 @@
+{
+    "me": "me",
+    "harnesses": ["claude", "codex"],
+    "agents": [
+        {
+            "name": "ada",
+            "harness": "claude",
+            "is_live": true,
+            "is_working": true,
+            "needs_you": false,
+            "question": null,
+            "ago": "2m",
+            "summary": "Planning the login",
+            "has_terminal": true
+        },
+        {
+            "name": "bob",
+            "harness": "codex",
+            "is_live": true,
+            "is_working": true,
+            "needs_you": true,
+            "question": "Redis or memory?",
+            "ago": "2m",
+            "summary": "",
+            "has_terminal": true
+        },
+        {
+            "name": "eve",
+            "harness": "claude",
+            "is_live": true,
+            "is_working": true,
+            "needs_you": false,
+            "question": null,
+            "ago": "2m",
+            "summary": "",
+            "has_terminal": true
+        },
+        {
+            "name": "ivy",
+            "harness": "claude",
+            "is_live": true,
+            "is_working": false,
+            "needs_you": false,
+            "question": null,
+            "ago": "2m",
+            "summary": "",
+            "has_terminal": false
+        }
+    ],
+    "repos": [
+        {
+            "root": "/Users/you/dev/smooai/smooth",
+            "project": "smooth",
+            "more": {},
+            "cards": [
+                {
+                    "id": "th-login1",
+                    "kind": "project",
+                    "lane": "working",
+                    "title": "SMOODEV-1: Faster login",
+                    "who": {
+                        "name": "ada",
+                        "harness": "claude",
+                        "is_live": true,
+                        "is_working": true,
+                        "needs_you": false,
+                        "question": null,
+                        "ago": "2m",
+                        "summary": "Planning the login",
+                        "has_terminal": true
+                    },
+                    "project": null,
+                    "helpers": ["eve"],
+                    "waits_for": [],
+                    "ago": "2m",
+                    "done": 0,
+                    "total": 1
+                },
+                {
+                    "id": "th-cache1",
+                    "kind": "pearl",
+                    "lane": "needs-you",
+                    "title": "Cache the keys",
+                    "who": {
+                        "name": "bob",
+                        "harness": "codex",
+                        "is_live": true,
+                        "is_working": true,
+                        "needs_you": true,
+                        "question": "Redis or memory?",
+                        "ago": "2m",
+                        "summary": "",
+                        "has_terminal": true
+                    },
+                    "project": "th-login1",
+                    "helpers": [],
+                    "waits_for": [],
+                    "ago": "2m",
+                    "done": 0,
+                    "total": 0
+                }
+            ]
+        }
+    ]
+}
