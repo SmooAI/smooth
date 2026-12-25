@@ -542,6 +542,24 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         do { pairedPhones = try await client.pairings() } catch { pairingMessage = "pairings: \(error.localizedDescription)" }
     }
 
+    /// While the phones screen is open: phones can find this Mac, and may ask.
+    func watchForPhones() async {
+        while !Task.isCancelled {
+            // Closing the window only hides it; this keeps running, the phones must not.
+            if settingsWindow?.window?.isVisible == true, let list = try? await client.pairings(findable: true), list != pairedPhones {
+                pairedPhones = list
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    func answerKnock(_ knock: PhoneKnock, allow: Bool) async {
+        do {
+            try await client.answerKnock(knock.id, allow: allow)
+            pairedPhones?.knock = nil
+        } catch { pairingMessage = "Couldn't answer the phone: \(error.localizedDescription)" }
+    }
+
     func shareWithPhones(_ on: Bool) async {
         isSharingWithPhones = true
         tailnetRefusal = nil

@@ -622,6 +622,8 @@ function newSession(m) {
 // ---------- phone pairing state (th-d98fde) ----------
 const pendingPairs = new Map();
 let tailnet = 'off';
+// A phone asks once, as soon as the phones screen is open and Tailscale is on.
+let knock = { id: 'knock-1', label: 'Mock Pixel', platform: 'android', number: '48 21' };
 const pairings = new Map([
     [
         'phone-mock0000000',
@@ -747,8 +749,13 @@ const server = http.createServer((req, res) => {
                 since: new Date().toISOString(),
             },
             tailnet,
+            knock: tailnet === 'on' && url.searchParams.has('nearby') ? knock : null,
             pairings: [...pairings.values()],
         });
+    if (req.method === 'PUT' && url.pathname === '/api/flow/knock') {
+        knock = null;
+        return json(200, { answered: true });
+    }
     if (req.method === 'PUT' && url.pathname === '/api/flow/phones') {
         tailnet = tailnet === 'on' ? 'off' : 'on';
         return json(200, { tailnet });

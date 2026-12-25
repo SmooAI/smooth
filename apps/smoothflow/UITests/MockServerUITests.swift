@@ -136,6 +136,10 @@ final class MockServerUITests: FlowUITestCase {
         XCTAssertTrue(tailnet.waitForExistence(timeout: 5), "Tailscale switch")
         tailnet.click()
         XCTAssertTrue(waitUntil { !relay.exists }, "relay card leaves")
+        // A phone that found this Mac asks; the number is on both screens.
+        XCTAssertTrue(settings.staticTexts["48 21"].waitForExistence(timeout: 10), "the phone's number")
+        settings.buttons["settings.phones.knock.allow"].click()
+        XCTAssertTrue(waitUntil { !settings.staticTexts["48 21"].exists }, "answered")
         settings.buttons["settings.phones.pair"].click()
         XCTAssertTrue(settings.descendants(matching: .any)["settings.phones.qr"].waitForExistence(timeout: 10), "QR on screen")
         XCTAssertTrue(settings.staticTexts["Mock iPhone"].waitForExistence(timeout: 15), "the mock's scan lands as a paired row")

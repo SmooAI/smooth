@@ -468,6 +468,36 @@ struct TerminalPane: View {
 struct PhonesPane: View {
     @ObservedObject var app: AppController
 
+    /// A phone found this Mac and asks to pair.
+    private func knockCard(_ knock: PhoneKnock) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        return HStack(spacing: Theme.Space.lg) {
+            Text(knock.number)
+                .font(.system(size: 28, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color(Theme.ink))
+                .accessibilityIdentifier("settings.phones.knock.number")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(knock.label) wants to connect")
+                    .font(Theme.TextStyle.cardTitle)
+                    .foregroundStyle(Color(Theme.ink))
+                Text("Allow it only if the phone shows this number. It can then see and steer your agents.")
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.muted))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: Theme.Space.sm)
+            Button("Don't allow") { Task { await app.answerKnock(knock, allow: false) } }
+                .buttonStyle(PresenceSecondaryButtonStyle())
+            Button("Allow") { Task { await app.answerKnock(knock, allow: true) } }
+                .buttonStyle(PresencePrimaryButtonStyle())
+                .accessibilityIdentifier("settings.phones.knock.allow")
+        }
+        .padding(Theme.Space.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(Theme.surface), in: shape)
+        .overlay(shape.strokeBorder(Color(Theme.amberBorder), lineWidth: 1))
+    }
+
     /// The direct way in: over the person's own Tailscale network.
     private func tailnetCard(_ tailnet: String) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
@@ -554,6 +584,8 @@ struct PhonesPane: View {
                     .accessibilityLabel("\(relay.headline). \(relay.detail)")
                     .accessibilityIdentifier("settings.phones.relay")
                 }
+
+                if let knock = app.pairedPhones?.knock { knockCard(knock) }
 
                 if let pending = app.pendingPairing {
                     HStack(alignment: .top, spacing: Theme.Space.lg) {
@@ -655,10 +687,8 @@ struct PhonesPane: View {
             .padding(Theme.Space.xl)
         }
         .task {
-            while !Task.isCancelled {
-                await app.loadPairings()
-                try? await Task.sleep(for: .seconds(5))
-            }
+            await app.loadPairings()
+            await app.watchForPhones()
         }
         .onDisappear { app.cancelPairing() }
     }

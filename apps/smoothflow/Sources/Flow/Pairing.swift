@@ -57,11 +57,20 @@ struct PairingsList: Decodable, Equatable {
     /// Phones coming straight here over Tailscale: `on`, `off`, or `all` (the
     /// whole daemon is shared, nothing to switch). Nil = an engine without it.
     var tailnet: String?
+    /// A phone that found this Mac by itself and wants in.
+    var knock: PhoneKnock?
     var pairings: [PairedPhone]
 
-    enum CodingKeys: String, CodingKey { case device, label, relayEnabled = "relay_enabled", relay, tailnet, pairings }
+    enum CodingKeys: String, CodingKey { case device, label, relayEnabled = "relay_enabled", relay, tailnet, knock, pairings }
 
     var overTailnet: Bool { tailnet == "on" || tailnet == "all" }
+}
+
+/// A phone waiting for the click. It shows the same number.
+struct PhoneKnock: Decodable, Equatable {
+    var id: String
+    var label: String
+    var number: String
 }
 
 /// Why Tailscale can't let phones in (`PUT /api/flow/phones` → 409).

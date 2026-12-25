@@ -144,8 +144,16 @@ final class FlowClient {
     }
 
     /// `GET /api/flow/pairings`
-    func pairings() async throws -> PairingsList {
-        try await jsonCall(method: "GET", path: "api/flow/pairings")
+    /// `findable`: phones can find this Mac for the next few seconds. Only while the
+    /// person has the phones screen open.
+    func pairings(findable: Bool = false) async throws -> PairingsList {
+        try await jsonCall(method: "GET", path: "api/flow/pairings", query: findable ? "nearby=1" : nil)
+    }
+
+    /// `PUT /api/flow/knock` — let the asking phone in, or not.
+    func answerKnock(_ id: String, allow: Bool) async throws {
+        struct Answer: Encodable { var id: String; var allow: Bool }
+        try await put("api/flow/knock", JSONEncoder().encode(Answer(id: id, allow: allow)))
     }
 
     /// `DELETE /api/flow/pairings/{device}` → whether a pairing was removed.
@@ -157,10 +165,14 @@ final class FlowClient {
 
     /// `PUT /api/flow/phones` — let paired phones in over Tailscale, or not.
     func shareWithPhones(_ on: Bool) async throws {
+        try await put("api/flow/phones", JSONEncoder().encode(["tailnet": on]))
+    }
+
+    private func put(_ path: String, _ body: Data) async throws {
         guard let address else { throw URLError(.cannotConnectToHost) }
-        var req = URLRequest(url: address.httpBase.appendingPathComponent("api/flow/phones"))
+        var req = URLRequest(url: address.httpBase.appendingPathComponent(path))
         req.httpMethod = "PUT"
-        req.httpBody = try JSONEncoder().encode(["tailnet": on])
+        req.httpBody = body
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let t = address.token { req.setValue(t, forHTTPHeaderField: "X-Smooth-Token") }
         let (data, resp) = try await session.data(for: req)
@@ -169,9 +181,11 @@ final class FlowClient {
         throw URLError(.badServerResponse)
     }
 
-    private func jsonCall<T: Decodable>(method: String, path: String) async throws -> T {
+    private func jsonCall<T: Decodable>(method: String, path: String, query: String? = nil) async throws -> T {
         guard let address else { throw URLError(.cannotConnectToHost) }
-        var req = URLRequest(url: address.httpBase.appendingPathComponent(path))
+        var url = address.httpBase.appendingPathComponent(path)
+        if let query { url.append(queryItems: URLComponents(string: "?" + query)?.queryItems ?? []) }
+        var req = URLRequest(url: url)
         req.httpMethod = method
         if let t = address.token { req.setValue(t, forHTTPHeaderField: "X-Smooth-Token") }
         let (data, resp) = try await session.data(for: req)
