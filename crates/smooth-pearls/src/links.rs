@@ -268,8 +268,8 @@ fn check_places(conn: &Connection) -> Result<()> {
 
 /// The last part of a folder's path: what a project is called until someone names it.
 fn folder_name(path: &str) -> String {
-    path.trim_end_matches('/')
-        .rsplit('/')
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
         .next()
         .filter(|s| !s.is_empty())
         .unwrap_or(path)
@@ -632,6 +632,13 @@ mod tests {
             name: name.into(),
             part_of: part_of.map(Into::into),
         }
+    }
+
+    #[test]
+    fn a_folder_is_called_by_its_last_part() {
+        assert_eq!(folder_name("/dev/app/"), "app");
+        assert_eq!(folder_name(r"C:\dev\app"), "app");
+        assert_eq!(folder_name("/"), "/");
     }
 
     #[test]

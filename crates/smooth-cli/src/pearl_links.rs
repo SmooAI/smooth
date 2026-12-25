@@ -287,7 +287,7 @@ fn place(graph: &PearlGraph, project: &str, name: Option<String>, part_of: Optio
     Ok(ProjectPlace {
         name: name
             .or_else(|| now.map(|p| p.name.clone()))
-            .unwrap_or_else(|| path.trim_start_matches("group:").rsplit('/').next().unwrap_or(&path).to_string()),
+            .unwrap_or_else(|| path.trim_start_matches("group:").rsplit(['/', '\\']).next().unwrap_or(&path).to_string()),
         part_of: match part_of.as_deref() {
             None => was_part_of,
             Some("none") => None,
