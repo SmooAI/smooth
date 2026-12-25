@@ -2,7 +2,7 @@
   "spec": "SmoothFlow-Client-Spec §5 tab titles",
   "cases": [
     {
-      "name": "the pearl wins",
+      "name": "the work, not the pearl",
       "input": {
         "session": {
           "id": "fs-1",
@@ -17,7 +17,7 @@
         "home": "/Users/me"
       },
       "expected": {
-        "title": "th-1"
+        "title": "fix the parser"
       }
     },
     {
@@ -77,6 +77,154 @@
       },
       "expected": {
         "title": "cargo"
+      }
+    },
+    {
+      "name": "an issue key is left out",
+      "input": {
+        "session": {
+          "id": "fs-1",
+          "kind": "claude",
+          "title": "SMOODEV-12: Fix the login",
+          "project": "",
+          "worktree": "/w/x",
+          "pearl_id": "th-1",
+          "state": "idle",
+          "unread": false
+        },
+        "home": "/Users/me"
+      },
+      "expected": {
+        "title": "Fix the login"
+      }
+    },
+    {
+      "name": "several are too",
+      "input": {
+        "session": {
+          "id": "fs-1",
+          "kind": "claude",
+          "title": "SMOODEV-1, SMOODEV-2: Web app",
+          "project": "",
+          "worktree": "/w/x",
+          "state": "idle",
+          "unread": false
+        },
+        "home": "/Users/me"
+      },
+      "expected": {
+        "title": "Web app"
+      }
+    },
+    {
+      "name": "a pearl id is left out",
+      "input": {
+        "session": {
+          "id": "fs-1",
+          "kind": "claude",
+          "title": "th-d3e842 pearls to sqlite",
+          "project": "",
+          "worktree": "/w/x",
+          "pearl_id": "th-d3e842",
+          "state": "idle",
+          "unread": false
+        },
+        "home": "/Users/me"
+      },
+      "expected": {
+        "title": "pearls to sqlite"
+      }
+    },
+    {
+      "name": "a branch name's is too",
+      "input": {
+        "session": {
+          "id": "fs-1",
+          "kind": "claude",
+          "title": "SMOODEV-12-fix-login",
+          "project": "",
+          "worktree": "/w/x",
+          "state": "idle",
+          "unread": false
+        },
+        "home": "/Users/me"
+      },
+      "expected": {
+        "title": "fix-login"
+      }
+    },
+    {
+      "name": "a word that looks like a key stays",
+      "input": {
+        "session": {
+          "id": "fs-1",
+          "kind": "claude",
+          "title": "UTF-8 in the parser",
+          "project": "",
+          "worktree": "/w/x",
+          "state": "idle",
+          "unread": false
+        },
+        "home": "/Users/me"
+      },
+      "expected": {
+        "title": "UTF-8 in the parser"
+      }
+    },
+    {
+      "name": "a key alone stays",
+      "input": {
+        "session": {
+          "id": "fs-1",
+          "kind": "claude",
+          "title": "SMOODEV-12:",
+          "project": "",
+          "worktree": "/w/x",
+          "state": "idle",
+          "unread": false
+        },
+        "home": "/Users/me"
+      },
+      "expected": {
+        "title": "SMOODEV-12:"
+      }
+    },
+    {
+      "name": "no title: the pearl",
+      "input": {
+        "session": {
+          "id": "fs-1",
+          "kind": "claude",
+          "title": "",
+          "project": "",
+          "worktree": "/w/x",
+          "pearl_id": "th-1",
+          "state": "idle",
+          "unread": false
+        },
+        "home": "/Users/me"
+      },
+      "expected": {
+        "title": "th-1"
+      }
+    },
+    {
+      "name": "a path title: the pearl",
+      "input": {
+        "session": {
+          "id": "fs-1",
+          "kind": "claude",
+          "title": "~/dev/x",
+          "project": "",
+          "worktree": "/w/x",
+          "pearl_id": "th-1",
+          "state": "idle",
+          "unread": false
+        },
+        "home": "/Users/me"
+      },
+      "expected": {
+        "title": "th-1"
       }
     },
     {

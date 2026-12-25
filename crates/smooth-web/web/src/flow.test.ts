@@ -7,6 +7,7 @@ import {
     changeSeat,
     effortsFor,
     hashOf,
+    jobOf,
     modelName,
     newHelper,
     placeFrom,
@@ -14,6 +15,7 @@ import {
     runsOn,
     samePlace,
     sameTeam,
+    references,
     short,
     stateOf,
     timeline,
@@ -120,11 +122,27 @@ test('messages and events are told in the order they happened', () => {
 });
 
 test('a ticket key is left out of a title, unless it is all there is', () => {
-    assert.deepEqual(['SMOODEV-12: Fix the login', 'Fix: the login', 'SMOODEV-12:'].map(short), ['Fix the login', 'Fix: the login', 'SMOODEV-12:']);
+    const names = {
+        'SMOODEV-12: Fix the login': 'Fix the login',
+        'SMOODEV-4300, SMOODEV-4301: Web app': 'Web app',
+        'SMOODEV-1: th-aa788a: Panes': 'Panes',
+        'th-d3e842 pearls → sqlite': 'pearls → sqlite',
+        'th-d3e842 · A': 'A',
+        'th-d3e842-pearls': 'pearls',
+        'SMOODEV-12-fix-login': 'fix-login',
+        'Fix: the login': 'Fix: the login',
+        'UTF-8 in the parser': 'UTF-8 in the parser',
+        'SMOODEV-12:': 'SMOODEV-12:',
+        'th-d3e842': 'th-d3e842',
+        'th-cache is slow': 'th-cache is slow',
+    };
+    for (const [title, name] of Object.entries(names)) assert.equal(short(title), name, title);
+    const card = (title: string) => ({ id: 'th-1', title }) as Card;
+    assert.deepEqual([references(card('SMOODEV-12: Fix')), references(card('Fix'))], ['SMOODEV-12 · th-1', 'th-1']);
 });
 
 test('the address keeps the place', () => {
-    for (const place of [{ at: 'home' }, { at: 'card', root: '/a b/c&d', id: 'th-1' }, { at: 'agent', name: 'bob' }] as const) {
+    for (const place of [{ at: 'home' }, { at: 'new' }, { at: 'card', root: '/a b/c&d', id: 'th-1' }, { at: 'agent', name: 'bob' }] as const) {
         assert.deepEqual(placeFrom(hashOf(place)), place);
     }
 });
@@ -210,4 +228,26 @@ test('a finished project stays readable, after the open ones', () => {
         projects(o).map((p) => p.card.id),
         ['idle', 'done'],
     );
+});
+
+test('an agent is shown with its own task, or the project it leads or helps', () => {
+    const [lead, build, idle] = [who('lead'), who('build'), who('idle')];
+    const o: Overview = {
+        me: 'me',
+        harnesses: [],
+        agents: [lead, build, idle],
+        repos: [
+            { root: '/a', project: 'a', more: {}, cards: [card('p', { kind: 'project', who: lead, helpers: ['build', 'idle'] })] },
+            { root: '/b', project: 'b', more: {}, cards: [card('q', { kind: 'project' }), card('t', { project: 'q', who: build })] },
+        ],
+    };
+    const ids = (w: Who) => {
+        const job = jobOf(o, w);
+        return [job.repo?.root, job.card?.id, job.project?.id];
+    };
+    assert.deepEqual(ids(lead), ['/a', 'p', 'p']);
+    // Its task says more than who started it, in whichever repo that is.
+    assert.deepEqual(ids(build), ['/b', 't', 'q']);
+    assert.deepEqual(ids(idle), ['/a', undefined, 'p']);
+    assert.deepEqual(ids(who('stranger')), [undefined, undefined, undefined]);
 });

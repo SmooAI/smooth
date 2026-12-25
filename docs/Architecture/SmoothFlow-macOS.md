@@ -106,6 +106,41 @@ re-adopted, a dead agent is resumed and a shell reopens in its last directory
 in. A pane whose session the engine no longer knows comes back empty. It is
 never removed, and a corrupt or newer-version value is ignored.
 
+## Projects and their agents (SMOODEV-4303)
+
+The sidebar starts with your projects and the agents on them, the same ones the
+[web app](SmoothFlow-Web.md) and `th board` show. Sessions are listed below them.
+
+| Click                              | You get                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------- |
+| a project                          | everybody's terminal: the leader on the left, helpers beside it           |
+| an agent                           | that agent alone, with the whole tab, and its task and messages beside it |
+| **Only this**, **Show all** or ⌘⇧↩ | from the team to one agent, and back                                      |
+| Overview (⌘0)                      | every question that waits for you, and all projects                       |
+| New project…                       | a form for the goal, the folder and who works on it                       |
+
+Agents that join or leave get and lose their pane by themselves. **Closing a pane
+or a tab never ends an agent**; opening the project again brings it back. An agent
+that runs in a window of its own has no terminal here, but you can write to it.
+
+How it is built, in `Sources/Board/`:
+
+- **`BoardStore`** polls `GET /api/board` every 3 s, less often while the window
+  is hidden.
+- **A project is a tab** (`SurfaceTab.board`). `sync(crew:)` makes its panes match
+  who is on it and leaves dividers alone unless somebody came or went.
+- **`AgentTerminal`** joins one agent's terminal to a libghostty surface over
+  `/api/board/terminal`. The app keeps one per agent on screen, and reconnects.
+- **`BoardPanel`** (right rail) and **`BoardPage`** (over the center) are SwiftUI;
+  there is no web view in them. `BoardStore.follow` reads one card's `Story` every
+  3 s while its view is there and the window can be seen. `Stories` keeps what was
+  read, so a project opened before is there at once, and half-written messages.
+- **`Prose`** draws the Markdown agents write, with the system's parser. It never
+  loads anything: a picture shows as its description, and only `http(s)` links open.
+- **Actions on a session** (Allow, Kill, Steer, …) are off while a project is on
+  screen, because the session they would reach is out of sight.
+- A saved layout keeps a project's tab as a place, not as panes.
+
 ## Browser pane (SMOODEV-4270)
 
 A browser pane is a leaf of the same split tree as a terminal pane, so splits,
@@ -616,6 +651,7 @@ any app chord that still reaches it back to the app
 | --------------------- | -------------------------------------------------------------- |
 | ⌘N                    | new shell, in a new tab, at the focused pane's directory       |
 | ⌃⌘N / ⌘⇧N             | new agent session (the dialog) / fan out                       |
+| ⌘0                    | overview of your projects                                      |
 | ⌘I                    | inbox                                                          |
 | ⌘↩ / ⌘⌥↩              | steer focused / steer all working                              |
 | ⌘1…9                  | focus session N                                                |
@@ -638,6 +674,11 @@ any app chord that still reaches it back to the app
 - **Shell tabs** are named live by the engine: by the program running in
   them, else by their folder.
 - **Agent tabs** keep their pearl id or title.
+- **Names** start with what the work is. The pearl id and issue key are details: in
+  the pane header, under the row in the sidebar, in the pearl rail and in the
+  palette. Rename… is also in the context menu of a project or session. Renaming
+  a project keeps the issue key its title starts with, because Jira sync finds
+  the ticket by it.
 - **Renaming.** ⌘⇧R (Tabs ▸ Rename Tab…) opens a small field over the tab, or
   over the pane header when the tab strip is hidden. Return renames, Esc
   cancels, and an empty name goes back to the automatic one.

@@ -86,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         session.addItem(item(.newShellInDirectory))
         session.addItem(item(.newSession))
         session.addItem(item(.fanOut))
+        session.addItem(item(.newProject))
         session.addItem(.separator())
         session.addItem(item(.steerAll))
         session.addItem(item(.steerFocused))
@@ -117,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let view = NSMenu()
         view.addItem(item(.commandPalette))
         view.addItem(.separator())
+        view.addItem(item(.overview))
         view.addItem(item(.inbox))
         view.addItem(.separator())
         view.addItem(item(.viewTerminal))
@@ -264,16 +266,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         TabLatency.measure(raw) { run(action, tag: sender.tag) }
     }
 
-    /// Only the browser's own actions ever disable: off a browser pane, ⌘R and
+    /// Session actions disable while a project is on screen. The browser's own
+    /// disable too: off a browser pane, ⌘R and
     /// friends must reach the terminal, which a live menu item would prevent.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard let raw = item.representedObject as? String, FlowAction(rawValue: raw)?.needsFocusedBrowser == true else { return true }
+        guard let action = (item.representedObject as? String).flatMap(FlowAction.init(rawValue:)) else { return true }
+        if action.needsSession { return app.shown == .session }
+        guard action.needsFocusedBrowser else { return true }
         return app.mainWindow?.center.focusedBrowser != nil
     }
 
     func run(_ action: FlowAction, tag: Int = 0) {
         let center = app.mainWindow?.center
+        // A rebound chord can get here past the menu.
+        guard !action.needsSession || app.shown == .session else { return NSSound.beep() }
         switch action {
+        case .overview: app.showBoard(.home)
+        case .newProject: app.showBoard(.new)
         case .settings: app.showSettings()
         case .commandPalette: showCommandPalette()
         case .openBrowser: center?.openBrowser()
@@ -330,11 +339,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// hold right now, and a chosen action runs through `run` like a menu item.
     private func showCommandPalette() {
         let sessions = app.store.grouped.flatMap(\.sessions)
-        let items = CommandPalette.sessions(sessions) + CommandPalette.actions { [app] in app.keymap.chord(for: $0) }
+        let items = CommandPalette.board(app.board.board) + CommandPalette.sessions(sessions) + CommandPalette.actions { [app] in app.keymap.chord(for: $0) }
         palette.toggle(over: app.mainWindow?.window, items: items) { [weak self] target in
             switch target {
             case let .action(action): self?.run(action)
             case let .session(id): self?.app.focus(id)
+            case let .board(place): self?.app.open(place)
             }
         }
     }

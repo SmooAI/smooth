@@ -44,11 +44,11 @@ enum AttentionNotifier {
 
     /// attention → notification (nil = setting off, or nothing to say).
     static func notification(for session: Session, settings: NotifySettings) -> AttentionNotification? {
-        let name = session.pearlId ?? session.title
+        let name = session.tabTitle
         if session.state == .done || session.state == .dead {
             guard settings.finished else { return nil }
             let how = session.state == .done ? "finished" : "died (exit \(session.exitCode.map(String.init) ?? "?"))"
-            return AttentionNotification(sessionId: session.id, title: "\(name) \(how)", body: session.title, category: categoryGeneric)
+            return AttentionNotification(sessionId: session.id, title: "\(name) \(how)", body: [session.projectName, session.pearlId ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), category: categoryGeneric)
         }
         guard let a = session.attention else { return nil }
         switch a.reason {

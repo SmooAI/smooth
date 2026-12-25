@@ -13,6 +13,14 @@ enum TabRename {
     }
 }
 
+/// A rename asked for from the sidebar.
+struct Renaming {
+    var name: String
+    var hint: String?
+    /// The new name, or nil when it was left empty.
+    var commit: (String?) -> Void
+}
+
 /// The small popover the rename happens in, anchored to the tab (or, with
 /// the tab strip hidden, the pane's header).
 @MainActor

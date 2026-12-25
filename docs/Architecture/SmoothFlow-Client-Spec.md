@@ -105,10 +105,10 @@ Normative words: **must**, **should**, **may**.
   holding a new shell in the focused session's worktree.
 - **Tab titles** come from `Session.tabTitle`, taking the first that applies:
     1. A name someone gave the session (`title_pinned`, set by Rename Tab).
-    2. For an agent, the pearl id. A shell's `title` is a live name the
-       engine keeps current (the running program, else the folder), so a
-       pearl never replaces it.
-    3. The title.
+    2. The title, without the pearl ids and issue keys it starts with
+       (`SMOODEV-12: Fix the login` is "Fix the login"; `split_reference` in
+       `crates/smooth-flow-client`). A name says what the work is.
+    3. For an agent whose title is blank or only a path, the pearl id.
     4. The worktree's folder name (`~` for home).
 
     "Home" is the daemon's:
@@ -420,6 +420,10 @@ control.
   Ctrl+Shift+F, Ctrl+Shift+G and Ctrl+Shift+Alt+G elsewhere. `keymap.json` gains
   cases, and the existing cases are unchanged. The Mac app builds these first;
   other clients report that the action isn't in their build yet.
+- 2026-12-24: §5 names start with the work, not its number (SMOODEV-4303): the
+  title without its leading pearl ids and issue keys comes before the pearl id,
+  which clients show beside the name as a detail. `title.json` changes the case
+  "the pearl wins" to "the work, not the pearl" and gains eight.
 
 ## 14. Diff
 

@@ -60,6 +60,8 @@ pub struct Entry {
     pub is_quiet: bool,
     /// Not running, but `th resume` can open it.
     pub is_closed: bool,
+    /// th started it in the background, and that terminal is still there.
+    pub has_terminal: bool,
     /// The summary is missing or older than the agent's latest words.
     pub needs_summary: bool,
     #[serde(skip)]
@@ -148,7 +150,8 @@ pub async fn roster(store: &Mail, me: &str, dirs: &Dirs) -> Result<Roster> {
 /// As for [`roster`].
 pub async fn with_closed(store: &Mail, me: &str, dirs: &Dirs) -> Result<Roster> {
     let messages = conversation(store, me).await?;
-    let agents = agents(store.list_agents().await?, me, dirs, |name| {
+    let terminals = crate::agent_session::terminals();
+    let agents = agents(store.list_agents().await?, me, dirs, &terminals, |name| {
         store.local().and_then(|s| s.session_of(name).ok().flatten())
     });
     Ok(Roster {
@@ -191,7 +194,7 @@ fn line(me: &str, m: MailMessage) -> Line {
     }
 }
 
-fn agents(all: Vec<MailAgent>, me: &str, dirs: &Dirs, session_of: impl Fn(&str) -> Option<String>) -> Vec<Entry> {
+fn agents(all: Vec<MailAgent>, me: &str, dirs: &Dirs, terminals: &HashSet<String>, session_of: impl Fn(&str) -> Option<String>) -> Vec<Entry> {
     let recorded = sessions_by_handle(&dirs.sessions);
     let commands = commands();
     let now = Utc::now();
@@ -213,7 +216,17 @@ fn agents(all: Vec<MailAgent>, me: &str, dirs: &Dirs, session_of: impl Fn(&str) 
                 .filter(|s| crate::mail_delivery::is_safe_id(s))
                 .collect();
             let (session, said) = read_session(dirs, &a.harness, &ids);
-            if !is_running(&a) {
+            let started_in = session.as_deref().and_then(|s| crate::agent_session::terminal_in(&dirs.sessions, s));
+            let has_terminal = started_in.as_ref().is_some_and(|t| terminals.contains(t));
+            // Codex records no process: it ended with the terminal it was started
+            // in, unless somebody opened the session again elsewhere.
+            let has_ended = a.pid.is_none()
+                && started_in.is_some()
+                && !has_terminal
+                && !session
+                    .as_deref()
+                    .is_some_and(|s| commands.values().any(|c| crate::agent_session::is_codex_in(c, s)));
+            if has_ended || !is_running(&a) {
                 // Without a reply there is nothing to go back to.
                 let session = session.filter(|_| said.replied_at.is_some())?;
                 if !seen_sessions.insert(session.clone()) {
@@ -242,7 +255,10 @@ fn agents(all: Vec<MailAgent>, me: &str, dirs: &Dirs, session_of: impl Fn(&str) 
                 // No process and no transcript: nothing shows it is running.
                 (None, None) => false,
             };
-            is_new.then(|| entry(a, session, said, dirs, now))
+            is_new.then(|| Entry {
+                has_terminal,
+                ..entry(a, session, said, dirs, now)
+            })
         })
         .collect();
     out.sort_by_key(|e| (!e.is_working, e.idle_secs));
@@ -286,6 +302,7 @@ fn entry(a: MailAgent, session: Option<String>, said: Session, dirs: &Dirs, now:
         is_working: said.is_working || a.status == AgentStatus::Working && idle_secs < 600,
         is_quiet: idle_secs > QUIET_SECS,
         is_closed: false,
+        has_terminal: false,
         needs_summary,
         idle_secs,
         session,
@@ -717,7 +734,7 @@ mod tests {
             ],
         );
         std::fs::write(d.sessions.join("s1"), "bob").unwrap();
-        let list = agents(vec![agent("bob", "claude-code", None)], "me", &d, |_| None);
+        let list = agents(vec![agent("bob", "claude-code", None)], "me", &d, &HashSet::new(), |_| None);
         assert_eq!(list.len(), 1);
         assert_eq!(
             (list[0].title.as_str(), list[0].summary.as_str(), list[0].ago.as_str()),
@@ -731,7 +748,7 @@ mod tests {
         let (_t, d) = dirs();
         write_claude(&d, "s1", &[said("user", "fix it", 9), said("assistant", "Looking", 8)]);
         std::fs::write(d.sessions.join("s1"), "bob").unwrap();
-        let list = || agents(vec![agent("bob", "claude-code", None)], "me", &d, |_| None);
+        let list = || agents(vec![agent("bob", "claude-code", None)], "me", &d, &HashSet::new(), |_| None);
         let mut bob = list().remove(0);
         assert!(bob.needs_summary);
         assert!(summary_prompt(&bob, &d).unwrap().contains("USER: fix it"));
@@ -763,7 +780,7 @@ mod tests {
     fn without_a_recap_the_last_words_stand_in_until_a_summary_is_cached() {
         let (_t, d) = dirs();
         write_claude(&d, "s1", &[said("assistant", "## Done\n\n- Tests **pass**", 3)]);
-        let look = || agents(vec![agent("bob", "claude-code", None)], "me", &d, |_| Some("s1".into())).remove(0);
+        let look = || agents(vec![agent("bob", "claude-code", None)], "me", &d, &HashSet::new(), |_| Some("s1".into())).remove(0);
         assert_eq!(look().summary, "Done Tests pass");
         assert!(look().needs_summary);
         std::fs::create_dir_all(d.sessions.join("summaries")).unwrap();
@@ -857,7 +874,7 @@ mod tests {
     fn sessions_sharing_an_opencode_process_are_separate_agents() {
         let (_t, d) = dirs();
         let all = vec![agent("oc-a", "opencode", None), agent("oc-b", "opencode", None), agent("me", "opencode", None)];
-        let list = agents(all, "me", &d, |n| Some(format!("ses_{}", &n[n.len() - 1..])));
+        let list = agents(all, "me", &d, &HashSet::new(), |n| Some(format!("ses_{}", &n[n.len() - 1..])));
         assert_eq!(list.len(), 2);
     }
 
@@ -865,7 +882,7 @@ mod tests {
     fn what_nothing_shows_to_be_running_is_left_out() {
         let (_t, d) = dirs();
         let gone = agent("gone", "claude-code", Some(i64::from(i32::MAX)));
-        assert!(agents(vec![gone, agent("shell", "unknown", None)], "me", &d, |_| None).is_empty());
+        assert!(agents(vec![gone, agent("shell", "unknown", None)], "me", &d, &HashSet::new(), |_| None).is_empty());
     }
 
     #[test]
@@ -875,12 +892,30 @@ mod tests {
         intro["cwd"] = "/w/smooth/web".into();
         write_claude(&d, "s1", &[intro, said("assistant", "Fixed", 8)]);
         let gone = || agent("gone", "claude-code", Some(i64::from(i32::MAX)));
-        let list = agents(vec![gone()], "me", &d, |_| Some("s1".into()));
+        let list = agents(vec![gone()], "me", &d, &HashSet::new(), |_| Some("s1".into()));
         assert!(list.len() == 1 && list[0].is_closed && list[0].is_quiet && !list[0].is_working);
         // The same session running again under another name is not closed.
-        let list = agents(vec![gone(), agent("back", "claude-code", None)], "me", &d, |_| Some("s1".into()));
+        let list = agents(vec![gone(), agent("back", "claude-code", None)], "me", &d, &HashSet::new(), |_| {
+            Some("s1".into())
+        });
         assert_eq!(list.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["back"]);
         assert_eq!(claude_folder(&d.home, "s1").unwrap(), Path::new("/w/smooth/web"));
+    }
+
+    #[test]
+    fn a_background_agent_without_a_process_ends_with_its_terminal() {
+        let (_t, d) = dirs();
+        write_claude(&d, "s1", &[said("user", "fix it", 9), said("assistant", "Fixed", 8)]);
+        std::fs::create_dir_all(d.sessions.join("tmux")).unwrap();
+        std::fs::write(d.sessions.join("tmux/s1"), "bob-1a2b\n").unwrap();
+        let look = |pid, up: &[&str]| {
+            let up = up.iter().map(ToString::to_string).collect();
+            agents(vec![agent("bob", "claude-code", pid)], "me", &d, &up, |_| Some("s1".into())).remove(0)
+        };
+        let up = look(None, &["bob-1a2b"]);
+        assert!(!up.is_closed && up.has_terminal);
+        let ended = look(None, &["else-3c4d"]);
+        assert!(ended.is_closed && !ended.has_terminal, "its terminal is gone, so it is too");
     }
 
     #[test]

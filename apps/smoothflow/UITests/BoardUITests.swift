@@ -1,0 +1,94 @@
+import XCTest
+
+/// SMOODEV-4303: a project's whole team, one agent of it, and back, against the
+/// mock's project of three.
+final class BoardUITests: FlowUITestCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try startMock()
+        try launchApp()
+        XCTAssertTrue(element("board.project.th-login1").waitForExistence(timeout: 15), "the project is in the sidebar; tree: \(dump())")
+    }
+
+    private func element(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+
+    private func says(_ text: String) -> Bool {
+        app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", text, text)).firstMatch.exists
+    }
+
+    private var headers: [String] {
+        app.staticTexts.matching(identifier: "pane.header").allElementsBoundByIndex
+            .map { ($0.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? $0.label }
+    }
+
+    private func shows(_ names: [String]) -> Bool {
+        let h = headers
+        return h.count == names.count && zip(h, names).allSatisfy { $0.hasPrefix($1) }
+    }
+
+    func testTheWholeTeamThenOneThenTheTeamAgain() {
+        element("board.project.th-login1").click()
+        XCTAssertTrue(waitUntil { self.shows(["ada", "bob", "eve"]) }, "everybody on it: \(headers)")
+        XCTAssertFalse(app.textFields["steer.field"].exists, "the steer bar is for sessions")
+
+        element("board.agent.bob").click()
+        XCTAssertTrue(waitUntil { self.shows(["bob"]) }, "bob alone: \(headers)")
+        XCTAssertTrue(waitUntil { self.says("Redis or memory?") }, "bob's question beside it; tree: \(dump())")
+
+        element("board.project.th-login1").click()
+        XCTAssertTrue(waitUntil { self.shows(["ada", "bob", "eve"]) }, "back to everybody: \(headers)")
+
+        // Closing a pane hangs up on nobody, and asks nothing.
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(waitUntil { self.headers.count == 2 }, "\(headers)")
+        element("board.project.th-login1").click()
+        XCTAssertTrue(waitUntil { self.headers.count == 3 }, "opening the project brings it back: \(headers)")
+    }
+
+    func testAProjectIsRenamedWhereItIsListed() {
+        element("board.project.th-login1").rightClick()
+        app.menuItems["Rename…"].click()
+        // A system alert drops the identifiers of what is in it.
+        let field = app.sheets.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), dump())
+        field.click()
+        app.typeKey("a", modifierFlags: .command)
+        field.typeText("Quick login")
+        app.sheets.buttons["Rename"].firstMatch.click()
+        XCTAssertTrue(waitUntil { self.app.staticTexts["Quick login"].exists || self.element("board.project.th-login1").label.contains("Quick login") }, dump())
+    }
+
+    func testAMessageGoesToTheLeader() {
+        element("board.project.th-login1").click()
+        let box = app.textFields["composer.text"].firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 10), dump())
+        box.click()
+        box.typeText("Start with the cache")
+        // Something else on screen in between: what was typed is still there.
+        element("board.home").click()
+        element("board.project.th-login1").click()
+        XCTAssertTrue(waitUntil { box.value as? String == "Start with the cache" }, dump())
+        box.click()
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        XCTAssertTrue(waitUntil { self.says("to ada") && box.value as? String != "Start with the cache" }, dump())
+    }
+
+    func testZoomIsOneAgentOrTheTeam() {
+        element("board.project.th-login1").click()
+        XCTAssertTrue(waitUntil { self.headers.count == 3 }, "\(headers)")
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [.command, .shift])
+        XCTAssertTrue(waitUntil { self.shows(["ada"]) }, "\(headers)")
+        element("pane.only").click()
+        XCTAssertTrue(waitUntil { self.headers.count == 3 }, "\(headers)")
+    }
+
+    func testTheOverviewAndASessionTakeTurns() {
+        app.typeKey("0", modifierFlags: .command)
+        XCTAssertTrue(waitUntil { self.app.staticTexts["home.title"].exists }, dump())
+        element("board.agent.ivy").click()
+        XCTAssertTrue(waitUntil { self.app.staticTexts["pane.note"].exists }, "ivy has no terminal here; tree: \(dump())")
+        app.staticTexts["sidebar.title.fs-1b8e05bb"].click()
+        XCTAssertTrue(waitUntil { self.label("pane.header").contains("th-1b8e05") }, "the session is back: \(headers)")
+        XCTAssertTrue(app.textFields["steer.field"].exists)
+    }
+}

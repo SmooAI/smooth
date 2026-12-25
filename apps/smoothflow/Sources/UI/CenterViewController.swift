@@ -34,6 +34,19 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     private let steerField = NSTextField()
     private let steerHint = NSTextField(labelWithString: "")
     private let content = NSView()
+    /// The two rows that belong to a session, not to a project.
+    private var sessionRows: [NSView] = []
+
+    /// The overview or a new project over the whole center, in place of the tabs.
+    enum Page: String { case home, new }
+    private(set) var page: Page?
+    private let shownPage = BoardPage.Shown()
+    private lazy var pageView: NSView = {
+        let v = NSHostingView(rootView: BoardPage(shown: shownPage, store: app.board, actions: app.boardActions, form: NewProject()))
+        // The window decides how large it is, not the text in it.
+        v.sizingOptions = []
+        return v
+    }()
     /// What the focused session can use; disabled segments, never hidden ones.
     private(set) var gate = CenterTabGate.nothingFocused
 
@@ -84,8 +97,11 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         steer.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 8, right: 10)
         steerField.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        sessionRows = [top, steer]
         let column = NSStackView(views: [top, content, steer])
         column.orientation = .vertical
+        // The default leaves the content its own height once the other rows hide.
+        column.distribution = .fill
         column.spacing = 0
         column.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(column)
@@ -116,9 +132,10 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         didSet {
             // A menu chord or the inbox may ask for a tab this session can't
             // use; land on the terminal instead of an empty pane.
-            let allowed = gate.resolve(tab)
+            let allowed = activeTab?.board == nil ? gate.resolve(tab) : .terminal
             if allowed != tab { tab = allowed }
             tabs.selectedSegment = tab.rawValue
+            guard page == nil else { return }
             switch tab {
             case .terminal: show(surfaceArea)
             case .diff:
@@ -166,6 +183,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
 
     private func buildSurfaceArea() {
         surfaceArea.orientation = .vertical
+        surfaceArea.distribution = .fill
         surfaceArea.spacing = 0
         surfaceArea.alignment = .leading
         surfaceArea.addArrangedSubview(tabBar)
@@ -274,12 +292,15 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     private func renderTabs(redividing: Bool = false) {
         guard let t = activeTab else { return }
         var stage = TabLatency.Stages()
+        if t.board != nil, tab != .terminal { tab = .terminal }
         showActiveTree()
         treeView.apply(root: t.root, focused: t.focused, zoomed: t.zoomed, redividing: redividing)
         stage.mark("tree")
         for id in t.panes {
             let pane = treeView.pane(id)
-            if let url = t.browsers[id] {
+            if t.board != nil {
+                hostAgent(t.board?.agents[id], in: pane)
+            } else if let url = t.browsers[id] {
                 let tabId = t.id
                 pane.hostBrowser(url: url).onURLChange = { [weak self] in self?.browserNavigated(tab: tabId, pane: id, to: $0) }
             } else if let sid = t.sessions[id], app.store.sessions[sid] != nil {
@@ -293,6 +314,8 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         stage.mark("strip")
         refreshHeaders()
         stage.mark("headers")
+        app.keepTerminals(of: Set(surfaceTabs.flatMap { $0.board.map { Array($0.agents.values) } ?? [] }))
+        tellShown()
         if let sid = t.sessions[t.focused], app.store.focusedId != sid { app.store.focusedId = sid }
         stage.mark("focus")
         TabLatency.log.debug("renderTabs \(stage.summary, privacy: .public)")
@@ -322,6 +345,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         if !empty, let sid = app.store.focusedId { t.sessions[t.focused] = sid }
         surfaceTabs.append(t)
         activeTabIndex = surfaceTabs.count - 1
+        leavePage()
         renderTabs()
         focusShownTab()
     }
@@ -396,6 +420,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// ⌘⇧L: a browser pane in the focused pane if it is empty, else beside it,
     /// with the keyboard in its URL bar.
     func openBrowser() {
+        leaveBoard()
         if tab != .terminal { tab = .terminal }
         guard var t = activeTab else { return }
         t.openBrowser(url: "", busy: launching.contains(t.focused))
@@ -407,6 +432,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// beside the terminal. The keyboard stays in the terminal, which is where
     /// the click came from and where an agent may be waiting for an answer.
     func openLink(_ url: URL) {
+        leaveBoard()
         if tab != .terminal { tab = .terminal }
         guard var t = activeTab else { return }
         let origin = t.focused
@@ -433,8 +459,14 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// the focused pane's session, so this is the tab's name. Beeps on an
     /// empty pane.
     func renameTab() {
-        guard let t = activeTab, let s = focusedPaneSession else { NSSound.beep(); return }
         guard !renamer.isShown else { return }
+        if let board = activeTab?.board, page == nil, case .project = board.place {
+            renamer.show(current: board.title, over: tabBar.cell(at: activeTabIndex) ?? view) { [weak self] name in
+                if let name { Task { await self?.app.board.rename(board.place, to: name) } }
+            }
+            return
+        }
+        guard let t = activeTab, let s = focusedPaneSession else { NSSound.beep(); return }
         let anchor = tabBar.cell(at: activeTabIndex) ?? treeView.pane(t.focused).headerView
         renamer.show(current: s.tabTitle(home: app.store.home), over: anchor) { [weak self] name in
             self?.app.rename(s.id, to: name)
@@ -444,7 +476,14 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
 
     func closeTab(at index: Int? = nil) {
         let i = index ?? activeTabIndex
-        guard surfaceTabs.indices.contains(i), surfaceTabs.count > 1 else { return }
+        guard surfaceTabs.indices.contains(i) else { return }
+        if surfaceTabs.count == 1 {
+            // The last tab stays, but a project can leave it.
+            guard surfaceTabs[0].board != nil else { return }
+            surfaceTabs[0] = SurfaceTab(id: nextTabId, pane: PaneID.next())
+            nextTabId += 1
+            return renderTabs()
+        }
         surfaceTabs.remove(at: i)
         activeTabIndex = min(activeTabIndex >= i ? max(activeTabIndex - 1, 0) : activeTabIndex, surfaceTabs.count - 1)
         renderTabs()
@@ -452,7 +491,8 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     }
 
     func selectTab(_ i: Int) {
-        guard surfaceTabs.indices.contains(i), i != activeTabIndex else { return }
+        guard surfaceTabs.indices.contains(i), i != activeTabIndex || page != nil else { return }
+        leavePage()
         activeTabIndex = i
         renderTabs()
         focusShownTab()
@@ -465,7 +505,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     }
 
     func cycleTab(by delta: Int) {
-        guard surfaceTabs.count > 1 else { return }
+        guard surfaceTabs.count > 1 else { return selectTab(activeTabIndex) }
         let n = surfaceTabs.count
         selectTab(((activeTabIndex + delta) % n + n) % n)
     }
@@ -478,6 +518,12 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// (SMOODEV-4111). The pane model still starts the new pane on the old
     /// session (Client Spec §5); the controller swaps in the shell.
     func split(_ direction: SplitDirection) {
+        // The panes here are the project's agents; a shell gets a tab, in its folder.
+        if let place = activeTab?.board?.place {
+            if case let .project(root, _) = place { newShell(in: root) } else { newShell() }
+            return
+        }
+        guard page == nil else { return newShell() }
         guard var t = activeTab else { return }
         let source = focusedPaneSession
         let fresh = t.split(direction)
@@ -495,7 +541,9 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// running in the fleet) or end the session (it does not). See
     /// `PaneClose.decide`.
     func closeFocusedPane() {
+        guard page == nil else { return selectTab(activeTabIndex) }
         guard let t = activeTab else { return }
+        if t.board != nil { return closeAgentPane(t) }
         let scope = PaneCloseScope.of(panes: t.panes.count, tabs: surfaceTabs.count)
         let sid = t.sessions[t.focused]
         let session = sid.flatMap { app.store.sessions[$0] }
@@ -600,8 +648,14 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     }
 
     func toggleZoom() {
-        guard var t = activeTab else { return }
-        t.toggleZoom()
+        guard page == nil, var t = activeTab else { return }
+        if let board = t.board {
+            let next = board.only == nil && t.panes.count > 1 ? board.agents[t.focused] : nil
+            t.board?.only = next
+            t.sync(crew: crew(of: t))
+        } else {
+            t.toggleZoom()
+        }
         replaceActiveTab(t)
         focusActiveSurface()
     }
@@ -623,8 +677,9 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     }
 
     private var focusedSurface: TerminalSurfaceView? {
-        guard tab == .terminal, let t = activeTab, let sid = t.sessions[t.focused] else { return nil }
-        return app.surfaceIfLoaded(sid)
+        guard page == nil, tab == .terminal, let t = activeTab else { return nil }
+        if let name = t.focusedAgent { return app.agentSurfaceIfLoaded(name) }
+        return t.sessions[t.focused].flatMap(app.surfaceIfLoaded)
     }
 
     private func focusActiveSurface() {
@@ -632,13 +687,155 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
             browser.focusContent()
             return
         }
-        guard let t = activeTab, let sid = t.sessions[t.focused], let surface = app.surfaceIfLoaded(sid) else { return }
-        view.window?.makeFirstResponder(surface)
+        if let surface = focusedSurface { view.window?.makeFirstResponder(surface) }
+    }
+
+    // MARK: projects and their agents
+
+    /// The tab of `place`, with everybody on it or only one of them.
+    func open(_ place: BoardPlace, only name: String?) {
+        leavePage()
+        if let i = surfaceTabs.firstIndex(where: { $0.board?.place == place }) {
+            activeTabIndex = i
+        } else {
+            let t = SurfaceTab(id: nextTabId, place: place, title: title(of: place))
+            nextTabId += 1
+            // A tab with nothing in it yet gives way.
+            if let a = activeTab, a.board == nil, a.panes.count == 1, a.sessions.isEmpty, a.browsers.isEmpty, !launching.contains(a.focused) {
+                surfaceTabs[activeTabIndex] = t
+            } else {
+                surfaceTabs.append(t)
+                activeTabIndex = surfaceTabs.count - 1
+            }
+        }
+        guard var t = activeTab else { return }
+        t.show(only: name)
+        if app.board.board != nil { t.sync(crew: crew(of: t)) }
+        replaceActiveTab(t)
+        focusShownTab()
+    }
+
+    func show(page next: Page) {
+        page = next
+        shownPage.page = next
+        show(pageView)
+        tellShown()
+        view.window?.makeFirstResponder(pageView)
+    }
+
+    private func leavePage() {
+        guard page != nil else { return }
+        page = nil
+        shownPage.page = nil
+        tab = .terminal
+    }
+
+    /// Something that needs a tab of its own is coming.
+    private func leaveBoard() {
+        if page != nil || activeTab?.board != nil { newTab(empty: true) }
+    }
+
+    /// Who came, who left, who asks. Every project's tab keeps up, also the
+    /// ones out of sight.
+    func boardChanged() {
+        guard app.board.board != nil else { return }
+        let was = activeTab
+        for (i, old) in surfaceTabs.enumerated() where old.board != nil {
+            var t = old
+            t.board?.title = title(of: old.board!.place)
+            t.sync(crew: crew(of: t))
+            if t != old { surfaceTabs[i] = t }
+        }
+        guard let t = activeTab, t.board != nil else { return refreshStrip() }
+        renderTabs()
+        // The one that had the keyboard left.
+        if t.focusedAgent != was?.focusedAgent, page == nil { focusActiveSurface() }
+    }
+
+    private func crew(of t: SurfaceTab) -> [Agent] {
+        guard let board = app.board.board, let place = t.board?.place else { return [] }
+        if case let .agent(name) = place { return [board.agent(name)].compactMap { $0 } }
+        return board.projects.first { $0.place == place }?.crew ?? []
+    }
+
+    /// A project that is no longer on the board keeps its last name.
+    private func title(of place: BoardPlace) -> String {
+        if case let .agent(name) = place { return name }
+        return app.board.board?.projects.first { $0.place == place }?.title
+            ?? surfaceTabs.first { $0.board?.place == place }?.board?.title ?? "Project"
+    }
+
+    private func hostAgent(_ name: String?, in pane: SessionPane) {
+        guard let board = app.board.board else {
+            return pane.show(note: app.board.problem ?? "Loading…", header: "")
+        }
+        guard let name, let a = board.agent(name) else {
+            return pane.show(note: "Nobody is on it right now. A message in the panel on the right starts an agent.", header: "")
+        }
+        if a.hasTerminal {
+            pane.host(app.agentTerminal(name).surface, id: "agent:\(name)")
+        } else {
+            pane.show(note: "\(name) runs in a window of its own, so its terminal is there. You can write to it in the panel on the right.", header: name)
+        }
+        pane.onOnly = { [weak self] in
+            self?.paneActivated(for: name)
+            self?.toggleZoom()
+        }
+    }
+
+    private func paneActivated(for name: String) {
+        if let id = activeTab?.board?.agents.first(where: { $0.value == name })?.key { paneActivated(id) }
+    }
+
+    /// ⌘W on an agent's pane. The agent runs on, so there is nothing to ask.
+    private func closeAgentPane(_ old: SurfaceTab) {
+        var t = old
+        if t.board?.only != nil, t.panes.count > 1 { return toggleZoom() }
+        guard t.panes.count > 1, let name = t.focusedAgent else { return closeTab() }
+        t.board?.closed.insert(name)
+        t.sync(crew: crew(of: t))
+        replaceActiveTab(t)
+        focusActiveSurface()
+    }
+
+    /// Tell the sidebar and the rail what is on screen, and show the rows that
+    /// go with it.
+    private func tellShown() {
+        let board = activeTab?.board
+        for v in sessionRows { v.isHidden = page != nil || board != nil }
+        let shown: AppController.Shown
+        if let page {
+            shown = page == .home ? .home : .new
+        } else if let board {
+            if case let .agent(name) = board.subject { shown = .agent(name) } else { shown = .team(board.place) }
+        } else {
+            shown = .session
+        }
+        app.shownChanged(shown)
+    }
+
+    /// The person picked this session, so it comes on screen, whatever is there.
+    func reveal(session id: String) {
+        guard page != nil || activeTab?.board != nil else { return }
+        leavePage()
+        if activeTab?.board != nil {
+            if let i = surfaceTabs.firstIndex(where: { $0.sessions.values.contains(id) }) ?? surfaceTabs.lastIndex(where: { $0.board == nil }) {
+                activeTabIndex = i
+            } else {
+                surfaceTabs.append(SurfaceTab(id: nextTabId, pane: PaneID.next()))
+                nextTabId += 1
+                activeTabIndex = surfaceTabs.count - 1
+            }
+        }
+        guard var t = activeTab else { return }
+        _ = t.place(session: id)
+        replaceActiveTab(t)
+        focusShownTab()
     }
 
     /// The focused session goes into the focused pane of the active tab.
     func showSession(_ id: String) {
-        guard let s = app.store.sessions[id], var t = activeTab else { return }
+        guard let s = app.store.sessions[id], var t = activeTab, t.board == nil else { return }
         // Already on screen in this tab? `place` moves the focus there instead
         // of stacking the same session into a second pane.
         guard t.place(session: id) else { return }
@@ -654,6 +851,13 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
 
     func refreshHeaders() {
         guard let t = activeTab else { return }
+        if let board = t.board {
+            for (id, name) in board.agents {
+                guard let a = app.board.board?.agent(name) else { continue }
+                treeView.pane(id).setHeader(a, isOnly: t.panes.count > 1 ? board.only == name : nil)
+            }
+            return
+        }
         for id in t.panes {
             guard let sid = t.sessions[id], let s = app.store.sessions[sid] else { continue }
             treeView.pane(id).setHeader(s, kindLabel: app.store.displayName(forKind: s.kind))
@@ -699,6 +903,10 @@ final class SessionPane: NSView {
     private let dot = NSView()
     private var hosted: NSView?
     private(set) var browser: BrowserPaneView?
+    /// "Only this" or "Show all", on an agent's pane that has company.
+    var onOnly: (() -> Void)?
+    private let onlyButton = NSButton(title: "", target: nil, action: nil)
+    private let note = NSTextField(wrappingLabelWithString: "")
 
     init() {
         super.init(frame: .zero)
@@ -712,13 +920,30 @@ final class SessionPane: NSView {
         dot.layer?.cornerRadius = 4
         dot.translatesAutoresizingMaskIntoConstraints = false
         header.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(dot)
-        addSubview(header)
+        onlyButton.isBordered = false
+        onlyButton.font = .systemFont(ofSize: 11)
+        onlyButton.contentTintColor = Theme.teal
+        onlyButton.target = self
+        onlyButton.action = #selector(only)
+        onlyButton.isHidden = true
+        onlyButton.setAccessibilityIdentifier("pane.only")
+        onlyButton.translatesAutoresizingMaskIntoConstraints = false
+        note.textColor = Theme.muted
+        note.alignment = .center
+        note.isHidden = true
+        note.setAccessibilityIdentifier("pane.note")
+        note.translatesAutoresizingMaskIntoConstraints = false
+        header.lineBreakMode = .byTruncatingTail
+        header.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        [dot, header, onlyButton, note].forEach(addSubview)
         NSLayoutConstraint.activate([
             dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), dot.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 8),
             header.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 6), header.centerYAnchor.constraint(equalTo: dot.centerYAnchor),
-            header.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: onlyButton.leadingAnchor, constant: -8),
+            onlyButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10), onlyButton.centerYAnchor.constraint(equalTo: dot.centerYAnchor),
+            note.centerXAnchor.constraint(equalTo: centerXAnchor), note.centerYAnchor.constraint(equalTo: centerYAnchor),
+            note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -40), note.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
         ])
     }
 
@@ -730,6 +955,7 @@ final class SessionPane: NSView {
         // may have taken it since, so "already here" means its superview.
         guard sessionId != id || hosted !== view || view.superview !== self else { return }
         dropBrowser()
+        note.isHidden = true
         sessionId = id
         if let old = hosted, old !== view, old.superview === self { old.removeFromSuperview() }
         hosted = view
@@ -765,6 +991,24 @@ final class SessionPane: NSView {
         return view
     }
 
+    @objc private func only() { onOnly?() }
+
+    func setHeader(_ a: Agent, isOnly: Bool?) {
+        header.stringValue = "\(a.name) · \(a.harnessName) · \(a.doing)"
+        dot.layer?.backgroundColor = (a.needsYou ? Theme.amber : a.isWorking ? Theme.teal : Theme.faint).cgColor
+        onlyButton.isHidden = isOnly == nil
+        onlyButton.title = isOnly == true ? "Show all" : "Only this"
+    }
+
+    /// Words in place of a terminal.
+    func show(note text: String, header title: String) {
+        showEmpty()
+        header.stringValue = title
+        onlyButton.isHidden = true
+        note.stringValue = text
+        note.isHidden = false
+    }
+
     private func dropBrowser() {
         browser?.removeFromSuperview()
         browser = nil
@@ -773,7 +1017,7 @@ final class SessionPane: NSView {
     }
 
     func setHeader(_ s: Session, kindLabel: String) {
-        header.stringValue = "\(s.tabTitle) · \(kindLabel) · \(Theme.stateLabel(s))"
+        header.stringValue = [s.tabTitle, kindLabel, Theme.stateLabel(s), s.pearlId ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         dot.layer?.backgroundColor = NSColor(Theme.dot(for: s)).cgColor
     }
 
@@ -781,6 +1025,7 @@ final class SessionPane: NSView {
     /// an emptied pane waiting for you to pick a session.
     func showEmpty(launching: Bool = false) {
         dropBrowser()
+        note.isHidden = true
         header.stringValue = launching ? "starting shell…" : "empty · pick a session in the sidebar"
         dot.layer?.backgroundColor = Theme.faint.cgColor
         guard sessionId != nil || hosted != nil else { return }

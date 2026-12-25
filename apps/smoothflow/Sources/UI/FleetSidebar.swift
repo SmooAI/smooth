@@ -4,11 +4,14 @@ import SwiftUI
 struct FleetSidebar: View {
     @ObservedObject var store: FlowStore
     @ObservedObject var app: AppController
+    @State private var renaming: Renaming?
+    @State private var typed = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            List(selection: Binding(get: { store.focusedId }, set: { if let id = $0 { app.focus(id) } })) {
+            List(selection: Binding(get: { app.shown == .session ? store.focusedId : nil }, set: { if let id = $0 { app.focus(id) } })) {
+                BoardSidebar(store: app.board, app: app) { typed = $0.name; renaming = $0 }
                 ForEach(store.grouped, id: \.project) { group in
                     Section(group.project) {
                         ForEach(group.sessions) { s in
@@ -21,12 +24,19 @@ struct FleetSidebar: View {
             footer
         }
         .frame(minWidth: 220)
+        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { r in
+            TextField("Name", text: $typed).accessibilityIdentifier("sidebar.rename.field")
+            Button("Rename") { r.commit(TabRename.requested(typed)) }
+            Button("Cancel", role: .cancel) {}
+        } message: { r in
+            if let hint = r.hint { Text(hint) }
+        }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("FLEET · \(store.order.count) sessions").font(.caption).foregroundStyle(Color(Theme.muted)).accessibilityIdentifier("sidebar.header")
+                Text(store.order.isEmpty ? "FLEET" : "FLEET · \(counted(store.order.count, "session"))").font(.caption).foregroundStyle(Color(Theme.muted)).accessibilityIdentifier("sidebar.header")
                 Spacer()
                 if store.counts.needsYou > 0 {
                     Button { app.toggleInbox() } label: {
@@ -67,14 +77,14 @@ struct FleetSidebar: View {
         HStack(spacing: 8) {
             StateDot(session: s)
             VStack(alignment: .leading, spacing: 1) {
-                Text(s.label).lineLimit(1).accessibilityIdentifier("sidebar.title.\(s.id)")
+                Text(s.tabTitle(home: store.home)).lineLimit(1).help(s.title).accessibilityIdentifier("sidebar.title.\(s.id)")
                 HStack(spacing: 6) {
                     Text(Theme.stateLabel(s) + (s.state == .done && app.handoffs[s.id]?.pr?.number != nil ? " · PR #\(app.handoffs[s.id]!.pr!.number!)" : ""))
                         .font(.caption).foregroundStyle(s.needsYou ? Color(Theme.amber) : Color(Theme.muted))
                         .fixedSize()
                         .accessibilityIdentifier("sidebar.state.\(s.id)")
-                    if let branch = CenterTabGate.usableBranch(s.branch) {
-                        Text(branch).font(Theme.mono(.caption2)).foregroundStyle(Color(Theme.faint)).lineLimit(1).truncationMode(.middle)
+                    if !s.reference.isEmpty {
+                        Text(s.reference).font(Theme.mono(.caption2)).foregroundStyle(Color(Theme.faint)).lineLimit(1).truncationMode(.middle)
                             .accessibilityIdentifier("sidebar.branch.\(s.id)")
                     }
                 }
@@ -114,6 +124,10 @@ struct FleetSidebar: View {
         // Right-click was the only gesture that did nothing here.
         .contextMenu {
             Button("Open") { app.focus(s.id) }
+            Button("Rename…") {
+                typed = s.tabTitle(home: store.home)
+                renaming = Renaming(name: typed, hint: "Leave it empty for the automatic name.") { app.rename(s.id, to: $0) }
+            }.accessibilityIdentifier("sidebar.rename.\(s.id)")
             if s.isLive {
                 Button(s.remote == nil ? "Kill & Resume" : "Reconnect") { app.kill(s, resume: true) }
                 Button("Kill") { app.kill(s, resume: false) }
@@ -129,13 +143,12 @@ struct FleetSidebar: View {
     }
 
     private var footer: some View {
-        let c = store.counts
-        return VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Circle().fill(store.connection.isConnected ? Color(Theme.teal) : Color(.systemRed)).frame(width: 7, height: 7)
                 Text(connectionText).font(.caption).accessibilityIdentifier("sidebar.connection")
             }
-            Text("\(c.working) working · \(c.needsYou) need you · \(c.done) done · \(c.idle) idle").font(.caption2).foregroundStyle(Color(Theme.muted))
+            Running(store: store, board: app.board)
         }
         .padding(12)
     }
@@ -146,5 +159,27 @@ struct FleetSidebar: View {
         case .connecting: "connecting…"
         case .disconnected(let r): "disconnected" + (r.map { " · \($0)" } ?? "")
         }
+    }
+}
+
+/// What everything here is doing, sessions and the projects' agents together.
+struct Running: View {
+    @ObservedObject var store: FlowStore
+    @ObservedObject var board: BoardStore
+
+    var body: some View {
+        Text(Self.words(store.counts, agents: board.board?.agents ?? []))
+            .font(.caption2).foregroundStyle(Color(Theme.muted)).accessibilityIdentifier("sidebar.running")
+    }
+
+    /// Only agents `th` runs in the background: the others may be a session
+    /// that is counted already.
+    static func words(_ c: (working: Int, needsYou: Int, done: Int, idle: Int), agents: [Agent]) -> String {
+        let own = agents.filter { $0.isLive && $0.hasTerminal }
+        let asking = own.filter(\.needsYou).count
+        let working = own.filter { $0.isWorking && !$0.needsYou }.count
+        let all = [(c.needsYou + asking, "need you"), (c.working + working, "working"), (c.idle + own.count - asking - working, "idle"), (c.done, "done")]
+        let said = all.filter { $0.0 > 0 }.map { n, what in "\(n) \(n == 1 && what == "need you" ? "needs you" : what)" }
+        return said.isEmpty ? "Nothing running" : said.joined(separator: " · ")
     }
 }

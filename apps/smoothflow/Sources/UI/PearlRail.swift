@@ -22,8 +22,8 @@ struct PearlRail: View {
     private func content(_ s: Session, _ h: Handoff?) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("PEARL · \(s.pearlId ?? "none")").font(.caption).foregroundStyle(Color(Theme.muted))
-                Text(h?.pearl?.title ?? s.title).font(.headline)
+                Text(s.titlePinned ? s.tabTitle : (h?.pearl?.title).map(WorkName.of) ?? s.tabTitle).font(.headline)
+                Text(s.pearlId.map { "Pearl \($0)" } ?? "No pearl").font(.caption).foregroundStyle(Color(Theme.muted)).textSelection(.enabled)
                 HStack(spacing: 6) {
                     if let st = h?.pearl?.status { chip(st) }
                     if let p = h?.pearl?.priority { chip("P\(p)") }

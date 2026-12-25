@@ -160,6 +160,116 @@ const handoff = (s) => ({
     pr: s.state === 'done' ? { number: 2901, url: 'https://github.com/SmooAI/smooai/pull/2901', ci: 'green' } : null,
 });
 
+// ---------- projects (GET /api/board, one card, the terminals) ----------
+const agent = (name, o = {}) => ({
+    name,
+    harness: 'claude',
+    is_live: true,
+    is_working: true,
+    needs_you: false,
+    question: null,
+    ago: '2m',
+    summary: '',
+    has_terminal: true,
+    ...o,
+});
+const crew = [agent('ada', { summary: 'Planning the login' }), agent('bob', { harness: 'codex', needs_you: true, question: 'Redis or memory?' }), agent('eve')];
+const cardOf = (id, o) => ({
+    id,
+    kind: 'pearl',
+    lane: 'working',
+    title: id,
+    who: null,
+    project: null,
+    helpers: [],
+    waits_for: [],
+    ago: '2m',
+    done: 0,
+    total: 0,
+    ...o,
+});
+let projectTitle = 'SMOODEV-1: Faster login';
+const messages = [
+    {
+        id: 'm1',
+        peer: 'ada',
+        is_mine: false,
+        body: 'I split it in **two** tasks:\n\n1. cache the keys\n2. `measure` it',
+        at: '10:02',
+        time: '2026-12-24T10:02:00Z',
+    },
+];
+/** What one project, task or agent tells about itself. */
+const story = (id) => ({
+    id,
+    about: id === 'th-login1' ? 'Logging in takes under a second.' : '',
+    log: [{ time: '2026-12-24T10:00:00Z', at: '10:00', text: `opened ${id}` }],
+    tasks: id === 'th-login1' ? [{ id: 'th-cache1', title: 'Cache the keys', is_done: false }] : [],
+    docs: [{ name: 'plan', by: 'ada', content: '# Plan\n\nKeys first.' }],
+    messages,
+    changes: [{ branch: 'th-login1-cache', files: [{ path: 'src/login.rs', added: 12, removed: 3 }] }],
+    team: null,
+    seats: {},
+});
+const teams = {
+    models: { claude: [{ id: 'claude-opus-5-6', efforts: ['low', 'high'] }], codex: [{ id: 'gpt-6.3-astra', efforts: ['low', 'high'] }] },
+    templates: [
+        {
+            name: 'solo',
+            title: 'One agent',
+            about: 'Plans and builds on its own.',
+            why: '',
+            is_mine: false,
+            missing: [],
+            team: { lead: { role: 'lead', on: 'claude', model: 'claude-opus-5-6', effort: null, job: '' }, helpers: [] },
+        },
+    ],
+};
+function board() {
+    const [ada, bob, eve] = crew;
+    const root = `${HOME}/dev/smooai/smooth`;
+    return {
+        me: 'me',
+        harnesses: ['claude', 'codex'],
+        agents: [...crew, agent('ivy', { is_working: false, has_terminal: false })],
+        repos: [
+            {
+                root,
+                project: 'smooth',
+                more: {},
+                cards: [
+                    cardOf('th-login1', { kind: 'project', title: projectTitle, who: ada, helpers: ['eve'].filter(() => eve.is_live), total: 1 }),
+                    cardOf('th-cache1', { title: 'Cache the keys', who: bob, project: 'th-login1', lane: 'needs-you' }),
+                ],
+            },
+        ],
+    };
+}
+
+/** An agent's terminal: raw bytes both ways, no flow frames. */
+function terminal(socket, name) {
+    const say = (text) => {
+        const b = Buffer.from(text);
+        if (!socket.destroyed) socket.write(Buffer.concat([Buffer.from([0x82, b.length]), b]));
+    };
+    say(`terminal of ${name}\r\n`);
+    let buf = Buffer.alloc(0);
+    socket.on('data', (d) => {
+        buf = Buffer.concat([buf, d]);
+        // Only what a person types and a resize come here: short, masked frames.
+        while (buf.length >= 6 && buf.length >= 6 + (buf[1] & 0x7f)) {
+            const n = buf[1] & 0x7f;
+            const mask = buf.subarray(2, 6);
+            const said = Buffer.from(buf.subarray(6, 6 + n).map((x, i) => x ^ mask[i % 4]));
+            const op = buf[0] & 0x0f;
+            buf = buf.subarray(6 + n);
+            if (op === 8) return socket.end();
+            if (op === 2) say(said.toString());
+        }
+    });
+    socket.on('error', () => {});
+}
+
 // ---------- websocket plumbing ----------
 const clients = new Set(); // { socket, attached: Set<id>, seq: Map }
 
@@ -533,6 +643,22 @@ const server = http.createServer((req, res) => {
         res.end(JSON.stringify(body));
     };
     let m;
+    if (url.pathname === '/api/board') return json(200, board());
+    if (url.pathname === '/api/board/card') return json(200, story(url.searchParams.get('id')));
+    if (url.pathname === '/api/board/teams') return json(200, teams);
+    if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/board\/(rename|send|start|create|team|template)$/))) {
+        let raw = '';
+        req.on('data', (chunk) => (raw += chunk));
+        req.on('end', () => {
+            const b = JSON.parse(raw);
+            if (m[1] === 'rename') projectTitle = `SMOODEV-1: ${b.name}`;
+            if (m[1] === 'send')
+                messages.push({ id: `m${messages.length + 1}`, peer: b.to, is_mine: true, body: b.body, at: 'now', time: new Date().toISOString() });
+            if (m[1] === 'create') projectTitle = b.title;
+            json(200, m[1] === 'create' ? { id: 'th-login1', root: board().repos[0].root } : { note: `${m[1]}: done` });
+        });
+        return;
+    }
     if (req.method === 'GET' && url.pathname === '/api/flow/sessions') return json(200, { sessions: [...sessions.values()] });
     if (req.method === 'GET' && (m = url.pathname.match(/^\/api\/flow\/sessions\/([^/]+)\/handoff$/))) {
         const s = sessions.get(m[1]);
@@ -627,7 +753,9 @@ const server = http.createServer((req, res) => {
 });
 
 server.on('upgrade', (req, socket) => {
-    if (new URL(req.url, 'http://x').pathname !== '/api/flow/ws') {
+    const url = new URL(req.url, 'http://x');
+    const isTerminal = url.pathname === '/api/board/terminal';
+    if (!isTerminal && url.pathname !== '/api/flow/ws') {
         socket.destroy();
         return;
     }
@@ -636,6 +764,7 @@ server.on('upgrade', (req, socket) => {
         .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
         .digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    if (isTerminal) return terminal(socket, url.searchParams.get('agent'));
     const c = { socket, attached: new Set(), seq: new Map(), buf: null };
     clients.add(c);
     socket.on('data', (d) => parseFrames(c, d));

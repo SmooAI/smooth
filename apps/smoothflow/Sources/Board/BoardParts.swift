@@ -1,0 +1,287 @@
+import SwiftUI
+
+// What the overview, a project and an agent are drawn with.
+
+/// Shape says it too, for people who can't tell the colours apart.
+struct StateGlyph: View {
+    enum State: Int { case ask, on, quiet, done }
+    let state: State
+    init(_ state: State) { self.state = state }
+    init(_ who: Agent?) { state = who.map { !$0.isLive ? .quiet : $0.needsYou ? .ask : .on } ?? .quiet }
+
+    var body: some View {
+        Text(["◆", "●", "○", "✓"][state.rawValue])
+            .font(.system(size: 10))
+            .foregroundStyle(Color(state == .ask ? Theme.amber : state == .on ? Theme.teal : Theme.faint))
+            .frame(width: 12)
+            .accessibilityHidden(true)
+    }
+}
+
+/// How the panels act: through the store, with the answer shown above them.
+@MainActor
+@Observable
+final class BoardActions {
+    struct Notice: Equatable { var text: String; var isBad: Bool }
+    private(set) var notice: Notice?
+    @ObservationIgnored let store: BoardStore
+    /// Bring a project or an agent on screen.
+    @ObservationIgnored let open: (BoardPlace) -> Void
+    @ObservationIgnored let showNew: () -> Void
+    @ObservationIgnored private var fading: Task<Void, Never>?
+
+    init(store: BoardStore, open: @escaping (BoardPlace) -> Void, showNew: @escaping () -> Void) {
+        self.store = store
+        self.open = open
+        self.showNew = showNew
+    }
+
+    /// The answer, or nil when it didn't work; the notice says why.
+    @discardableResult
+    func act(_ what: String, _ body: some Encodable, then reread: [Stories.Key?] = []) async -> BoardStore.Answer? {
+        let result = await store.act(what, body)
+        for key in reread { if let key { await store.read(key) } }
+        switch result {
+        case let .success(a):
+            tell(a.note.map { Notice(text: $0, isBad: false) })
+            return a
+        case let .failure(said):
+            tell(Notice(text: said.text, isBad: true))
+            return nil
+        }
+    }
+
+    /// Good news goes away by itself.
+    func tell(_ next: Notice?) {
+        fading?.cancel()
+        notice = next
+        guard let next, !next.isBad else { return }
+        fading = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { self?.notice = nil }
+        }
+    }
+}
+
+/// What came of the last thing you did, over the page so that nothing moves.
+struct NoticeBar: View {
+    let actions: BoardActions
+
+    var body: some View {
+        if let n = actions.notice {
+            HStack(alignment: .firstTextBaseline) {
+                Text(n.text.prefix(1).uppercased() + n.text.dropFirst()).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                Spacer(minLength: 8)
+                Button { actions.tell(nil) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).accessibilityLabel("Close this message")
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(n.isBad ? Color.red.opacity(0.2) : .clear)
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+            .padding(8)
+            .accessibilityIdentifier("panel.notice")
+        }
+    }
+}
+
+struct PrimaryButton: View {
+    let title: String
+    var isEnabled = true
+    var action: () -> Void
+
+    var body: some View {
+        Button(title, action: action).buttonStyle(.borderedProminent).tint(Color(Theme.coral)).disabled(!isEnabled)
+    }
+}
+
+/// A box to write in. Return sends, ⇧Return makes a line; a half-written text
+/// is still there after looking at something else.
+struct WritingField: View {
+    let hint: String
+    @Binding var text: String
+    var lines: ClosedRange<Int> = 1 ... 8
+    let send: () -> Void
+
+    var body: some View {
+        TextField(hint, text: $text, axis: .vertical)
+            .textFieldStyle(.plain)
+            .lineLimit(lines)
+            .padding(8)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(.quaternary))
+            .onSubmit(send)
+            .onKeyPress(keys: [.return]) { press in
+                guard press.modifiers.contains(.shift) else { return .ignored }
+                NSApp.sendAction(#selector(NSTextView.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
+                return .handled
+            }
+    }
+}
+
+extension BoardStore {
+    /// Something being written, kept under `id`.
+    func draft(_ id: String) -> Binding<String> {
+        Binding { self.stories.drafts[id] ?? "" } set: { self.stories.drafts[id] = $0.isEmpty ? nil : $0 }
+    }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// What an agent asks, and a place to answer it.
+struct QuestionCard: View {
+    let ask: Job
+    let actions: BoardActions
+    /// In the overview: say which project, and offer to open it.
+    var isListed = false
+    var reread: [Stories.Key?] = []
+    @State private var isBusy = false
+
+    var body: some View {
+        let who = ask.who
+        let draft = actions.store.draft("answer:\(who.name)")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                StateGlyph(.ask)
+                Text((isListed ? (ask.project ?? ask.card).map { WorkName.of($0.title) + " · " } ?? "" : "") + "\(who.name) asks")
+                    .font(.caption.bold()).foregroundStyle(Color(Theme.amber))
+            }
+            if let question = who.question {
+                Prose(question)
+                WritingField(hint: "Your answer", text: draft) { answer(draft) }.accessibilityIdentifier("question.answer.\(who.name)")
+                HStack {
+                    PrimaryButton(title: isBusy ? "Sending…" : "Answer", isEnabled: !isBusy && !draft.wrappedValue.trimmed.isEmpty) { answer(draft) }
+                    if isListed { openButton }
+                }
+            } else {
+                Text(who.hasTerminal ? "It wants your permission to do something. Its terminal shows what."
+                    : "It wants your permission to do something. It runs in a window of its own; look there.")
+                if isListed { openButton }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(Theme.amber).opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(Theme.amber).opacity(0.5)))
+    }
+
+    private var openButton: some View { Button("Open \(ask.who.name)") { actions.open(.agent(ask.who.name)) } }
+
+    private func answer(_ draft: Binding<String>) {
+        let said = draft.wrappedValue.trimmed
+        guard !said.isEmpty, !isBusy, let root = ask.root ?? actions.store.board?.repos.first?.root else { return }
+        isBusy = true
+        Task {
+            let body = BoardStore.SendBody(root: root, to: ask.who.name, body: said, about: ask.about?.id)
+            if await actions.act("send", body, then: reread) != nil { draft.wrappedValue = "" }
+            isBusy = false
+        }
+    }
+}
+
+/// The box to write in. With nobody running it starts an agent instead.
+struct Composer: View {
+    let crew: [Agent]
+    let actions: BoardActions
+    /// What the text belongs to.
+    let draftId: String
+    var start = "What should it do?"
+    /// The leader chosen for this project, offered first.
+    var own: String?
+    var send: ((_ to: String, _ said: String) async -> Bool)?
+    var begin: ((_ said: String, _ on: String?) async -> Bool)?
+    @State private var to = ""
+    @State private var on = ""
+    @State private var isBusy = false
+
+    var body: some View {
+        let target = crew.first { $0.name == to } ?? crew.first
+        let draft = actions.store.draft(draftId)
+        VStack(alignment: .leading, spacing: 8) {
+            WritingField(hint: target.map { "Message \($0.name)" } ?? start, text: draft, lines: 2 ... 10) { go(target, draft) }
+                .accessibilityIdentifier("composer.text")
+            HStack {
+                if crew.count > 1 {
+                    Picker("To", selection: Binding { target?.name ?? "" } set: { to = $0 }) { ForEach(crew) { Text($0.name).tag($0.name) } }.fixedSize()
+                } else if target == nil {
+                    let harnesses = actions.store.board?.harnesses ?? []
+                    Picker("On", selection: Binding { on.isEmpty && own == nil ? harnesses.first ?? "" : on } set: { on = $0 }) {
+                        if let own { Text(own).tag("") }
+                        ForEach(harnesses, id: \.self) { Text(harnessTitle($0)).tag($0) }
+                    }.fixedSize()
+                }
+                Spacer()
+                PrimaryButton(title: target == nil ? (isBusy ? "Starting…" : "Start an agent") : isBusy ? "Sending…" : "Send",
+                              isEnabled: !isBusy && !draft.wrappedValue.trimmed.isEmpty) { go(target, draft) }
+                    .accessibilityIdentifier("composer.send")
+            }
+            .controlSize(.small)
+        }
+    }
+
+    private func go(_ target: Agent?, _ draft: Binding<String>) {
+        let said = draft.wrappedValue.trimmed
+        guard !said.isEmpty, !isBusy else { return }
+        isBusy = true
+        Task {
+            let picked = on.isEmpty && own == nil ? actions.store.board?.harnesses.first : on.isEmpty ? nil : on
+            let isDone = if let target { await send?(target.name, said) ?? false } else { await begin?(said, picked) ?? false }
+            if isDone { draft.wrappedValue = "" }
+            isBusy = false
+        }
+    }
+}
+
+/// What was said and what happened. Follows the end unless the person scrolled up.
+struct StoryLog<Tail: View>: View {
+    let about: String
+    let lines: [Story.Line]?
+    @ViewBuilder var tail: Tail
+
+    private static var end: String { "end" }
+
+    var body: some View {
+        ScrollViewReader { reader in
+            log
+                // The anchor holds the bottom only until something longer arrives.
+                .onChange(of: lines?.last?.id) { withAnimation(.easeOut(duration: 0.15)) { reader.scrollTo(Self.end, anchor: .bottom) } }
+        }
+    }
+
+    private var log: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if lines == nil { Text("Reading…").foregroundStyle(.secondary) }
+                if !about.trimmed.isEmpty { bubble(isMine: false) { Prose(about) } }
+                ForEach(lines ?? []) { l in
+                    if let said = l.said {
+                        bubble(isMine: said.isMine) {
+                            Text("\(said.isMine ? "to \(said.by)" : said.by) · \(l.at)").font(.caption).foregroundStyle(.secondary)
+                            Prose(l.text)
+                        }
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(l.at).font(.caption).monospacedDigit().foregroundStyle(.tertiary)
+                            Prose(l.text).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                tail
+                Color.clear.frame(height: 1).id(Self.end)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .defaultScrollAnchor(.bottom)
+    }
+
+    private func bubble(isMine: Bool, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 4, content: content)
+            .padding(10)
+            .background(isMine ? Color(Theme.coral).opacity(0.12) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+            .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
+            .padding(isMine ? .leading : .trailing, 24)
+    }
+}

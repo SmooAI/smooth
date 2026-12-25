@@ -13,6 +13,7 @@ use anyhow::{Context as _, Result};
 use chrono::{DateTime, Duration, Local, Utc};
 use clap::Args;
 use serde::Serialize;
+use smooth_flow_client::title::split_reference;
 use smooth_pearls::team_store::one_line;
 use smooth_pearls::{AgentStatus, MailAgent, MailStore, Pearl, PearlQuery, PearlStatus, PearlStore, PearlType};
 
@@ -75,6 +76,9 @@ enum Api {
         #[arg(long)]
         team: Option<String>,
     },
+    /// Give a project or task another name
+    #[command(hide = true)]
+    Rename { id: String, name: String },
     /// Choose who works on a project
     #[command(hide = true)]
     Team { id: String, team: String },
@@ -406,7 +410,7 @@ fn who(name: &str, live: &HashMap<&str, &Entry>, asking: &Asking) -> Who {
             question: asking.get(name).cloned().flatten(),
             ago: e.ago.clone(),
             summary: e.summary.clone(),
-            has_terminal: !e.is_closed && e.session.as_deref().is_some_and(|s| crate::agent_session::terminal_name(s).is_some()),
+            has_terminal: !e.is_closed && e.has_terminal,
         },
     )
 }
@@ -787,6 +791,29 @@ fn people<'a>(board: &'a Board, id: &str) -> HashSet<&'a str> {
         .collect()
 }
 
+/// Rename a pearl to what someone typed, which starts with the work. The issue
+/// key its title starts with stays: Jira sync finds the ticket by it, and would
+/// open a second one without.
+fn rename(pearls: &PearlStore, id: &str, name: &str) -> Result<String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        anyhow::bail!("a project needs a name");
+    }
+    let Some(p) = pearls.get(id)? else { anyhow::bail!("no pearl {id} here") };
+    let title = match split_reference(&name) {
+        ("", _) => format!("{}{name}", split_reference(&p.title).0),
+        _ => name.clone(),
+    };
+    pearls.update(
+        &p.id,
+        &smooth_pearls::PearlUpdate {
+            title: Some(title),
+            ..Default::default()
+        },
+    )?;
+    Ok(name)
+}
+
 async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
     if let Api::Terminal { agent } = &what {
         return crate::agent_session::show_terminal(agent).await;
@@ -794,7 +821,7 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
     // What is sent here is delivered as the person's own words.
     if matches!(
         what,
-        Api::Send { .. } | Api::Start { .. } | Api::Team { .. } | Api::Template { .. } | Api::Create { team: Some(_), .. }
+        Api::Send { .. } | Api::Start { .. } | Api::Rename { .. } | Api::Team { .. } | Api::Template { .. } | Api::Create { team: Some(_), .. }
     ) && crate::mail::current_session_id().is_some()
     {
         anyhow::bail!("this speaks for your user. To write to an agent yourself: th msg send <name> \"…\"");
@@ -912,6 +939,7 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             }
             serde_json::json!({ "id": p.id, "root": pearls.project() }).to_string()
         }
+        Api::Rename { id, name } => note(format!("renamed it to {}", rename(&pearls()?, &id, &name)?)),
         Api::Team { id, team } => {
             let pearls = pearls()?;
             let project = pearls.project_of(&id)?;
@@ -1027,6 +1055,21 @@ mod tests {
 
     fn lane(b: &Board, id: &str) -> Lane {
         b.cards.iter().find(|c| c.id == id).unwrap().lane
+    }
+
+    #[test]
+    fn a_new_name_keeps_the_issue_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pearls = PearlStore::open_with_db(&tmp.path().join("pearls.db"), tmp.path()).unwrap();
+        let id = pearl(&pearls, "SMOODEV-1: Faster login", PearlStatus::Open);
+        let title = || pearls.get(&id).unwrap().unwrap().title;
+        assert_eq!(rename(&pearls, &id, "  Quick\n login ").unwrap(), "Quick login");
+        assert_eq!(title(), "SMOODEV-1: Quick login");
+        rename(&pearls, &id, "SMOODEV-2: Login").unwrap();
+        assert_eq!(title(), "SMOODEV-2: Login", "a key someone typed is the one they want");
+        assert!(rename(&pearls, &id, "  ").is_err());
+        assert!(rename(&pearls, "th-000000", "x").is_err());
+        assert_eq!(title(), "SMOODEV-2: Login");
     }
 
     #[test]

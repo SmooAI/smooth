@@ -97,8 +97,8 @@ final class SessionCloseTests: XCTestCase {
         XCTAssertNil(SessionClose.decide(session: session { $0.branch = nil }, handoff: handoff(branch: nil)).branchLabel)
     }
 
-    func testTitleUsesThePearlPrefixedLabel() {
-        XCTAssertEqual(SessionClose.decide(session: session(), handoff: nil).title, "Close th-abc123 e2e flake")
+    func testTitleSaysWhatTheWorkIs() {
+        XCTAssertEqual(SessionClose.decide(session: session(), handoff: nil).title, "Close e2e flake")
     }
 
     func testHasOwnWorktree() {

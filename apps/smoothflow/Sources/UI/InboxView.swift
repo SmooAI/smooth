@@ -30,7 +30,7 @@ struct InboxView: View {
                     ForEach(store.working) { s in
                         HStack {
                             StateDot(session: s)
-                            Text(s.label).font(.caption)
+                            Text(s.tabTitle).font(.caption)
                             Spacer()
                             Text(Theme.relative(s.updatedAt)).font(.caption2).foregroundStyle(Color(Theme.faint))
                         }
@@ -112,7 +112,7 @@ struct InboxView: View {
     private func finishedCard(_ s: Session) -> some View {
         let h = app.handoffs[s.id]
         return card(accent: Theme.ink, id: "inbox.finished.\(s.id)") {
-            title(s.label, s)
+            title(s.tabTitle, s)
             if let pr = h?.pr, let n = pr.number { Text("PR #\(n)" + (pr.ci.map { " · CI \($0)" } ?? "")).font(.caption) }
             if let dirty = h?.handoff?.dirty, !dirty.isEmpty { Text("\(dirty.count) dirty files").font(.caption) }
             if s.state == .dead { Text("died · exit \(s.exitCode.map(String.init) ?? "?")").font(.caption).foregroundStyle(.red) }
@@ -158,7 +158,7 @@ struct InboxView: View {
         HStack {
             Text(t).font(.headline)
             Spacer()
-            Text("\(s.pearlId ?? s.title) · \(Theme.relative(s.updatedAt))").font(.caption).foregroundStyle(Color(Theme.muted))
+            Text("\(s.pearlId ?? s.projectName) · \(Theme.relative(s.updatedAt))").font(.caption).foregroundStyle(Color(Theme.muted))
         }
     }
 
@@ -265,7 +265,7 @@ struct CloseRefusedSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Not closed · \(session.label)").font(.headline)
+            Text("Not closed · \(session.tabTitle)").font(.headline)
             Text(refusal.message).font(Theme.mono(.caption)).textSelection(.enabled)
                 .accessibilityIdentifier("session.close.refusal")
             Text("Nothing was touched. Force removes the worktree and its branch anyway — the uncommitted work goes with it.")

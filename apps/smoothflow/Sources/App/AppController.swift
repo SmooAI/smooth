@@ -22,6 +22,9 @@ struct CloseRefusal: Equatable {
 @MainActor
 final class AppController: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     let store = FlowStore()
+    /// Projects and the agents `th` runs on them.
+    let board = BoardStore()
+    private(set) lazy var boardActions = BoardActions(store: board, open: { [weak self] in self?.open($0) }, showNew: { [weak self] in self?.showBoard(.new) })
     let daemon = DaemonManager()
     /// The live keyboard map (Settings ▸ Keyboard + ~/.smooth/smoothflow/keybindings.toml).
     let keymap = KeymapStore()
@@ -54,6 +57,17 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     var notifySettings = NotifySettings.load()
 
     private(set) var surfaces: [String: TerminalSurfaceView] = [:]
+    /// One connection per agent on screen, however many tabs come and go.
+    private var agentTerminals: [String: AgentTerminal] = [:]
+    /// What the window shows; the center says so when it changes.
+    @Published private(set) var shown: Shown = .session
+
+    enum Shown: Equatable {
+        case home, new
+        case team(BoardPlace)
+        case agent(String)
+        case session
+    }
     /// nil until `start()` (an inert test host never creates it).
     private(set) var mainWindow: MainWindowController!
     private var inboxWindow: InboxWindowController?
@@ -100,7 +114,8 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         client.onEffects = { [weak self] effects in self?.handle(effects) }
         store.$focusedId.removeDuplicates().sink { [weak self] id in
             guard let self, let id else { return }
-            self.mainWindow.center.showSession(id)
+            // The fleet picks a session by itself; it must not cover a project.
+            if self.shown == .session { self.mainWindow.center.showSession(id) }
             self.mainWindow.center.refreshHeaders()
             self.prewarmNextShell()
             // The packet's HEAD/branch decide Diff and PR for this session (th-68d10a).
@@ -117,7 +132,15 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         }.store(in: &subscriptions)
         daemon.onRestart = { [weak self] ep in self?.client.connect(to: ep) }
 
+        board.address = { [weak self] in self?.client.address }
+        // @Published fires on willSet, as above.
+        board.$board.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.mainWindow.center.boardChanged()
+            self?.updateBadge()
+        }.store(in: &subscriptions)
+
         connect()
+        board.start { [weak self] in self?.mainWindow.window?.occlusionState.contains(.visible) == true }
 
         if !UserDefaults.standard.bool(forKey: Self.onboardedKey) {
             UserDefaults.standard.set(true, forKey: Self.onboardedKey)
@@ -154,6 +177,8 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         guard started, !didShutdown else { return }
         didShutdown = true
         mainWindow?.center.saveLayout()
+        board.stop()
+        keepTerminals(of: [])
         client.disconnect()
         daemon.stop()
         if UserDefaults.standard.object(forKey: "tmuxOwnedByApp") as? Bool ?? true { daemon.stopTmuxServer() }
@@ -175,7 +200,7 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
                 if let n = AttentionNotifier.notification(for: s, settings: notifySettings) {
                     AttentionNotifier.post(n, requestId: s.attention?.requestId, sound: notifySettings.sound)
                 }
-                NSApp.dockTile.badgeLabel = store.counts.needsYou > 0 ? String(store.counts.needsYou) : nil
+                updateBadge()
             case let .finished(s):
                 if let n = AttentionNotifier.notification(for: s, settings: notifySettings) {
                     AttentionNotifier.post(n, requestId: nil, sound: notifySettings.sound)
@@ -186,6 +211,7 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
             case .connected:
                 reattachSurfaces()
                 prewarmNextShell()
+                Task { await board.refresh() }
             case let .relaunched(id):
                 if let v = surfaces[id] { client.send(.attach(id: id, cols: v.gridSize.cols, rows: v.gridSize.rows)) }
             case let .handoff(id, h):
@@ -208,7 +234,13 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
                 }
             }
         }
-        NSApp.dockTile.badgeLabel = store.counts.needsYou > 0 ? String(store.counts.needsYou) : nil
+        updateBadge()
+    }
+
+    /// Some sessions are on the board as well, so the counts are not added up.
+    private func updateBadge() {
+        let waiting = max(store.counts.needsYou, board.board?.agents.filter(\.needsYou).count ?? 0)
+        NSApp.dockTile.badgeLabel = waiting > 0 ? String(waiting) : nil
     }
 
     /// A close that succeeded ends in `flow.session.removed` (no effect of its
@@ -285,11 +317,52 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         }
     }
 
+    // MARK: projects and their agents
+
+    /// Everybody on a project, or one agent when that is what `place` names.
+    func open(_ place: BoardPlace) {
+        if case let .agent(name) = place { return open(agent: name) }
+        mainWindow.center.open(place, only: nil)
+    }
+
+    /// One agent, with the whole tab to itself.
+    func open(agent name: String) {
+        let home = board.board?.home(of: name) ?? .agent(name)
+        mainWindow.center.open(home, only: home == .agent(name) ? nil : name)
+    }
+
+    func showBoard(_ page: CenterViewController.Page) { mainWindow.center.show(page: page) }
+
+    /// The center moved to something else, or the daemon did.
+    func shownChanged(_ next: Shown) {
+        if shown != next { shown = next }
+        mainWindow?.showBeside(next)
+    }
+
+    func agentTerminal(_ name: String) -> AgentTerminal {
+        if let t = agentTerminals[name] { return t }
+        let t = AgentTerminal(name: name, address: { [weak self] in self?.client.address }, isRunning: { [weak self] in self?.board.board?.agent(name) != nil })
+        t.surface.performLink = { [weak self] in self?.performLink($0) }
+        agentTerminals[name] = t
+        return t
+    }
+
+    func agentSurfaceIfLoaded(_ name: String) -> TerminalSurfaceView? { agentTerminals[name]?.surface }
+
+    /// Hang up on everybody no tab shows any more. They keep running.
+    func keepTerminals(of names: Set<String>) {
+        for (name, t) in agentTerminals where !names.contains(name) {
+            t.close()
+            agentTerminals[name] = nil
+        }
+    }
+
     // MARK: actions (all flow frames)
 
     func focus(_ id: String) {
         guard store.sessions[id] != nil else { return }
         store.focusedId = id
+        mainWindow.center.reveal(session: id)
         markRead(id)
         NSApp.activate(ignoringOtherApps: true)
         mainWindow.window?.makeKeyAndOrderFront(nil)

@@ -141,17 +141,19 @@ export const samePlace = (a: Team, b: Team) => (a.dir ?? '') === (b.dir ?? '') &
 const plainSeat = (s: Seat) => [s.role, s.on, s.model, s.effort, s.job];
 
 /** What is on screen; kept in the address so a reload or a link comes back to it. */
-export type Place = { at: 'home' } | { at: 'card'; root: string; id: string } | { at: 'agent'; name: string };
+export type Place = { at: 'home' } | { at: 'new' } | { at: 'card'; root: string; id: string } | { at: 'agent'; name: string };
 
 export function placeFrom(hash: string): Place {
     const p = new URLSearchParams(hash.replace(/^#/, ''));
     const [root, id, name] = [p.get('repo'), p.get('card'), p.get('agent')];
     if (root && id) return { at: 'card', root, id };
-    return name ? { at: 'agent', name } : { at: 'home' };
+    if (name) return { at: 'agent', name };
+    return p.has('new') ? { at: 'new' } : { at: 'home' };
 }
 
 export function hashOf(place: Place): string {
     if (place.at === 'home') return '#';
+    if (place.at === 'new') return '#new';
     return `#${new URLSearchParams(place.at === 'card' ? { repo: place.root, card: place.id } : { agent: place.name })}`;
 }
 
@@ -189,7 +191,8 @@ export function alone(o: Overview): Who[] {
     return o.agents.filter((a) => !taken.has(a.name));
 }
 
-export interface Ask {
+/** What an agent works on: its own task if it has one, else the project it leads. */
+export interface Job {
     who: Who;
     /** The card it works on, and the project that belongs to. */
     repo?: Repo;
@@ -197,20 +200,20 @@ export interface Ask {
     project?: Card;
 }
 
-export function asks(o: Overview): Ask[] {
-    return o.agents
-        .filter((a) => a.needs_you)
-        .map((who) => {
-            for (const repo of o.repos) {
-                const mine = repo.cards.filter((c) => c.who?.name === who.name);
-                const card = mine.find((c) => c.kind !== 'project') ?? mine[0];
-                if (!card) continue;
-                const project = card.kind === 'project' ? card : repo.cards.find((c) => c.id === card.project);
-                return { who, repo, card, project };
-            }
-            return { who };
-        });
+export function jobOf(o: Overview, who: Who): Job {
+    let helps: Job | null = null;
+    for (const repo of o.repos) {
+        const mine = repo.cards.filter((c) => c.who?.name === who.name);
+        const card = mine.find((c) => c.kind !== 'project') ?? mine[0];
+        if (card) return { who, repo, card, project: card.kind === 'project' ? card : repo.cards.find((c) => c.id === card.project) };
+        // Started by a project's leader, with no task right now.
+        const project = repo.cards.find((c) => c.kind === 'project' && c.helpers.includes(who.name));
+        if (project) helps ??= { who, repo, project };
+    }
+    return helps ?? { who };
 }
+
+export const asks = (o: Overview): Job[] => o.agents.filter((a) => a.needs_you).map((who) => jobOf(o, who));
 
 export type Entry = { key: string; time: string; at: string } & ({ kind: 'event'; text: string } | { kind: 'said'; by: string; isMine: boolean; text: string });
 
@@ -246,8 +249,24 @@ export const GLYPH: Record<State, string> = { ask: '◆', on: '●', wait: '○'
 
 export const stateOf = (w: Who | null | undefined): State => (!live(w ?? null) ? 'wait' : w!.needs_you ? 'ask' : 'on');
 
-/** "SMOODEV-12: Fix the login" is about the login; the key would fill a narrow list. */
-export const short = (title: string) => title.replace(/^[A-Z][A-Z0-9]+-\d+:\s*/, '') || title;
+const KEY = '(?:th-[0-9a-fA-F]{6,}|[A-Z][A-Z0-9]*-\\d+)';
+const IN_TITLE = new RegExp(`^(?:(?:${KEY},\\s*)*(?:${KEY}:|th-[0-9a-fA-F]{6,}(?:-|(?=\\s)))[\\s·]*)+(?=[^\\s·])`);
+const IN_BRANCH = new RegExp(`^(?:(?:${KEY},)*${KEY}[:-]·*)+(?=[^·])`);
+
+/** The pearl ids and issue keys a title starts with, and what the work is. As `split_reference` in smooth-flow-client. */
+export const split = (title: string) => {
+    const key = title.match(/\s/.test(title) ? IN_TITLE : IN_BRANCH)?.[0] ?? '';
+    return { key, name: title.slice(key.length) };
+};
+
+/** "SMOODEV-12: Fix the login" is about the login. The key is a detail, shown where the project is open. */
+export const short = (title: string) => split(title).name;
+
+/** What to look a card up by elsewhere: its issue key, if it has one, and its id. */
+export const references = (c: Card) => {
+    const key = split(c.title).key.replace(/[\s:·-]+$/, '');
+    return key && key !== c.id ? `${key} · ${c.id}` : c.id;
+};
 
 export const tasksDone = (c: Card) => (c.total ? `${c.done} of ${plural(c.total, 'task')}` : 'No tasks yet');
 

@@ -6,6 +6,7 @@ struct PaletteItem: Identifiable, Equatable {
     enum Target: Equatable {
         case action(FlowAction)
         case session(String)
+        case board(BoardPlace)
     }
 
     let target: Target
@@ -14,11 +15,14 @@ struct PaletteItem: Identifiable, Equatable {
     var chord: String?
     /// A session row's state dot.
     var session: Session?
+    /// A project's or an agent's mark.
+    var glyph: StateGlyph.State?
 
     var id: String {
         switch target {
         case let .action(a): "action.\(a.rawValue)"
         case let .session(s): "session.\(s)"
+        case let .board(p): "board.\(p.hash)"
         }
     }
 }
@@ -40,9 +44,21 @@ enum CommandPalette {
         }
     }
 
+    static func board(_ board: Board?) -> [PaletteItem] {
+        guard let board else { return [] }
+        let projects = board.projects.map { p in
+            PaletteItem(target: .board(p.place), title: p.title, detail: "Project \(p.card.id) · \(p.card.isDone ? "finished" : p.crew.isEmpty ? "nobody on it" : p.crew.count == 1 ? "1 agent" : "\(p.crew.count) agents")",
+                        glyph: p.needsYou ? .ask : p.isWorking ? .on : .quiet)
+        }
+        let agents = board.agents.map { a in
+            PaletteItem(target: .board(.agent(a.name)), title: a.name, detail: "\(a.harnessName) · \(a.doing)", glyph: a.needsYou ? .ask : a.isWorking ? .on : .quiet)
+        }
+        return projects + agents
+    }
+
     static func sessions(_ sessions: [Session]) -> [PaletteItem] {
         sessions.map { s in
-            PaletteItem(target: .session(s.id), title: s.label, detail: [s.project, Theme.stateLabel(s)].filter { !$0.isEmpty }.joined(separator: " · "), session: s)
+            PaletteItem(target: .session(s.id), title: s.tabTitle, detail: [s.project, Theme.stateLabel(s), s.pearlId ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), session: s)
         }
     }
 
@@ -146,7 +162,7 @@ private struct CommandPaletteList: View {
         let isSelected = model.current == item
         return HStack(spacing: 8) {
             Group {
-                if let s = item.session { StateDot(session: s) } else { Color.clear }
+                if let s = item.session { StateDot(session: s) } else if let g = item.glyph { StateGlyph(g) } else { Color.clear }
             }
             .frame(width: 9, height: 9)
             Text(item.title).lineLimit(1).fontWeight(isSelected ? .semibold : .regular)
@@ -200,7 +216,7 @@ final class CommandPaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
         self.run = run
 
         let field = NSTextField()
-        field.placeholderString = "Search actions and sessions"
+        field.placeholderString = "Search projects, agents, sessions and actions"
         field.font = .systemFont(ofSize: 15)
         field.isBordered = false
         field.drawsBackground = false

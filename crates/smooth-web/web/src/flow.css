@@ -126,6 +126,9 @@
 .flow nav button[aria-current='true'] {
     background: var(--color-panel-2);
 }
+.flow nav .sub {
+    margin-inline-start: 16px;
+}
 .flow nav h3 {
     font-size: 13px;
     font-weight: 500;
@@ -234,6 +237,24 @@
 }
 .flow .head > div:first-child {
     flex: 1 1 220px;
+}
+.flow .head button.name {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: text;
+}
+.flow .head button.name:hover {
+    text-decoration: underline dotted;
+    text-underline-offset: 4px;
+}
+.flow .head input.name {
+    width: 100%;
+    padding: 4px 8px;
+    font-weight: 600;
 }
 .flow .seg {
     display: flex;
@@ -569,6 +590,54 @@
 }
 .flow .keep input {
     flex: 1 1 130px;
+}
+
+/* One agent next to its terminal: the chat is the first of the tabs. */
+.flow aside.only {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    border: 0;
+    padding: 0;
+    min-height: 0;
+    background: none;
+}
+.flow aside.only > .seg {
+    margin: 10px 12px;
+    align-self: start;
+    max-width: calc(100% - 24px);
+}
+.flow aside.only > .seg button {
+    padding-inline: clamp(6px, 2.6vw, 12px);
+}
+.flow aside.only > .tab {
+    flex: 1;
+    overflow: auto;
+    padding: 0 12px 12px;
+}
+.flow aside.with .chat {
+    height: 100%;
+}
+.flow aside.with .log {
+    padding: 8px 4px 16px;
+}
+.flow aside.with .box {
+    margin: 0;
+}
+.flow .proj.wide {
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 34%, 480px);
+}
+.flow .proj.wide aside {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+.flow .proj.wide .tab {
+    flex: 1;
+    overflow: auto;
+}
+.flow .proj.wide .terms-page {
+    min-height: 0;
 }
 
 @media (max-width: 1040px) {

@@ -17,6 +17,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph};
 use ratatui::Frame;
+use smooth_flow_client::title::split_reference;
 use smooth_pearls::{AgentStatus, MessageKind, NewPearl, PearlStore, PearlType, Priority};
 
 use crate::board::{agent_name, collect, detail, start_prompt, Board, Card, Detail, Kind, Lane, Who};
@@ -743,8 +744,10 @@ impl App {
         if !is_beside {
             top.push(Line::raw("‹ board"));
         }
-        top.extend(wrap(&card.title, width).into_iter().take(2).map(|l| Line::styled(l, BOLD)));
+        top.extend(wrap(split_reference(&card.title).1, width).into_iter().take(2).map(|l| Line::styled(l, BOLD)));
         let mut meta = vec![card.id.clone()];
+        let key = split_reference(&card.title).0.trim_matches([' ', ':', '-', '·']);
+        meta.extend((!key.is_empty() && key != card.id).then(|| key.to_string()));
         meta.extend(card.priority.map(|p| format!("P{p}")));
         meta.push(match card.kind {
             Kind::Team | Kind::Project => format!("{} of {} tasks done", card.done, card.total),
@@ -887,7 +890,10 @@ impl App {
             let lines = self.cards().find(|c| c.id == t.id).map_or_else(
                 || {
                     let glyph = if t.is_done { "✓ " } else { "○ " };
-                    vec![Line::styled(format!("  {glyph}{}", fit(&t.title, width.saturating_sub(4))), DIM)]
+                    vec![Line::styled(
+                        format!("  {glyph}{}", fit(split_reference(&t.title).1, width.saturating_sub(4))),
+                        DIM,
+                    )]
                 },
                 |c| card_lines(c, width, false),
             );
@@ -1023,7 +1029,7 @@ fn card_lines(c: &Card, width: usize, is_selected: bool) -> Vec<Line<'static>> {
         _ => c.ago.clone(),
     };
     let room = width.saturating_sub(5 + Span::raw(right.as_str()).width());
-    let title = fit(&c.title, room);
+    let title = fit(split_reference(&c.title).1, room);
     let gap = room.saturating_sub(Span::raw(title.as_str()).width()) + 1;
     let is_loud = matches!(c.lane, Lane::NeedsYou | Lane::Projects | Lane::Teams | Lane::Working);
     let style = match (is_selected || is_loud, c.lane) {

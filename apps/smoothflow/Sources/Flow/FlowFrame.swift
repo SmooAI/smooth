@@ -173,23 +173,27 @@ struct Session: Codable, Equatable, Identifiable {
         return text.isEmpty ? nil : text
     }
 
-    /// Sidebar label: pearl id when there is one, else the title.
-    var label: String { pearlId.map { "\($0) \(title)" } ?? title }
+    /// The pearl it works on and its branch: details under the name. A branch
+    /// is named after its pearl, so the id is not said twice.
+    var reference: String {
+        let branch = CenterTabGate.usableBranch(branch)
+        guard let p = pearlId?.nilIfEmpty, branch?.contains(p) != true else { return branch ?? "" }
+        return [p, branch].compactMap { $0 }.joined(separator: " · ")
+    }
     var projectName: String { (project as NSString).lastPathComponent.isEmpty ? project : (project as NSString).lastPathComponent }
 
     /// What a surface tab calls this session (th-96fcb7): a name someone gave
-    /// it (SMOODEV-4127), else — for an agent — the pearl, else the title,
-    /// else the directory. A shell's title is its live name (the program in
-    /// it, or its folder), so a pearl never replaces it. A title that is only
-    /// a path is shortened to its last folder, so a tab never reads "/" or a
-    /// whole path.
+    /// it (SMOODEV-4127), else the title without the pearl id or issue key it
+    /// starts with, else an agent's pearl, else the directory. A title that is
+    /// only a path is shortened to its last folder, so a tab never reads "/"
+    /// or a whole path.
     var tabTitle: String { tabTitle(home: NSHomeDirectory()) }
 
     func tabTitle(home: String) -> String {
         let t = title.trimmingCharacters(in: .whitespaces)
         if titlePinned, !t.isEmpty { return t }
+        if !t.isEmpty, !Session.looksLikePath(t) { return WorkName.of(t) }
         if kind != "shell", let p = pearlId?.trimmingCharacters(in: .whitespaces), !p.isEmpty { return p }
-        if !t.isEmpty, !Session.looksLikePath(t) { return t }
         let dir = !t.isEmpty ? t : (worktree.isEmpty ? project : worktree)
         return Session.folderName(dir, home: home) ?? kind
     }
