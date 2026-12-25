@@ -3,7 +3,8 @@
 //! `th flow pair` are the clients.
 //!
 //! - `POST /api/flow/pair` → mint a QR: `{pairing_id, url, code, device,
-//!   label, daemon_public_key, expires_at, relay_enabled}`
+//!   label, daemon_public_key, expires_at, relay_enabled, direct_url}`; with a
+//!   `direct_url` (the tailnet, see `flow_phone_route`) no relay is needed
 //! - `GET /api/flow/pair/{id}` → `{state: pending|paired|expired|unknown, …}`
 //! - `GET /api/flow/pairings` → `{device, label, relay_enabled, relay:
 //!   {state, detail, since}, pairings: [{device, label, platform, public_key,
@@ -83,6 +84,7 @@ async fn begin(State(st): State<PairRouteState>, headers: HeaderMap, Query(q): Q
         "daemon_public_key": qr.daemon_public_key,
         "expires_at": expires_at,
         "relay_enabled": st.relay_enabled(),
+        "direct_url": st.pairing.direct(),
     })))
 }
 
@@ -108,6 +110,7 @@ async fn list(State(st): State<PairRouteState>, headers: HeaderMap, Query(q): Qu
         "label": st.pairing.daemon_label(),
         "relay_enabled": st.relay_enabled(),
         "relay": st.relay.get(),
+        "direct_url": st.pairing.direct(),
         "pairings": st.pairing.list(),
     })))
 }

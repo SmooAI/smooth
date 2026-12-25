@@ -125,6 +125,15 @@ fn parse_tailnet_url(status_json: &str) -> Option<String> {
     Some(format!("https://{host}"))
 }
 
+/// The address with its port, unless it is the one `https` implies.
+fn with_port(url: String, https_port: u16) -> String {
+    if https_port == 443 {
+        url
+    } else {
+        format!("{url}:{https_port}")
+    }
+}
+
 /// Run `tailscale status --json` and return its stdout, or `None` if the binary
 /// is not on `PATH` (spawn fails) or the command reports failure. A successful
 /// spawn doubles as the "resolvable on PATH" check.
@@ -182,7 +191,7 @@ impl TailscaleServe {
         let args = serve_args(local_port, https_port);
         match Command::new("tailscale").args(&args).output() {
             Ok(output) if output.status.success() => {
-                let url = status_json().as_deref().and_then(parse_tailnet_url);
+                let url = status_json().as_deref().and_then(parse_tailnet_url).map(|url| with_port(url, https_port));
                 tracing::info!(url = ?url, local_port, https_port, "daemon exposed on tailnet via tailscale serve");
                 Some(Self { url, active: true, https_port })
             }
@@ -296,6 +305,12 @@ mod tests {
     fn parse_node_up_missing_fields_is_false() {
         assert!(!parse_node_up("{}"));
         assert!(!parse_node_up(r#"{"Self": {}}"#));
+    }
+
+    #[test]
+    fn only_an_unusual_port_shows_in_the_url() {
+        assert_eq!(with_port("https://m.ts.net".into(), 443), "https://m.ts.net");
+        assert_eq!(with_port("https://m.ts.net".into(), 8443), "https://m.ts.net:8443");
     }
 
     #[test]

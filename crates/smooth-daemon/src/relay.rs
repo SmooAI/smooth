@@ -482,6 +482,10 @@ fn wrap_out(to: &str, operator_text: &str) -> Option<String> {
     Some(json!({ "to": to, "frame": frame }).to_string())
 }
 
+/// How a frame for a phone goes out: `(device, frame)` → what is sent. The relay
+/// needs an envelope ([`wrap_out`]), a phone's own socket doesn't.
+pub type Wrap = fn(&str, &str) -> Option<String>;
+
 /// Rewrite a phone's legacy Stop onto the engine's action (th-74ba1f).
 ///
 /// Every Big Smooth client shipped sending `{"action":"interrupt"}`, which the
@@ -510,7 +514,7 @@ fn alias_legacy_interrupt(frame: String) -> String {
 }
 
 /// The daemon's own flow WS, for the per-phone flow bridge.
-fn flow_ws_url(local_port: u16, token: &str) -> String {
+pub fn flow_ws_url(local_port: u16, token: &str) -> String {
     format!("ws://127.0.0.1:{local_port}/api/flow/ws?token={}", urlencode(token))
 }
 
@@ -546,6 +550,8 @@ pub struct FlowGuard {
     device: String,
     pairing: Arc<PairingState>,
     session: Option<E2eSession>,
+    /// Plaintext is never passed on, whatever the machine-wide setting says.
+    sealed_only: bool,
     /// Engine frames that arrived for a paired phone before its session opened
     /// (the engine's on-connect `flow.hello` races the phone's `flow.e2e.open`).
     pending_out: Vec<String>,
@@ -557,8 +563,22 @@ impl FlowGuard {
             device: device.into(),
             pairing,
             session: None,
+            sealed_only: false,
             pending_out: Vec::new(),
         }
+    }
+
+    /// The guard of a direct connection: no account vouches for the other end
+    /// there, so nothing but a paired phone's sealed frames gets through.
+    pub fn sealed(device: impl Into<String>, pairing: Arc<PairingState>) -> Self {
+        Self {
+            sealed_only: true,
+            ..Self::new(device, pairing)
+        }
+    }
+
+    fn refuses_plaintext(&self) -> bool {
+        self.sealed_only || self.pairing.plaintext_required_to_fail()
     }
 
     /// Whether an encrypted session is open right now.
@@ -577,7 +597,7 @@ impl FlowGuard {
                         "e2e_required",
                         "this phone is paired with this Mac; send encrypted frames",
                     ))]
-                } else if self.pairing.plaintext_required_to_fail() {
+                } else if self.refuses_plaintext() {
                     vec![Action::ToPhone(flow_e2e::error_frame(
                         "e2e_required",
                         "this Mac only accepts encrypted flow frames; pair it first",
@@ -671,7 +691,7 @@ impl FlowGuard {
             }
             return Vec::new();
         }
-        if self.pairing.plaintext_required_to_fail() {
+        if self.refuses_plaintext() {
             return Vec::new();
         }
         vec![text.to_string()]
@@ -802,7 +822,7 @@ fn bridge_device(key: &str) -> &str {
 /// envelope). Ends when either side closes; the caller reaps the entry lazily
 /// (a dead `to_operator` receiver surfaces as a failed `send`).
 fn spawn_bridge(device: String, local_ws_url: String, rx: mpsc::UnboundedReceiver<String>, out: mpsc::UnboundedSender<String>) -> tokio::task::JoinHandle<()> {
-    spawn_bridge_with(device, local_ws_url, rx, out, None)
+    spawn_bridge_with(device, local_ws_url, rx, out, None, wrap_out)
 }
 
 /// Engine → phone through the guard (or untouched for the operator flavour).
@@ -822,7 +842,7 @@ enum PumpEnd {
 
 /// Apply one phone frame's actions: plaintext to the engine's WS, replies back
 /// to the phone through the relay out-channel.
-async fn apply_actions<S>(actions: Vec<Action>, device: &str, sink: &mut S, out: &mpsc::UnboundedSender<String>) -> Result<(), PumpEnd>
+async fn apply_actions<S>(actions: Vec<Action>, device: &str, sink: &mut S, out: &mpsc::UnboundedSender<String>, wrap: Wrap) -> Result<(), PumpEnd>
 where
     S: SinkExt<Message> + Unpin,
 {
@@ -834,7 +854,7 @@ where
                 }
             }
             Action::ToPhone(text) => {
-                if let Some(envelope) = wrap_out(device, &text) {
+                if let Some(envelope) = wrap(device, &text) {
                     if out.send(envelope).is_err() {
                         return Err(PumpEnd::Relay);
                     }
@@ -848,12 +868,13 @@ where
 /// The bridge body. `flow = Some(guard)` is the flow-channel flavour: the
 /// guard enforces end-to-end encryption per phone, and `flow.output` is
 /// coalesced to ~30 fps and ≤16 KiB per frame before it reaches a phone.
-fn spawn_bridge_with(
+pub fn spawn_bridge_with(
     device: String,
     local_ws_url: String,
     mut rx: mpsc::UnboundedReceiver<String>,
     out: mpsc::UnboundedSender<String>,
     mut flow: Option<FlowGuard>,
+    wrap: Wrap,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let throttle_output = flow.is_some();
@@ -877,7 +898,7 @@ fn spawn_bridge_with(
         // on-connect `flow.hello` is judged against the phone's real pairing state
         // rather than racing it (th-d98fde).
         while let Ok(f) = rx.try_recv() {
-            match apply_actions(actions_for(&mut flow, f), &device, &mut sink, &out).await {
+            match apply_actions(actions_for(&mut flow, f), &device, &mut sink, &out, wrap).await {
                 Ok(()) => {}
                 Err(PumpEnd::Loopback) => {
                     let _ = sink.send(Message::Close(None)).await;
@@ -889,7 +910,7 @@ fn spawn_bridge_with(
         'pump: loop {
             tokio::select! {
                 frame = rx.recv() => match frame {
-                    Some(f) => match apply_actions(actions_for(&mut flow, f), &device, &mut sink, &out).await {
+                    Some(f) => match apply_actions(actions_for(&mut flow, f), &device, &mut sink, &out, wrap).await {
                         Ok(()) => {}
                         Err(PumpEnd::Loopback) => break 'pump,
                         Err(PumpEnd::Relay) => return,
@@ -899,7 +920,7 @@ fn spawn_bridge_with(
                 _ = tick.tick(), if throttle_output && !coalescer.is_empty() => {
                     for text in coalescer.drain() {
                         for wire in outbound_frames(&mut flow, &text) {
-                            if let Some(envelope) = wrap_out(&device, &wire) {
+                            if let Some(envelope) = wrap(&device, &wire) {
                                 if out.send(envelope).is_err() {
                                     return;
                                 }
@@ -913,7 +934,7 @@ fn spawn_bridge_with(
                             continue;
                         }
                         for wire in outbound_frames(&mut flow, &text) {
-                            if let Some(envelope) = wrap_out(&device, &wire) {
+                            if let Some(envelope) = wrap(&device, &wire) {
                                 if out.send(envelope).is_err() {
                                     break 'pump; // relay connection gone; supervisor rebuilds
                                 }
@@ -1473,7 +1494,7 @@ async fn run_connection(
                         if !bridges.deliver(&key, &frame) {
                             let (tx, rx) = mpsc::unbounded_channel();
                             let guard = FlowGuard::new(from.clone(), pairing.clone());
-                            let task = spawn_bridge_with(from, flow_ws_url.to_string(), rx, out_tx.clone(), Some(guard));
+                            let task = spawn_bridge_with(from, flow_ws_url.to_string(), rx, out_tx.clone(), Some(guard), wrap_out);
                             let _ = tx.send(frame);
                             bridges.insert(key, Bridge::new(tx, task));
                         }
@@ -2391,7 +2412,7 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let (out_tx, mut out_rx) = mpsc::unbounded_channel();
         let guard = FlowGuard::new(from.clone(), Arc::new(crate::flow_e2e::tests::state()));
-        let _task = spawn_bridge_with(from, flow_ws_url(addr.port(), "tok"), rx, out_tx, Some(guard));
+        let _task = spawn_bridge_with(from, flow_ws_url(addr.port(), "tok"), rx, out_tx, Some(guard), wrap_out);
         tx.send(frame).unwrap();
 
         let mut hellos = 0;
@@ -2608,7 +2629,7 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let (out_tx, mut out_rx) = mpsc::unbounded_channel();
         let guard = FlowGuard::new(PHONE_DEVICE, st.clone());
-        let _task = spawn_bridge_with(PHONE_DEVICE.to_string(), flow_ws_url(addr.port(), "tok"), rx, out_tx, Some(guard));
+        let _task = spawn_bridge_with(PHONE_DEVICE.to_string(), flow_ws_url(addr.port(), "tok"), rx, out_tx, Some(guard), wrap_out);
         tx.send(pair_frame).unwrap();
         tx.send(json!({"channel":"flow","v":1,"type":"flow.e2e.open","salt":b64(&PHONE_SALT)}).to_string())
             .unwrap();

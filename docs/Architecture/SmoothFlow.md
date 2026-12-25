@@ -703,6 +703,21 @@ plaintext (the pre-pairing apps) unless the daemon runs with
 live bridge for it notices on its next frame. `GET /api/flow/pairings` never
 serves `key_hex`.
 
+#### Straight over the tailnet
+
+`GET /api/flow/phone?device=<phone id>` (`flow_phone_route.rs`) is the same
+conversation without the relay: a WebSocket that carries the frames above, not
+wrapped in `{to, frame}`. A phone on the same tailnet needs no Smoo account and
+no daemon token. It is there whenever `tailscale.serve` is on; the pairing link
+then carries the address as `u=https://…`, and `POST /api/flow/pair` and
+`GET /api/flow/pairings` report it as `direct_url`.
+
+Anyone on the tailnet can dial the route, so it is stricter than the relay. The
+first frame must be a `flow.pair` for a QR that is on screen now, or a
+`flow.e2e.open` from a paired phone; anything else gets one `flow.error` and
+the socket closes, before the engine is touched. Plaintext is refused even
+without `SMOOTH_FLOW_E2E_REQUIRED`. `device` only says which key to try.
+
 The daemon's relay identity (`daemon-<12 hex>` from `~/.smooth/relay-device-id`
 plus the hostname label) is resolved once at boot and shared by the relay
 connection and the QR, so the link always names the daemon that will answer.

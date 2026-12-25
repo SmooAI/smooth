@@ -252,13 +252,18 @@ pub struct QrPayload {
     /// base64url, 16 bytes
     pub code: String,
     pub label: String,
+    /// Where the phone reaches this machine by itself, over the tailnet
+    /// (`https://…`). `None` = only through the relay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct: Option<String>,
 }
 
 impl QrPayload {
-    /// `smoothflow://pair?v=1&p=…&d=…&k=…&c=…&l=…`
+    /// `smoothflow://pair?v=1&p=…&d=…&k=…&c=…&l=…[&u=…]`
     pub fn to_url(&self) -> String {
+        let direct = self.direct.as_deref().map(|u| format!("&u={}", urlencode(u))).unwrap_or_default();
         format!(
-            "{QR_SCHEME}?v={}&p={}&d={}&k={}&c={}&l={}",
+            "{QR_SCHEME}?v={}&p={}&d={}&k={}&c={}&l={}{direct}",
             self.version,
             urlencode(&self.pairing_id),
             urlencode(&self.daemon_device),
@@ -295,6 +300,7 @@ impl QrPayload {
             daemon_public_key: field("k")?,
             code: field("c")?,
             label: fields.get("l").cloned().unwrap_or_default(),
+            direct: fields.get("u").filter(|u| u.starts_with("https://")).cloned(),
         };
         // Fail early on junk rather than at HKDF time.
         array32(&unb64url(&out.daemon_public_key)?, "daemon public key")?;
@@ -476,6 +482,8 @@ pub struct PairingState {
     daemon_device: String,
     daemon_label: String,
     required: bool,
+    /// Set once `tailscale serve` is up; see [`QrPayload::direct`].
+    direct: std::sync::OnceLock<String>,
     pending: Mutex<HashMap<String, PendingPairing>>,
     completed: Mutex<HashMap<String, (Pairing, Instant)>>,
     cache: RwLock<HashMap<String, Pairing>>,
@@ -498,6 +506,7 @@ impl PairingState {
             daemon_device,
             daemon_label,
             required,
+            direct: std::sync::OnceLock::new(),
             pending: Mutex::new(HashMap::new()),
             completed: Mutex::new(HashMap::new()),
             cache: RwLock::new(cache),
@@ -520,6 +529,21 @@ impl PairingState {
 
     pub const fn plaintext_required_to_fail(&self) -> bool {
         self.required
+    }
+
+    /// Phones can come straight here from now on.
+    pub fn set_direct(&self, url: String) {
+        let _ = self.direct.set(url);
+    }
+
+    /// The address phones can use without the relay, if there is one.
+    pub fn direct(&self) -> Option<&str> {
+        self.direct.get().map(String::as_str)
+    }
+
+    /// Whether this pairing id is on screen right now.
+    pub fn is_pending(&self, id: &str) -> bool {
+        matches!(self.status(id), PairStatus::Pending { .. })
     }
 
     /// Mint a pending pairing and return what the QR carries.
@@ -549,6 +573,7 @@ impl PairingState {
             daemon_public_key: b64url(&public),
             code: b64url(&code),
             label: self.daemon_label.clone(),
+            direct: self.direct.get().cloned(),
         }
     }
 
@@ -764,6 +789,19 @@ pub(crate) mod tests {
     }
 
     // ── primitives ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_link_carries_the_tailnet_address_once_there_is_one() {
+        let st = state();
+        assert!(!st.begin().to_url().contains("&u="));
+        st.set_direct("https://marvin.example.ts.net:8443".into());
+        let qr = st.begin();
+        assert_eq!(QrPayload::parse(&qr.to_url()).unwrap(), qr);
+        assert_eq!(qr.direct.as_deref(), Some("https://marvin.example.ts.net:8443"));
+        // Only an address with TLS counts.
+        let plain = qr.to_url().replace("https%3A", "http%3A");
+        assert_eq!(QrPayload::parse(&plain).unwrap().direct, None);
+    }
 
     #[test]
     fn x25519_matches_rfc7748_vector() {
@@ -1099,6 +1137,7 @@ pub(crate) mod tests {
             daemon_public_key: b64url(&daemon_pub),
             code: b64url(&CODE),
             label: DAEMON_LABEL.into(),
+            direct: None,
         };
         let hello = r#"{"type":"flow.pair.hello","label":"Brent's iPhone","platform":"ios"}"#;
         let hello_ct = seal(&pairing_key, DIR_PHONE_TO_DAEMON, 1, hello.as_bytes()).unwrap();
