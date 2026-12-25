@@ -279,7 +279,7 @@ pub async fn cmd(cmd: Option<ProjectCommands>) -> Result<()> {
             let mail = mail
                 .local()
                 .context("starting an agent needs the mailbox on this computer: th agent backend set sqlite")?;
-            let team = project_team::of(&store, &project.id)?.unwrap_or_default();
+            let team = project_team::of(&store, &project.id)?.unwrap_or_else(crate::project_team::Lineup::usual);
             let lead = on.map_or_else(|| Ok(team.lead.clone()), |on| Seat::parse("lead", &on))?;
             let said = lead_prompt(&project.id, &project.title, &say.join(" "), &team.helpers);
             let name = start(&store, mail, &project, &team, &lead, &said)?;
@@ -299,7 +299,7 @@ pub async fn cmd(cmd: Option<ProjectCommands>) -> Result<()> {
             no_trust,
         } => {
             let project = store.project_of(&id)?;
-            let now = project_team::of(&store, &project.id)?.unwrap_or_default();
+            let now = project_team::of(&store, &project.id)?.unwrap_or_else(crate::project_team::Lineup::usual);
             let models = project_team::models().await;
             let mut new = changed(&store, &models, now.clone(), template.as_deref(), lead.as_deref(), &helpers, &remove)?;
             // Trust was given for the folder that it had.

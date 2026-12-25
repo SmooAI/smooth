@@ -229,10 +229,10 @@ pub async fn act(mail: &Mail, pearls: &PearlStore, me: &str, cwd: &std::path::Pa
                 .context("starting an agent needs the mailbox on this computer: th agent backend set sqlite")?;
             let taken: HashSet<String> = store.list_agents()?.into_iter().map(|a| a.name).collect();
             let name = agent_name(&card.title, &taken);
-            let team = crate::project_team::of(pearls, &card.id)?.unwrap_or_default();
+            let team = crate::project_team::of(pearls, &card.id)?.unwrap_or_else(crate::project_team::Lineup::usual);
             // A task is worked on where its project is.
             let whole = match &card.project {
-                Some(p) => crate::project_team::of(pearls, p)?.unwrap_or_default(),
+                Some(p) => crate::project_team::of(pearls, p)?.unwrap_or_else(crate::project_team::Lineup::usual),
                 None => team.clone(),
             };
             let seat = match seat {

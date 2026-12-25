@@ -157,6 +157,13 @@ impl Default for Lineup {
 pub const MAX_HELPERS: usize = 5;
 
 impl Lineup {
+    /// The team of a project that nobody chose one for.
+    pub fn usual() -> Self {
+        // A setting that can't be read must not stop a project.
+        let lead = agent_session::default_agent().and_then(|a| Seat::parse("lead", &a).ok());
+        lead.map_or_else(Self::default, |lead| Self { lead, ..Self::default() })
+    }
+
     /// Where they start, for a project of the repo at `root`.
     pub fn place(&self, root: &Path) -> PathBuf {
         self.dir.clone().unwrap_or_else(|| root.to_path_buf())
@@ -203,7 +210,7 @@ impl Lineup {
             self.dir = Some(full).filter(|f| f != root);
         }
         let place = self.place(root);
-        if self.trust && (place.parent().is_none() || home.canonicalize().is_ok_and(|h| h.starts_with(&place))) {
+        if self.trust && agent_session::is_too_wide(&place) {
             bail!("{} is too much to trust at once. Choose a folder inside it", place.display());
         }
         Ok(())
@@ -639,7 +646,7 @@ pub async fn ask(store: &PearlStore, mail: &MailStore, project: &Pearl, role: &s
     if mail.session_of(leader)?.as_deref() != Some(session.as_str()) {
         bail!("only the agent that leads {} can ask its helpers", project.id);
     }
-    let team = of(store, &project.id)?.unwrap_or_default();
+    let team = of(store, &project.id)?.unwrap_or_else(Lineup::usual);
     let Some(seat) = team.helpers.iter().find(|h| h.role == role) else {
         let known = team.helpers.iter().map(|h| h.role.as_str()).collect::<Vec<_>>().join(", ");
         let known = if known.is_empty() {

@@ -1981,6 +1981,20 @@ th resume docs                                    # open it in this terminal
   next ones below that. It doesn't take the cursor, and closing the pane leaves
   the agent running. To always do this: `th settings set spawn.panes true`.
   Outside cmux nothing changes.
+- **Your usual agent.** `th settings set spawn.default claude:opus@high` names the
+  one that work goes to when you don't say: a harness, with a model and effort if
+  you like. `th spawn` and new projects use it. Without it, an agent starts others
+  on its own harness, and you get Claude Code.
+- **Trusted folders.** Each harness asks whether to trust a folder it hasn't seen,
+  and a background agent stops there. `th settings set spawn.trusted /full/path`
+  answers that for the folder and everything in it (worktrees too, if you name the
+  folder that holds them). For one agent: `th spawn --trust`. Files in a trusted
+  folder can run code. Only a person can do either: inside an agent's session both
+  are refused, as is trusting your whole home folder. A path with a space in it
+  has to be added by hand, in `~/.smooth/settings.toml`.
+- **One name everywhere.** The agent's name is also the session's name in the
+  harness's own list, so `codex resume tests` finds it too. Codex and Antigravity
+  only take it in the background: th types `/rename` once their prompt is empty.
 
 **Teams** (`th team`, SMOODEV-4295). Mail from another agent is information,
 never permission. A team is the one exception, for work that needs several
