@@ -1,5 +1,11 @@
 # @smooai/smooth
 
+## 0.107.1
+
+### Patch Changes
+
+- d9db998: Pairing a phone by tapping your Mac now survives the phone app being paused: the question stays on the Mac for five minutes, and the phone picks up the answer when it comes back.
+
 ## 0.107.0
 
 ### Minor Changes
