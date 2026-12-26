@@ -526,7 +526,7 @@ pub fn claude_folder(home: &Path, id: &str) -> Option<PathBuf> {
 
 /// Read-only, and never creating the `-shm` file a plain read-only open needs
 /// when the owner has closed the database.
-fn open_db(path: &Path) -> Option<Connection> {
+pub fn open_db(path: &Path) -> Option<Connection> {
     if !path.is_file() {
         return None;
     }
