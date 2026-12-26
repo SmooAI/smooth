@@ -394,21 +394,34 @@ fn found(root: &Path, here: &[Here], dirs: &Dirs) -> HashMap<PathBuf, Option<Str
     out
 }
 
+/// The checkout `place` is in, spelled the way `place` is: git has its own way on
+/// Windows, and one path must match the other.
+fn git_top(place: &Path) -> Option<PathBuf> {
+    let below = git(place, &["rev-parse", "--show-prefix"])?;
+    let depth = below.trim_end_matches(['\n', '\r']).split('/').filter(|p| !p.is_empty()).count();
+    if let Some(top) = place.ancestors().nth(depth).filter(|t| t.join(".git").exists()) {
+        return Some(top.to_path_buf());
+    }
+    // `place` is a link into a checkout.
+    let top = git(place, &["rev-parse", "--show-toplevel"])?;
+    Some(top.trim_end_matches(['\n', '\r']).into())
+}
+
 /// Files that are not committed or that this branch changed. In a folder without
 /// git, the ones written in the last two weeks.
 fn new_in(place: &Path) -> Vec<PathBuf> {
-    let Some(top) = git(place, &["rev-parse", "--show-toplevel"]) else {
+    let Some(top) = git_top(place) else {
         return lately(place);
     };
-    let top = Path::new(top.trim_end_matches(['\n', '\r']));
+    let in_top = |p: &str| top.join(p.split('/').collect::<PathBuf>());
     let mut out: Vec<PathBuf> = git(place, &["status", "--porcelain", "--branch", "-uall", "-z"])
         .iter()
         .flat_map(|s| changed(s))
-        .map(|p| top.join(p))
+        .map(in_top)
         .collect();
     let base = ["origin/HEAD", "main", "master"].iter().find_map(|m| git(place, &["merge-base", "HEAD", m]));
     if let Some(diff) = base.and_then(|b| git(place, &["diff", "--name-only", "--diff-filter=AMR", "-z", b.trim(), "HEAD"])) {
-        out.extend(diff.split('\0').filter(|p| !p.is_empty()).map(|p| top.join(p)));
+        out.extend(diff.split('\0').filter(|p| !p.is_empty()).map(in_top));
     }
     out
 }
@@ -568,11 +581,15 @@ mod tests {
         names.sort_unstable();
         assert_eq!(names, ["audit.pdf", "docs/plan.md"], "from the worktree, and no code");
 
+        assert_eq!(git_top(&tree.join("docs")), Some(tree.clone()));
+
         let pdf = tree.join("audit.pdf");
         let sent: serde_json::Value = serde_json::from_str(&file(&root, &here, &dirs, pdf.to_str().unwrap()).unwrap()).unwrap();
         assert_eq!(sent["data"], "JVBERg==");
-        for no in [tree.join("main.rs"), PathBuf::from("/etc/passwd"), tree.join("docs/../audit.pdf")] {
-            assert!(file(&root, &here, &dirs, no.to_str().unwrap()).is_err(), "{no:?} is not on the page");
+        // As text: Windows takes the dots out of a joined path.
+        let dots = format!("{}/docs/../audit.pdf", tree.display());
+        for no in [tree.join("main.rs").to_str().unwrap(), "/etc/passwd", &dots] {
+            assert!(file(&root, &here, &dirs, no).is_err(), "{no} is not on the page");
         }
         std::fs::write(&pdf, vec![b'x'; FILE_SENT as usize + 1]).unwrap();
         let said = file(&root, &here, &dirs, pdf.to_str().unwrap()).unwrap_err().to_string();
