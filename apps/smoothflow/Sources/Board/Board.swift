@@ -12,6 +12,8 @@ struct Board: Decodable, Equatable, Sendable {
         var root: String
         var project: String
         var cards: [Card]
+        /// When something last happened here, in Unix seconds. An older `th` doesn't say.
+        var activeAt: Int?
     }
 
     struct Card: Decodable, Equatable, Sendable {
@@ -92,6 +94,11 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable {
     /// It runs in a terminal of `th`'s. One that doesn't is watched from its log.
     var hasTerminal: Bool
     var question: String? = nil
+    /// The repo it works in, and its harness's own session. An older `th` doesn't say.
+    var root: String? = nil
+    var session: String? = nil
+    /// When it last said something, in Unix seconds.
+    var activeAt: Int? = nil
 
     var id: String { name }
 
@@ -129,15 +136,121 @@ struct Project: Equatable, Identifiable, Sendable {
     var lead: String? { card.who?.name }
     var isWorking: Bool { crew.contains(where: \.isWorking) }
 
-    /// Old goals nobody is on would bury the sessions below them, so they are
-    /// left out unless one is open or there is nothing else.
-    static func worthListing(_ all: [Project], opened: BoardPlace?) -> [Project] {
-        let busy = all.filter { !$0.crew.isEmpty }
-        let kept = Set((busy.isEmpty ? Array(all.prefix(6)) : busy).map(\.card.id))
-        return all.filter { kept.contains($0.card.id) || $0.place == opened }
+    var needsYou: Bool { crew.contains(where: \.needsYou) }
+}
+
+/// A project as a person thinks of it: a repo, with who works there and what is
+/// going on. Its goals (`Project`) are part of it.
+struct Folder: Equatable, Identifiable, Sendable {
+    var root: String
+    var name: String
+    /// When something last happened here, in Unix seconds.
+    var activeAt: Int
+    /// Goals not finished yet, the most recent first.
+    var goals: [Project]
+    /// Running agents that are on none of the goals.
+    var agents: [Agent]
+    /// Tasks somebody has started, the most recent first.
+    var work: [Board.Card]
+
+    var id: String { root }
+    var everyone: [Agent] { goals.flatMap(\.crew) + agents }
+    var needsYou: Bool { everyone.contains(where: \.needsYou) }
+    var isWorking: Bool { everyone.contains(where: \.isWorking) }
+
+    static let recentDays = 14
+
+    static func isRecent(_ at: Int, now: Date) -> Bool { at > Int(now.timeIntervalSince1970) - recentDays * 86_400 }
+
+    /// Worked in lately, or somebody is there now.
+    func isRecent(now: Date = .now) -> Bool { !everyone.isEmpty || Self.isRecent(activeAt, now: now) }
+
+    /// The goals to show in a list: old ones nobody is on would bury the rest.
+    func listedGoals(now: Date = .now, opened: BoardPlace? = nil) -> [Project] {
+        goals.filter { !$0.crew.isEmpty || $0.place == opened || Self.isRecent($0.card.activeAt ?? 0, now: now) }
     }
 
-    var needsYou: Bool { crew.contains(where: \.needsYou) }
+    /// Tasks somebody started lately. Older ones were probably just never closed.
+    func recentWork(now: Date = .now) -> [Board.Card] { work.filter { Self.isRecent($0.activeAt ?? 0, now: now) || $0.who?.isLive == true } }
+
+    /// What to say below its name: the latest task, else the latest goal.
+    func doing(now: Date = .now) -> String? {
+        (recentWork(now: now).first ?? listedGoals(now: now).first?.card).map { WorkName.of($0.title) }
+    }
+
+    /// "now", "3h ago", "2d ago"
+    func lastActive(now: Date = .now) -> String {
+        if activeAt == 0 { return "" }
+        let minutes = max(0, (Int(now.timeIntervalSince1970) - activeAt) / 60)
+        // It is told to ten minutes.
+        if minutes < 20 { return "now" }
+        return minutes < 60 ? "\(minutes)m ago" : minutes < 1440 ? "\(minutes / 60)h ago" : "\(minutes / 1440)d ago"
+    }
+}
+
+/// One line of the list of projects: a project with its team, an agent that works
+/// on something of its own, or a folder worked in lately that has neither.
+enum Work: Equatable, Identifiable, Sendable {
+    case project(Project), agent(Agent, folder: String?), folder(Folder)
+
+    var id: String {
+        switch self {
+        case let .project(p): "project \(p.root) \(p.card.id)"
+        case let .agent(a, _): "agent \(a.name)"
+        case let .folder(f): "folder \(f.root)"
+        }
+    }
+}
+
+extension Board {
+    /// What is worked on lately, the newest first, whichever folder it is in. A
+    /// folder is a label on it, never an order.
+    func work(shown: Set<String> = [], opened: BoardPlace? = nil, now: Date = .now) -> [Work] {
+        var all: [(at: Int, work: Work)] = []
+        for f in folders(shown: shown) {
+            let goals = f.listedGoals(now: now, opened: opened)
+            all += goals.map { ($0.card.activeAt ?? 0, .project($0)) }
+            all += f.agents.map { ($0.activeAt ?? f.activeAt, .agent($0, folder: f.name)) }
+            if goals.isEmpty, f.agents.isEmpty, f.isRecent(now: now) { all.append((f.activeAt, .folder(f))) }
+        }
+        all += homeless(shown: shown).map { ($0.activeAt ?? 0, .agent($0, folder: nil)) }
+        return all.enumerated().sorted { (-$0.element.at, $0.offset) < (-$1.element.at, $1.offset) }.map(\.element.work)
+    }
+
+    /// Every repo where something happened, the most recent first. `shown` are
+    /// harness sessions that have a row of their own already; `withUnused` also
+    /// gives the repos nothing has happened in yet, last.
+    func folders(shown: Set<String> = [], withUnused: Bool = false) -> [Folder] {
+        let goals = Dictionary(grouping: projects.filter { !$0.card.isDone }, by: \.root)
+        let loose = Dictionary(grouping: alone.filter { !isShown($0, shown) }) { root(of: $0) ?? "" }
+        let all = repos.map { repo in
+            Folder(
+                root: repo.root,
+                name: repo.project,
+                activeAt: repo.activeAt ?? repo.cards.compactMap(\.activeAt).max() ?? 0,
+                goals: goals[repo.root] ?? [],
+                agents: loose[repo.root] ?? [],
+                work: repo.cards.filter { $0.kind == "pearl" && ["needs-you", "working", "left-unfinished"].contains($0.lane) }
+                    .sorted { ($0.activeAt ?? 0) > ($1.activeAt ?? 0) }
+            )
+        }
+        // A temporary folder is somebody's experiment, unless an agent is in it.
+        return all.filter { !$0.everyone.isEmpty || ((withUnused || $0.activeAt > 0) && !$0.root.hasPrefix("/private/tmp/") && !$0.root.hasPrefix("/tmp/")) }
+            .enumerated()
+            .sorted { (-$0.element.activeAt, $0.offset) < (-$1.element.activeAt, $1.offset) }
+            .map(\.element)
+    }
+
+    /// Running agents in no repo of the board, such as one started in the home folder.
+    func homeless(shown: Set<String> = []) -> [Agent] { alone.filter { root(of: $0) == nil && !isShown($0, shown) } }
+
+    /// The repo an agent works in. An older `th` tells it only by its task.
+    func root(of a: Agent) -> String? {
+        guard let root = a.root ?? job(of: a).root, repos.contains(where: { $0.root == root }) else { return nil }
+        return root
+    }
+
+    private func isShown(_ a: Agent, _ shown: Set<String>) -> Bool { a.session.map(shown.contains) ?? false }
 }
 
 /// What an agent works on: its own task if it has one, else the project it is on.

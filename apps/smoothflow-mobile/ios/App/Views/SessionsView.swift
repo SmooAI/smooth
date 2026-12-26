@@ -3,6 +3,7 @@ import SwiftUI
 /// Navigation destinations pushed from Home.
 enum HomeRoute: Hashable {
     case session(String)
+    case folder(root: String)
     case project(root: String, id: String)
     case agent(name: String)
     case pearl(LoosePearl)
@@ -24,11 +25,13 @@ struct SessionsView: View {
     private var store: FlowStore { client.store }
     private var board: Board? { client.board.board }
     private var boardAsks: [Job] { board?.asks ?? [] }
-    private var projects: [Project] {
-        guard let board else { return [] }
-        return Project.worthListing(board.projects, opened: nil)
+    @State private var showsFolders = false
+    @State private var showsEnded = false
+    /// Agents that have a session row below.
+    private var shownSessions: Set<String> {
+        Set(store.ordered.filter { $0.bucket != .done }.compactMap(\.agentSessionId))
     }
-    private var aloneAgents: [Agent] { board?.alone ?? [] }
+    private var folders: [Folder] { board?.folders(shown: shownSessions) ?? [] }
 
     private var showProjects: Bool {
         store.filter == nil && (board != nil || client.board.problem != nil)
@@ -54,7 +57,10 @@ struct SessionsView: View {
             FlowErrorBanner(store: store)
             chips
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: FlowTheme.Space.md) {
+                // Not a LazyVStack: it guesses the height of rows out of view, and while
+                // another screen opened over this one it could go on correcting the
+                // guess for ever. The app hung, until iOS ended it.
+                VStack(alignment: .leading, spacing: FlowTheme.Space.md) {
                     if store.filter == nil || store.filter == .needsYou {
                         heroSummary
                     }
@@ -101,6 +107,9 @@ struct SessionsView: View {
                         // Flat ForEach keeps rows from recycling stale visuals across groups.
                         ForEach(flatten(rest)) { item in
                             switch item {
+                            case let .header(section) where section.kind == .ended:
+                                FoldLine(title: "Ended earlier", count: section.sessions.count, isOpen: $showsEnded)
+                                    .accessibilityIdentifier("sessions.ended")
                             case let .header(section):
                                 SectionHeader(section: section)
                             case let .row(session, project):
@@ -263,13 +272,15 @@ struct SessionsView: View {
 
     @ViewBuilder
     private var projectsSection: some View {
+        let folders = folders
+        let work = board?.work(shown: shownSessions) ?? []
         VStack(alignment: .leading, spacing: FlowTheme.Space.sm) {
             HStack(spacing: FlowTheme.Space.xs) {
                 Text("Projects")
                     .font(FlowTheme.TextStyle.sectionTitle)
                     .foregroundStyle(FlowTheme.ink)
-                if !projects.isEmpty {
-                    Text("\(projects.count)")
+                if !work.isEmpty {
+                    Text("\(work.count)")
                         .font(FlowTheme.TextStyle.caption)
                         .foregroundStyle(FlowTheme.muted)
                         .padding(.horizontal, 6)
@@ -308,11 +319,11 @@ struct SessionsView: View {
                 FlowInlineError(message: problem)
             }
 
-            if projects.isEmpty && client.board.problem == nil {
+            if work.isEmpty && client.board.problem == nil {
                 FlowSurfaceCard {
                     HStack(spacing: FlowTheme.Space.md) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("No projects in progress")
+                            Text("No projects yet")
                                 .font(FlowTheme.TextStyle.cardTitle)
                                 .foregroundStyle(FlowTheme.ink)
                             Text("Say what you want. An agent plans it and gets going.")
@@ -323,30 +334,35 @@ struct SessionsView: View {
                     }
                 }
             } else {
-                ForEach(projects) { project in
-                    NavigationLink(value: HomeRoute.project(root: project.root, id: project.card.id)) {
-                        ProjectSummaryCard(project: project)
+                ForEach(work) { item in
+                    switch item {
+                    case let .project(project):
+                        NavigationLink(value: HomeRoute.project(root: project.root, id: project.card.id)) {
+                            ProjectSummaryCard(project: project)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home.project.\(project.card.id)")
+                    case let .agent(agent, folder):
+                        NavigationLink(value: HomeRoute.agent(name: agent.name)) { AgentSummaryRow(agent: agent, folder: folder) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("home.agent.\(agent.name)")
+                    case let .folder(folder):
+                        folderLink(folder)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("home.project.\(project.card.id)")
                 }
             }
-
-            if !aloneAgents.isEmpty {
-                Text("On their own")
-                    .font(FlowTheme.TextStyle.sectionHeader)
-                    .foregroundStyle(FlowTheme.muted)
-                    .textCase(.uppercase)
-                    .padding(.top, FlowTheme.Space.xs)
-                ForEach(aloneAgents) { agent in
-                    NavigationLink(value: HomeRoute.agent(name: agent.name)) {
-                        AgentSummaryRow(agent: agent)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("home.agent.\(agent.name)")
-                }
+            if !folders.isEmpty {
+                FoldLine(title: "All folders", count: folders.count, isOpen: $showsFolders)
+                    .accessibilityIdentifier("home.folders")
+                if showsFolders { ForEach(folders) { folderLink($0) } }
             }
         }
+    }
+
+    private func folderLink(_ folder: Folder) -> some View {
+        NavigationLink(value: HomeRoute.folder(root: folder.root)) { FolderCard(folder: folder) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("home.folder.\(folder.name)")
     }
 
     // MARK: - Sessions Helpers
@@ -361,7 +377,7 @@ struct SessionsView: View {
 
     private func flatten(_ sections: [FlowListSection]) -> [SessionListItem] {
         sections.flatMap { section in
-            [SessionListItem.header(section)] + section.sessions.map { .row($0, project: nil) }
+            [SessionListItem.header(section)] + (section.kind == .ended && !showsEnded ? [] : section.sessions.map { .row($0, project: nil) })
         }
     }
 
@@ -562,7 +578,69 @@ struct BoardAskCard: View {
     }
 }
 
-// MARK: - Project & Agent Summary Cards
+// MARK: - Folder, Project & Agent Summary Cards
+
+/// A folder: its name, when it was last worked in, and what is going on.
+struct FolderCard: View {
+    let folder: Folder
+
+    var body: some View {
+        FlowSurfaceCard(tone: folder.needsYou ? .attention : .standard, padding: FlowTheme.Space.md) {
+            HStack(spacing: FlowTheme.Space.sm) {
+                StateIndicator(kind: folder.needsYou ? .ask : folder.isWorking ? .on : .quiet)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(folder.name)
+                        .font(FlowTheme.TextStyle.cardTitle)
+                        .foregroundStyle(FlowTheme.ink)
+                        .lineLimit(1)
+                    if let doing = folder.doing() {
+                        Text(doing)
+                            .font(FlowTheme.TextStyle.caption)
+                            .foregroundStyle(FlowTheme.muted)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: FlowTheme.Space.xs)
+                Text(folder.lastActive())
+                    .font(FlowTheme.TextStyle.caption)
+                    .foregroundStyle(FlowTheme.faint)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(FlowTheme.faint)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// A line that folds away what is seldom needed.
+struct FoldLine: View {
+    let title: String
+    let count: Int
+    @Binding var isOpen: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            withAnimation(FlowTheme.transition(reduceMotion: reduceMotion)) { isOpen.toggle() }
+        } label: {
+            HStack(spacing: FlowTheme.Space.xs) {
+                Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .frame(width: 12)
+                    .accessibilityHidden(true)
+                Text(title).font(FlowTheme.TextStyle.caption.weight(.medium))
+                Text("\(count)").font(FlowTheme.TextStyle.caption)
+                Spacer()
+            }
+            .foregroundStyle(FlowTheme.muted)
+            .frame(minHeight: FlowTheme.touchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isOpen ? "open" : "closed")
+    }
+}
 
 struct ProjectSummaryCard: View {
     let project: Project
@@ -582,12 +660,7 @@ struct ProjectSummaryCard: View {
                     .foregroundStyle(FlowTheme.ink)
                     .lineLimit(1)
                 Spacer(minLength: FlowTheme.Space.xs)
-                Text(project.repo)
-                    .font(FlowTheme.TextStyle.caption)
-                    .foregroundStyle(FlowTheme.muted)
-                    .padding(.horizontal, FlowTheme.Space.sm)
-                    .padding(.vertical, 3)
-                    .background(FlowTheme.surfaceElevated, in: Capsule())
+                FolderTag(name: project.repo)
             }
 
             if project.card.total > 0 {
@@ -625,8 +698,24 @@ struct ProjectSummaryCard: View {
     }
 }
 
+/// Where something is worked on.
+struct FolderTag: View {
+    let name: String
+
+    var body: some View {
+        Text(name)
+            .font(FlowTheme.TextStyle.caption)
+            .foregroundStyle(FlowTheme.muted)
+            .lineLimit(1)
+            .padding(.horizontal, FlowTheme.Space.sm)
+            .padding(.vertical, 3)
+            .background(FlowTheme.surfaceElevated, in: Capsule())
+    }
+}
+
 struct AgentSummaryRow: View {
     let agent: Agent
+    var folder: String?
 
     var body: some View {
         FlowSurfaceCard(tone: agent.needsYou ? .attention : .standard, padding: FlowTheme.Space.md) {
@@ -642,6 +731,7 @@ struct AgentSummaryRow: View {
                         .lineLimit(1)
                 }
                 Spacer()
+                if let folder { FolderTag(name: folder) }
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(FlowTheme.faint)
@@ -671,7 +761,7 @@ struct SectionHeader: View {
     var body: some View {
         let pinned = section.kind == .needsYou
         HStack(spacing: FlowTheme.Space.xs) {
-            Text(pinned ? "Needs you" : section.name)
+            Text(pinned ? "Needs you" : section.kind == .shells ? "Terminals" : section.name)
                 .font(FlowTheme.TextStyle.sectionHeader)
                 .foregroundStyle(pinned ? FlowTheme.amber : FlowTheme.muted)
                 .textCase(.uppercase)
@@ -750,7 +840,7 @@ struct SessionRow: View {
     }
 
     private var subtitle: String {
-        if let att = session.attention {
+        if let att = session.attention, !(session.kind == "shell" && session.state == .dead) {
             switch att.reason {
             case "usage_limit": return "usage limit · resumes at \(att.resumeAt?.clockLabel ?? "?")"
             case "question": return "question · \(att.detail ?? "needs an answer")"
@@ -761,6 +851,7 @@ struct SessionRow: View {
         }
         switch session.state {
         case .done: return session.detail ?? "done · tap to review"
+        case .dead where session.kind == "shell": return "closed"
         case .dead: return "exited \(session.exitCode.map(String.init) ?? "") · tap to resume"
         case .idle: return session.detail ?? "idle · \(age)"
         case .starting: return "starting…"

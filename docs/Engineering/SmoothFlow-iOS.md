@@ -24,8 +24,18 @@ Mac's own Tailscale address. There is no account and no server in between.
   tailnet. It accepts only `.ts.net` names that resolve inside the tailnet.
 - Search, at the bottom of Home, looks through projects, agents, sessions and every
   pearl at once (`SearchView`; the pearl rules are `PearlFinder`, shared with the
-  Mac app). Projects are listed the most recent first, by the `active_at` that
-  `th board` gives each: its last change, its tasks' or its agents' last word.
+  Mac app).
+- Projects is one list, the newest first, whichever folder something is in
+  (`Board.work` in `Board.swift`, nearly the same file in the Mac app): projects (epics)
+  with their team, agents that work on something of their own, and folders worked in
+  lately that have neither. The folder is only a label. `th board all` gives each an
+  `active_at`: the last time an agent spoke or a pearl changed. What was quiet for 14
+  days and has nobody on it is left out; All folders below the list still has it.
+  Folders count wherever they are on the machine, with or without pearls. An agent
+  carries its folder (`root`) and its harness's `session`, so one that has a session row
+  already is not listed twice. An older Mac sends none of these: then the cards tell.
+- Sessions that ended over a day ago are folded into "Ended earlier". Nothing is deleted.
+- New starts a session in the folder picked there, the most recent one unless changed.
 - Projects and their agents come over the same socket: `flow.board` asks the Mac what
   its `/api/board` would answer (`BoardStore`).
 - An agent's Task and Docs need nothing from the agent. `th board show <agent>`

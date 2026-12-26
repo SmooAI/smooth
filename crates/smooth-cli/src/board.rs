@@ -102,13 +102,30 @@ struct Overview {
     /// Harnesses a new agent can run on.
     harnesses: Vec<&'static str>,
     /// Every running agent, also those on no card.
-    agents: Vec<Who>,
+    agents: Vec<Placed>,
     repos: Vec<RepoBoard>,
+}
+
+/// A running agent and where it runs.
+#[derive(Serialize)]
+struct Placed {
+    #[serde(flatten)]
+    who: Who,
+    /// The repo it works in, as in [`RepoBoard::root`]. None outside of one.
+    root: Option<String>,
+    /// Its harness's own session, by which a front end knows that a session it
+    /// shows already is this agent.
+    session: Option<String>,
+    /// When it last said something, in Unix seconds, to ten minutes.
+    active_at: i64,
 }
 
 #[derive(Serialize)]
 struct RepoBoard {
     root: String,
+    /// When something last happened here, in Unix seconds: an agent spoke, running
+    /// or not, or a pearl changed. 0 = never. Front ends list the recent repos.
+    active_at: i64,
     #[serde(flatten)]
     board: Board,
     /// Cards left out of the long lanes, by lane.
@@ -427,6 +444,52 @@ fn newest_first<'a>(live: &HashMap<&'a str, &Entry>) -> Vec<&'a str> {
     let mut names: Vec<&str> = live.keys().copied().collect();
     names.sort_by_key(|n| (live[n].idle_secs.max(0) / 60, *n));
     names
+}
+
+/// Agent → the repo it works in, or its folder when that is no repo. The home
+/// folder is no project. A path through a link is the same repo.
+fn repos_of<'a>(agents: &'a [MailAgent], home: Option<&Path>) -> HashMap<&'a str, String> {
+    let mut real: HashMap<&str, String> = HashMap::new();
+    agents
+        .iter()
+        .filter_map(|a| {
+            let repo = a.repo.as_deref().or(a.worktree.as_deref()).filter(|r| !r.is_empty())?;
+            let root = real.entry(repo).or_insert_with(|| {
+                Path::new(repo)
+                    .canonicalize()
+                    .map_or_else(|_| repo.to_string(), |p| p.to_string_lossy().into_owned())
+            });
+            Some((a.name.as_str(), root.clone()))
+        })
+        .filter(|(_, root)| home.is_none_or(|h| Path::new(root) != h))
+        .collect()
+}
+
+/// Folders agents worked in that keep no pearls yet, on the board all the same.
+fn without_pearls(agents: &[Entry], places: &HashMap<&str, String>, repos: &[RepoBoard], now: DateTime<Utc>) -> Vec<RepoBoard> {
+    let roots: std::collections::BTreeSet<&String> = agents.iter().filter_map(|e| places.get(e.name.as_str())).collect();
+    roots
+        .into_iter()
+        .filter(|root| Path::new(root.as_str()).is_dir() && !repos.iter().any(|r| r.root == **root))
+        .map(|root| RepoBoard {
+            root: root.clone(),
+            active_at: last_active(root, &[], agents, places, now),
+            board: Board {
+                project: Path::new(root).file_name().map_or_else(|| root.clone(), |n| n.to_string_lossy().into_owned()),
+                cards: Vec::new(),
+            },
+            more: HashMap::new(),
+        })
+        .collect()
+}
+
+/// When something last happened in the repo at `root`, to ten minutes as below.
+fn last_active(root: &str, cards: &[Card], agents: &[Entry], places: &HashMap<&str, String>, now: DateTime<Utc>) -> i64 {
+    let spoke = agents
+        .iter()
+        .filter(|e| places.get(e.name.as_str()).is_some_and(|r| r == root))
+        .map(|e| now.timestamp() - e.idle_secs.max(0));
+    cards.iter().map(|c| c.active_at).chain(spoke).max().unwrap_or(0) / 600 * 600
 }
 
 /// Project id → when an agent on it last said something. To ten minutes, or
@@ -900,6 +963,9 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
         Api::All => {
             let roster = look().await?;
             let asking = asking(&roster);
+            let known = mail.local().map(MailStore::list_agents).transpose()?.unwrap_or_default();
+            let home = dirs_next::home_dir().map(|h| h.canonicalize().unwrap_or(h));
+            let places = repos_of(&known, home.as_deref());
             let mut repos: Vec<RepoBoard> = Vec::new();
             for r in smooth_pearls::Registry::load()?.list() {
                 // A folder that is gone, or a store that won't open, must not hide the others.
@@ -911,6 +977,7 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
                     // Two folders can share one repo's pearls.
                     Ok((root, _)) if repos.iter().any(|r| r.root == root) => {}
                     Ok((root, mut board)) => repos.push(RepoBoard {
+                        active_at: last_active(&root, &board.cards, &roster.agents, &places, Utc::now()),
                         root,
                         more: shorten(&mut board),
                         board,
@@ -918,11 +985,20 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
                     Err(e) => eprintln!("skipped {}: {e:#}", r.path.display()),
                 }
             }
+            let others = without_pearls(&roster.agents, &places, &repos, Utc::now());
+            repos.extend(others);
             repos.sort_by(|a, b| a.root.cmp(&b.root));
             let live: HashMap<&str, &Entry> = roster.agents.iter().filter(|a| !a.is_closed).map(|a| (a.name.as_str(), a)).collect();
-            let known = mail.local().map(MailStore::list_agents).transpose()?.unwrap_or_default();
             let asking = asked(&known, &live, &asking);
-            let agents = newest_first(&live).into_iter().map(|n| who(n, &live, &asking)).collect();
+            let agents = newest_first(&live)
+                .into_iter()
+                .map(|n| Placed {
+                    who: who(n, &live, &asking),
+                    root: places.get(n).cloned(),
+                    session: live[n].session.clone(),
+                    active_at: (Utc::now().timestamp() - live[n].idle_secs.max(0)) / 600 * 600,
+                })
+                .collect();
             serde_json::to_string(&Overview {
                 agents,
                 harnesses: crate::board_screen::usable_harnesses(),
@@ -1137,6 +1213,77 @@ mod tests {
         let live: HashMap<&str, &Entry> = all.iter().map(|e| (e.name.as_str(), e)).collect();
         assert_eq!(newest_first(&live), ["ada", "ahead", "bob", "hours", "ancient"]);
         assert!(newest_first(&HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn a_repo_is_as_recent_as_its_last_agent_or_pearl() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap().join("repo");
+        std::fs::create_dir(&real).unwrap();
+        let root = real.to_string_lossy().into_owned();
+        let mail = MailStore::open(&dir.path().join("mail.db")).unwrap();
+        // The same folder by another way, one that is gone, and no repo at all.
+        let around = real.join("..").join("repo").to_string_lossy().into_owned();
+        for name in ["ada", "gone", "home", "plain"] {
+            mail.register(name, "codex", None, dir.path()).unwrap();
+        }
+        let mut known = mail.list_agents().unwrap();
+        let plain = dir.path().canonicalize().unwrap().to_string_lossy().into_owned();
+        for a in &mut known {
+            a.worktree = match a.name.as_str() {
+                "home" => Some("/my/home".into()),
+                "plain" => Some(plain.clone()),
+                _ => a.worktree.take(),
+            };
+            a.repo = match a.name.as_str() {
+                "ada" => Some(around.clone()),
+                "gone" => Some("/no/such/repo".into()),
+                _ => None,
+            };
+        }
+        let places = repos_of(&known, Some(Path::new("/my/home")));
+        assert_eq!(places.get("plain"), Some(&plain), "a folder that is no repo");
+        assert_eq!(places.get("ada"), Some(&root));
+        assert_eq!(places.get("gone").map(String::as_str), Some("/no/such/repo"));
+        assert_eq!(places.get("home"), None);
+
+        let now = Utc::now();
+        let said = |name: &str, idle_secs| Entry {
+            idle_secs,
+            ..entry(name, true)
+        };
+        let agents = [said("ada", 7_200), said("home", 5)];
+        let hours_ago = |h: i64| (now.timestamp() - h * 3_600) / 600 * 600;
+        assert_eq!(last_active(&root, &[], &agents, &places, now), hours_ago(2), "also one that has stopped");
+        assert_eq!(last_active("/other", &[], &agents, &places, now), 0);
+
+        let agents = [said("ada", 7_200), said("home", 5), said("gone", 5), said("plain", 3_600)];
+        let found = without_pearls(&agents, &places, &[], now);
+        assert_eq!(
+            found
+                .iter()
+                .map(|r| (r.root.as_str(), r.board.project.as_str(), r.active_at))
+                .collect::<Vec<_>>(),
+            [
+                (plain.as_str(), Path::new(&plain).file_name().unwrap().to_str().unwrap(), hours_ago(1)),
+                (root.as_str(), "repo", hours_ago(2))
+            ]
+        );
+        assert_eq!(
+            without_pearls(&agents, &places, &found, now).len(),
+            0,
+            "one that is there already isn't added again"
+        );
+
+        let pearls = PearlStore::open_with_db(&dir.path().join("pearls.db"), &real).unwrap();
+        pearl(&pearls, "Just now", PearlStatus::Open);
+        let roster = Roster {
+            me: "me".into(),
+            agents: Vec::new(),
+            messages: Vec::new(),
+        };
+        let cards = collect(&pearls, None, &roster, &HashSet::new(), now).unwrap().cards;
+        assert!(last_active(&root, &cards, &agents, &places, now) >= hours_ago(0), "a pearl changed since");
     }
 
     fn lane(b: &Board, id: &str) -> Lane {

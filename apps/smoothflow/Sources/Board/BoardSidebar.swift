@@ -5,10 +5,9 @@ import SwiftUI
 struct BoardSidebar: View {
     @ObservedObject var store: BoardStore
     @ObservedObject var app: AppController
+    /// Harness sessions that have a row of their own below.
+    var shownSessions: Set<String> = []
     var rename: (Renaming) -> Void
-    @State private var showsAll = false
-    @AppStorage("sidebar.alone") private var showsAlone = true
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
@@ -59,56 +58,11 @@ struct BoardSidebar: View {
                 Spacer(minLength: Theme.Space.xs)
             }
 
-            ForEach(listed) { p in
-                let projectSelected = app.shown == .team(p.place)
-                row(id: "project.\(p.card.id)", isOn: projectSelected, accentAmber: p.needsYou) { app.open(p.place) } label: {
-                    HStack(alignment: .top, spacing: Theme.Space.sm) {
-                        StateGlyph(p.needsYou ? .ask : p.isWorking ? .on : .quiet)
-                            .padding(.top, 3)
-                        Text(p.title)
-                            .font(Theme.TextStyle.body.weight(projectSelected ? .semibold : .medium))
-                            .foregroundStyle(Color(Theme.ink))
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .help("\(p.card.title) · \(p.card.id)")
-                        Spacer(minLength: Theme.Space.xxs)
-                        if p.crew.count > 1 {
-                            Text("\(p.crew.count)")
-                                .font(Theme.TextStyle.micro.monospacedDigit())
-                                .foregroundStyle(Color(Theme.muted))
-                                .padding(.horizontal, Theme.Space.xs)
-                                .padding(.vertical, 1)
-                                .background(Color(Theme.surfaceElevated), in: Capsule())
-                                .padding(.top, 1)
-                        }
-                    }
-                }
-                .contextMenu {
-                    Button("Rename…") { rename(Renaming(name: p.title) { name in if let name { Task { await store.rename(p.place, to: name) } } }) }
-                }
-
-                if !p.crew.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(p.crew) { a in agent(a, note: a.name == p.lead ? "leads" : a.ago) }
-                    }
-                    .padding(.leading, Theme.Space.md)
-                    .overlay(alignment: .leading) {
-                        Rectangle()
-                            .fill(Color(Theme.border))
-                            .frame(width: 1)
-                            .padding(.leading, Theme.Space.md - 1)
-                            .padding(.vertical, Theme.Space.xxs)
-                    }
-                }
-            }
-
-            if listed.count < open.count {
-                row(id: "more", isOn: false) { showsAll = true } label: {
-                    Text("\(open.count - listed.count) more, nobody on them")
-                        .font(Theme.TextStyle.caption)
-                        .foregroundStyle(Color(Theme.faint))
-                        .padding(.leading, Theme.Space.lg)
+            ForEach(store.board?.work(shown: shownSessions, opened: opened) ?? []) { item in
+                switch item {
+                case let .project(p): project(p)
+                case let .agent(a, folder): agent(a, note: folder ?? a.ago)
+                case let .folder(f): folder(f)
                 }
             }
 
@@ -131,32 +85,77 @@ struct BoardSidebar: View {
                     .accessibilityIdentifier("board.problem")
             }
 
-            if let alone = store.board?.alone, !alone.isEmpty {
-                Button {
-                    withAnimation(Theme.transition(reduceMotion: reduceMotion)) { showsAlone.toggle() }
-                } label: {
-                    HStack(spacing: Theme.Space.xxs) {
-                        Image(systemName: showsAlone ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .frame(width: 10)
-                        Text("ON THEIR OWN")
-                            .font(Theme.TextStyle.sectionHeader)
-                            .tracking(0.7)
-                        Spacer()
-                    }
-                    .foregroundStyle(Color(Theme.faint))
-                    .padding(.horizontal, Theme.Space.sm)
-                    .padding(.top, Theme.Space.md)
-                    .padding(.bottom, Theme.Space.xxs)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+        }
+    }
 
-                if showsAlone {
-                    ForEach(alone) { a in agent(a, note: a.ago) }
+    /// A folder worked in lately with no project and nobody there now.
+    private func folder(_ f: Folder) -> some View {
+        row(id: "folder.\(f.name)", isOn: false) { app.mainWindow?.center.newShell(in: f.root) } label: {
+            Image(systemName: "folder")
+                .font(Theme.TextStyle.caption)
+                .frame(width: 14)
+                .foregroundStyle(Color(Theme.muted))
+            Text(f.name)
+                .font(Theme.TextStyle.callout)
+                .foregroundStyle(Color(Theme.muted))
+                .lineLimit(1)
+            Spacer(minLength: Theme.Space.xs)
+            Text(f.lastActive())
+                .font(Theme.TextStyle.micro)
+                .foregroundStyle(Color(Theme.faint))
+                .fixedSize()
+        }
+        .help("Open a terminal in \(f.root)")
+    }
+
+    @ViewBuilder
+    private func project(_ p: Project) -> some View {
+        let projectSelected = app.shown == .team(p.place)
+        row(id: "project.\(p.card.id)", isOn: projectSelected, accentAmber: p.needsYou) { app.open(p.place) } label: {
+            HStack(alignment: .top, spacing: Theme.Space.sm) {
+                StateGlyph(p.needsYou ? .ask : p.isWorking ? .on : .quiet)
+                    .padding(.top, 3)
+                Text(p.title)
+                    .font(Theme.TextStyle.body.weight(projectSelected ? .semibold : .medium))
+                    .foregroundStyle(Color(Theme.ink))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help("\(p.card.title) · \(p.card.id)")
+                Spacer(minLength: Theme.Space.xxs)
+                if p.crew.count > 1 {
+                    Text("\(p.crew.count)")
+                        .font(Theme.TextStyle.micro.monospacedDigit())
+                        .foregroundStyle(Color(Theme.muted))
+                        .padding(.horizontal, Theme.Space.xs)
+                        .padding(.vertical, 1)
+                        .background(Color(Theme.surfaceElevated), in: Capsule())
+                        .padding(.top, 1)
                 }
             }
         }
+        .contextMenu {
+            Button("Rename…") { rename(Renaming(name: p.title) { name in if let name { Task { await store.rename(p.place, to: name) } } }) }
+        }
+
+        if !p.crew.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(p.crew) { a in agent(a, note: a.name == p.lead ? "leads" : a.ago) }
+            }
+            .padding(.leading, Theme.Space.md)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(Color(Theme.border))
+                    .frame(width: 1)
+                    .padding(.leading, Theme.Space.md - 1)
+                    .padding(.vertical, Theme.Space.xxs)
+            }
+        }
+    }
+
+    private var opened: BoardPlace? {
+        if case let .team(place) = app.shown { return place }
+        return nil
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -170,16 +169,6 @@ struct BoardSidebar: View {
     }
 
     private var waiting: Int { store.board?.agents.filter(\.needsYou).count ?? 0 }
-
-    /// Finished ones are in the overview.
-    private var open: [Project] { store.board?.projects.filter { !$0.card.isDone } ?? [] }
-
-    private var listed: [Project] {
-        if showsAll { return open }
-        var opened: BoardPlace?
-        if case let .team(place) = app.shown { opened = place }
-        return Project.worthListing(open, opened: opened)
-    }
 
     private func agent(_ a: Agent, note: String) -> some View {
         let isOn = app.shown == .agent(a.name)

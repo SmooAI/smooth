@@ -22,6 +22,9 @@ struct SearchView: View {
             field
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    section("Folders", hits.folders) { f in
+                        row(.folder(root: f.root), id: "folder.\(f.name)", f.needsYou ? .ask : f.isWorking ? .on : .quiet, f.name, [f.lastActive()])
+                    }
                     section("Projects", hits.projects) { p in
                         row(.project(root: p.root, id: p.card.id), id: "project.\(p.card.id)", FlowTheme.indicator(for: p), p.title,
                             [p.repo, p.card.isDone ? "finished" : p.card.tasksDone, p.crew.map(\.name).joined(separator: ", ")])
@@ -153,15 +156,17 @@ struct SearchView: View {
 
 /// What the board and the sessions have for a search.
 struct SearchHits: Equatable {
+    var folders: [Folder] = []
     var projects: [Project] = []
     var agents: [Agent] = []
     var sessions: [FlowSession] = []
 
-    var isEmpty: Bool { projects.isEmpty && agents.isEmpty && sessions.isEmpty }
+    var isEmpty: Bool { folders.isEmpty && projects.isEmpty && agents.isEmpty && sessions.isEmpty }
 
     static func of(_ words: [String], board: Board?, sessions: [FlowSession], home: String) -> SearchHits {
         let has = { (texts: [String]) in PearlFinder.matches(words, in: texts.joined(separator: " ")) }
         return SearchHits(
+            folders: words.isEmpty ? [] : (board?.folders() ?? []).filter { has([$0.name]) },
             projects: (board?.projects ?? []).filter { p in has([p.card.title, p.card.id, p.repo] + p.crew.map(\.name)) },
             agents: (board?.agents ?? []).filter { has([$0.name, $0.harnessName, $0.summary]) },
             sessions: words.isEmpty ? [] : sessions.filter { has([$0.displayName(home: home), $0.title, $0.pearlId ?? "", FlowClientRules.projectName($0), $0.kind]) }

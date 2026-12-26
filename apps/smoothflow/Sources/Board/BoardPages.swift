@@ -53,7 +53,7 @@ struct HomePage: View {
         let open = all.filter { !$0.card.isDone }
         let busy = open.filter { !$0.crew.isEmpty }
         let finished = all.filter(\.card.isDone)
-        let shownProjects = busy.isEmpty ? Array(open.prefix(6)) : busy
+        let shownProjects = busy.isEmpty ? Array(open.filter { Folder.isRecent($0.card.activeAt ?? 0, now: .now) }.prefix(6)) : busy
         let workingAgents = board.agents.filter(\.isWorking).count
 
         VStack(alignment: .leading, spacing: Theme.Space.xl) {
@@ -92,7 +92,7 @@ struct HomePage: View {
 
             VStack(alignment: .leading, spacing: Theme.Space.md) {
                 sectionHeading(busy.isEmpty ? "Projects" : "Projects in progress", count: shownProjects.count)
-                if all.isEmpty {
+                if shownProjects.isEmpty {
                     Text("A project is a goal that agents plan, split up and work on together.")
                         .font(Theme.TextStyle.callout)
                         .foregroundStyle(Color(Theme.muted))

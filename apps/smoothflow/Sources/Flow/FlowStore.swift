@@ -69,6 +69,16 @@ final class FlowStore: ObservableObject {
     /// Sidebar groups, by project (the most recent first), plain shells last.
     var grouped: [(project: String, sessions: [Session])] { Self.recentFirst(Self.grouped(ordered)) }
 
+    /// Sessions that ended over a day ago, but not the open one: folded away in the sidebar.
+    func ended(now: Date = .now) -> [Session] { Self.ended(ordered, now: now).filter { $0.id != focusedId } }
+
+    nonisolated static func ended(_ all: [Session], now: Date) -> [Session] {
+        all.filter { s in
+            guard s.state == .done || s.state == .dead, let at = ISO8601DateFormatter.flexible.date(from: s.endedAt ?? s.updatedAt) else { return false }
+            return now.timeIntervalSince(at) > 86_400
+        }
+    }
+
     /// To ten minutes ("2026-12-25T20:1"): two busy projects would keep trading places.
     nonisolated static func recentFirst(_ groups: [(project: String, sessions: [Session])]) -> [(project: String, sessions: [Session])] {
         let all = groups.enumerated().map { i, g in
