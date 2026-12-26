@@ -606,10 +606,11 @@ final class FlowClient {
 
     /// `flow.new`. `kind` is a name from the engine's harness list (th-90c53c);
     /// nil picks the store's default — the first installed harness.
-    public func newSession(prompt: String, kind: String? = nil) {
+    /// `folder`: where on the Mac it starts. nil = the home folder.
+    public func newSession(prompt: String, kind: String? = nil, in folder: String? = nil) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        send(.new(kind: kind ?? store.defaultKind, prompt: trimmed, worktree: nil, project: nil, pearlId: nil, title: nil))
+        send(.new(kind: kind ?? store.defaultKind, prompt: trimmed, worktree: folder, project: nil, pearlId: nil, title: nil))
     }
 
     /// Terminal input: text plus Enter, as raw PTY bytes.

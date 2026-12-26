@@ -67,6 +67,8 @@ struct RootView: View {
                 switch route {
                 case let .session(id):
                     SessionView(client: client, sessionId: id, onBigSmooth: openBigSmooth)
+                case let .folder(root):
+                    FolderView(client: client, root: root)
                 case let .project(root, id):
                     ProjectView(board: client.board, root: root, projectId: id, onBigSmooth: openBigSmooth)
                 case let .agent(name):

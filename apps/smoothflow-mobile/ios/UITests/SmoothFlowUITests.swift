@@ -402,6 +402,27 @@ final class SmoothFlowUITests: XCTestCase {
     }
 
     /// One field finds an agent, a project and a pearl, and opens each.
+    /// A folder has a page, and New starts a session in it.
+    func testAFolderOpensAndAnAgentStartsThere() throws {
+        scrollTo("home.folders").tap()
+        scrollTo("home.folder.smooth").tap()
+        _ = waitFor("folder.title", timeout: 5)
+        shoot("folder")
+        waitFor("folder.start", timeout: 5).tap()
+        XCTAssertTrue(waitFor("sessions.new.folder.smooth", timeout: 5).isSelected)
+        shoot("new-in-folder")
+        let observer = try MockObserver(url: mockURL)
+        defer { observer.close() }
+        let field = waitFor("sessions.new.field", timeout: 5)
+        field.tap()
+        field.typeText("ui-folder")
+        waitFor("sessions.new.send", timeout: 5).tap()
+        XCTAssertTrue(observer.wait(timeout: 10) { frame in
+            let s = frame["session"] as? [String: Any]
+            return s?["title"] as? String == "ui-folder" && s?["worktree"] as? String == "/Users/you/dev/smooai/smooth"
+        }, "it didn't start in the folder")
+    }
+
     func testSearchFindsEverything() throws {
         waitFor("home.search").tap()
         let field = waitFor("search.field")

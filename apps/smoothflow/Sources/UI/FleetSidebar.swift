@@ -7,6 +7,7 @@ struct FleetSidebar: View {
     @ObservedObject var app: AppController
     @State private var renaming: Renaming?
     @State private var typed = ""
+    @State private var showsEnded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -17,25 +18,22 @@ struct FleetSidebar: View {
                 // picked row growing at the bottom edge kept changing the guess
                 // until the app stopped answering.
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    BoardSidebar(store: app.board, app: app) { typed = $0.name; renaming = $0 }
+                    BoardSidebar(store: app.board, app: app, shownSessions: Set(store.ordered.filter { $0.state != .done && $0.state != .dead }.compactMap(\.agentSessionId))) { typed = $0.name; renaming = $0 }
+                    let ended = store.ended()
                     ForEach(store.grouped, id: \.project) { group in
-                        Text(group.project.uppercased())
-                            .font(Theme.TextStyle.sectionHeader)
-                            .tracking(0.7)
-                            .foregroundStyle(Color(Theme.faint))
-                            .padding(.horizontal, Theme.Space.sm)
-                            .padding(.top, Theme.Space.lg)
-                            .padding(.bottom, Theme.Space.xxs)
-                        ForEach(group.sessions) { s in
-                            FleetSessionRow(session: s,
-                                            isSelected: app.shown == .session && store.focusedId == s.id,
-                                            store: store,
-                                            app: app,
-                                            onRename: { title in
-                                                typed = title
-                                                renaming = Renaming(name: typed, hint: "Leave it empty for the automatic name.") { app.rename(s.id, to: $0) }
-                                            })
+                        let sessions = group.sessions.filter { s in !ended.contains { $0.id == s.id } }
+                        if !sessions.isEmpty {
+                            title(group.project == "shells" ? "terminals" : group.project)
+                            ForEach(sessions) { sessionRow($0) }
                         }
+                    }
+                    if !ended.isEmpty {
+                        Button { showsEnded.toggle() } label: {
+                            title("\(showsEnded ? "▾" : "▸") Ended earlier · \(ended.count)").contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("sidebar.ended")
+                        if showsEnded { ForEach(ended) { sessionRow($0) } }
                     }
                 }
                 .padding(.horizontal, Theme.Space.sm)
@@ -54,6 +52,27 @@ struct FleetSidebar: View {
         } message: { r in
             if let hint = r.hint { Text(hint) }
         }
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(Theme.TextStyle.sectionHeader)
+            .tracking(0.7)
+            .foregroundStyle(Color(Theme.faint))
+            .padding(.horizontal, Theme.Space.sm)
+            .padding(.top, Theme.Space.lg)
+            .padding(.bottom, Theme.Space.xxs)
+    }
+
+    private func sessionRow(_ s: Session) -> some View {
+        FleetSessionRow(session: s,
+                        isSelected: app.shown == .session && store.focusedId == s.id,
+                        store: store,
+                        app: app,
+                        onRename: { title in
+                            typed = title
+                            renaming = Renaming(name: typed, hint: "Leave it empty for the automatic name.") { app.rename(s.id, to: $0) }
+                        })
     }
 
     private var header: some View {

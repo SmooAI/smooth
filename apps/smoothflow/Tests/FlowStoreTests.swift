@@ -289,4 +289,15 @@ final class FlowStoreIntegrationTests: XCTestCase {
         ]))
         XCTAssertEqual(groups.map(\.project), ["a", "b", "old", "shells"])
     }
+
+    func testWhatEndedADayAgoIsFoldedAway() {
+        func at(_ id: String, _ state: SessionState, _ time: String) -> Session {
+            var s = Session(id: id, kind: "claude", project: "p", updatedAt: time)
+            s.state = state
+            return s
+        }
+        let now = ISO8601DateFormatter.flexible.date(from: "2026-12-26T12:00:00Z")!
+        let all = [at("old", .done, "2026-12-20T12:00:00Z"), at("gone", .dead, "2026-12-20T12:00:00Z"), at("just", .done, "2026-12-26T11:00:00Z"), at("quiet", .idle, "2026-12-20T12:00:00Z")]
+        XCTAssertEqual(FlowStore.ended(all, now: now).map(\.id), ["old", "gone"])
+    }
 }

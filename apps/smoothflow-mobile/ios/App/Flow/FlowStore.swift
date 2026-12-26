@@ -60,7 +60,10 @@ public final class FlowStore {
     /// The list as the phone draws it (Client Spec §4, th-741245): a pinned
     /// "Needs you" section, then the rest grouped by project, shells last.
     /// Built from `visible`, so a filter narrows rows and empty groups vanish.
-    public var sections: [FlowListSection] { FlowListSection.build(visible) }
+    /// Without a filter, sessions that ended over a day ago get a section of their own.
+    public var sections: [FlowListSection] {
+        FlowListSection.build(visible, endedBefore: filter == nil ? Date(timeIntervalSinceNow: -86_400) : nil)
+    }
 
     public func count(_ bucket: FlowBucket) -> Int { sessions.values.filter { $0.bucket == bucket }.count }
 
@@ -240,7 +243,7 @@ public final class FlowStore {
 /// of its sessions are waiting up in that pinned section.
 public struct FlowListSection: Equatable, Sendable, Identifiable {
     public enum Kind: String, Equatable, Sendable {
-        case needsYou, project, shells
+        case needsYou, project, shells, ended
     }
 
     public var kind: Kind
@@ -257,11 +260,19 @@ public struct FlowListSection: Equatable, Sendable, Identifiable {
 
     /// The pinned section's name.
     public static let needsYouName = "needs-you"
+    /// Sessions that ended a while ago, folded away at the end.
+    public static let endedName = "ended"
     /// The header of sessions without a project.
     public static let noProjectName = "no project"
 
     /// Sections from the list in display order (`FlowStore.visible`).
-    public static func build(_ visible: [FlowSession]) -> [FlowListSection] {
+    public static func build(_ all: [FlowSession], endedBefore limit: Date? = nil) -> [FlowListSection] {
+        let isOld = { (s: FlowSession) in
+            guard let limit, s.bucket == .done, let at = s.endedAt ?? s.updatedAt else { return false }
+            return at < limit
+        }
+        let ended = all.filter(isOld)
+        let visible = all.filter { !isOld($0) }
         let pinned = visible.filter { $0.bucket == .needsYou }
         var out: [FlowListSection] = []
         if !pinned.isEmpty {
@@ -284,6 +295,9 @@ public struct FlowListSection: Equatable, Sendable, Identifiable {
                 sessions: group.sessions,
                 needsYou: waiting
             ))
+        }
+        if !ended.isEmpty {
+            out.append(FlowListSection(kind: .ended, name: endedName, sessions: ended, needsYou: 0))
         }
         return out
     }

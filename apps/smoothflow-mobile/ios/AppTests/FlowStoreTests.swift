@@ -42,7 +42,7 @@ final class FlowStoreTests: XCTestCase {
     // MARK: - Sections (th-741245, Client Spec §4)
 
     private func p(_ id: String, _ state: FlowState, project: String?, kind: String = "claude", updated: TimeInterval) -> FlowSession {
-        FlowSession(id: id, kind: kind, title: id, project: project, state: state, updatedAt: Date(timeIntervalSince1970: updated))
+        FlowSession(id: id, kind: kind, title: id, project: project, state: state, updatedAt: Date(timeIntervalSinceNow: updated - 1000))
     }
 
     private func fleet() -> [FlowSession] {
@@ -55,6 +55,19 @@ final class FlowStoreTests: XCTestCase {
             p("sh", .working, project: "/dev/smooai", kind: "shell", updated: 99),
             p("loose", .idle, project: nil, updated: 5),
         ]
+    }
+
+    func testWhatEndedADayAgoIsFoldedAwayUnlessAskedFor() {
+        let store = FlowStore()
+        store.apply(.hello(daemon: FlowDaemonInfo(), sessions: [
+            p("quiet", .idle, project: "/dev/smooth", updated: -500_000), p("old", .done, project: "/dev/smooth", updated: -500_000),
+            p("sh", .dead, project: nil, kind: "shell", updated: -500_000), p("just", .done, project: "/dev/smooth", updated: 0),
+        ]))
+        XCTAssertEqual(store.sections.map(\.kind), [.project, .ended])
+        XCTAssertEqual(store.sections[0].sessions.map(\.id), ["quiet", "just"], "one still running stays, however quiet")
+        XCTAssertEqual(Set(store.sections[1].sessions.map(\.id)), ["old", "sh"])
+        store.filter = .done
+        XCTAssertFalse(store.sections.contains { $0.kind == .ended }, "asked for the finished ones: all in their places")
     }
 
     func testSectionsPinNeedsYouThenGroupByProjectShellsLast() {

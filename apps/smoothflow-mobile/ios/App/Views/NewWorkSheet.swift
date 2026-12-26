@@ -20,13 +20,18 @@ struct NewWorkSheet: View {
     @State private var refusal: String?
     @FocusState private var promptFocused: Bool
 
-    init(client: FlowClient, initialMode: NewWorkMode = .session) {
+    /// Start in the home folder.
+    @State private var outside = false
+
+    init(client: FlowClient, initialMode: NewWorkMode = .session, root: String? = nil) {
         self.client = client
         _mode = State(initialValue: initialMode)
+        _selectedRepoRoot = State(initialValue: root)
     }
 
     private var store: FlowStore { client.store }
-    private var repos: [Board.Repo] { client.board.board?.repos ?? [] }
+    /// The most recent folder first: it is the likely one.
+    private var repos: [Folder] { client.board.board?.folders(withUnused: true) ?? [] }
 
     private var selectedKind: String {
         if let kind, store.harnesses.contains(where: { $0.name == kind }) { return kind }
@@ -97,6 +102,16 @@ struct NewWorkSheet: View {
                 }
             }
 
+            if !repos.isEmpty {
+                VStack(alignment: .leading, spacing: FlowTheme.Space.sm) {
+                    Text("Folder")
+                        .font(FlowTheme.TextStyle.sectionHeader)
+                        .foregroundStyle(FlowTheme.muted)
+                        .textCase(.uppercase)
+                    folderPicker
+                }
+            }
+
             VStack(alignment: .leading, spacing: FlowTheme.Space.xs) {
                 Text("Prompt")
                     .font(FlowTheme.TextStyle.sectionHeader)
@@ -159,6 +174,39 @@ struct NewWorkSheet: View {
         .padding(.horizontal, -FlowTheme.Space.lg)
     }
 
+    private var folderPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: FlowTheme.Space.sm) {
+                ForEach(repos) { folder in
+                    folderChip(folder.name, id: folder.name, selected: !outside && folder.root == activeRepoRoot) {
+                        outside = false
+                        selectedRepoRoot = folder.root
+                    }
+                }
+                folderChip("Home folder", id: "none", selected: outside) { outside = true }
+            }
+            .padding(.horizontal, FlowTheme.Space.lg)
+        }
+        .padding(.horizontal, -FlowTheme.Space.lg)
+    }
+
+    private func folderChip(_ name: String, id: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(name)
+                .font(FlowTheme.TextStyle.label)
+                .padding(.horizontal, FlowTheme.Space.md)
+                .padding(.vertical, FlowTheme.Space.xs + 2)
+                .foregroundStyle(selected ? FlowTheme.ground : FlowTheme.ink)
+                .background(selected ? FlowTheme.ink : FlowTheme.surfaceElevated, in: Capsule())
+                .overlay(Capsule().strokeBorder(selected ? FlowTheme.ink : FlowTheme.border, lineWidth: 1))
+                .frame(minHeight: FlowTheme.touchTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("sessions.new.folder.\(id)")
+    }
+
     private var selectedHarnessNote: AnyView? {
         guard let h = store.harnesses.first(where: { $0.name == selectedKind }), h.isDegraded, let health = h.health else { return nil }
         return AnyView(
@@ -184,7 +232,7 @@ struct NewWorkSheet: View {
     private func submitSession() {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        client.newSession(prompt: trimmed, kind: selectedKind)
+        client.newSession(prompt: trimmed, kind: selectedKind, in: outside ? nil : activeRepoRoot)
         prompt = ""
         dismiss()
     }
@@ -228,16 +276,16 @@ struct NewWorkSheet: View {
 
             if repos.count > 1 {
                 VStack(alignment: .leading, spacing: FlowTheme.Space.xs) {
-                    Text("Repository")
+                    Text("Folder")
                         .font(FlowTheme.TextStyle.sectionHeader)
                         .foregroundStyle(FlowTheme.muted)
                         .textCase(.uppercase)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: FlowTheme.Space.sm) {
-                            ForEach(repos, id: \.root) { repo in
+                            ForEach(repos) { repo in
                                 let selected = repo.root == activeRepoRoot
                                 Button { selectedRepoRoot = repo.root } label: {
-                                    Text(repo.project)
+                                    Text(repo.name)
                                         .font(FlowTheme.TextStyle.label)
                                         .padding(.horizontal, FlowTheme.Space.md)
                                         .frame(minHeight: FlowTheme.touchTarget)
@@ -255,7 +303,7 @@ struct NewWorkSheet: View {
                     Text("In")
                         .font(FlowTheme.TextStyle.caption)
                         .foregroundStyle(FlowTheme.muted)
-                    Text(repo.project)
+                    Text(repo.name)
                         .font(FlowTheme.TextStyle.caption.weight(.semibold))
                         .foregroundStyle(FlowTheme.ink)
                         .padding(.horizontal, FlowTheme.Space.sm)

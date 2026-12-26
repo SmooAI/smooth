@@ -1,5 +1,15 @@
 # SmoothFlow for iPhone
 
+## 0.15.0
+
+- Projects is one list, the newest first, whichever folder something is in. The folder is a small label.
+- Every folder has a page: its agents, projects and started tasks, and a button that starts an agent there.
+- New asks which folder to work in. Before, every session started in your home folder.
+- Sessions that ended over a day ago are folded into Ended earlier. Plain terminals are called Terminals, and one that is over says closed.
+- Opening an agent or a session from Home could freeze the app until iOS closed it. It no longer does.
+- An agent is no longer listed twice.
+- The Mac needs the newest SmoothFlow for the exact order.
+
 ## 0.14.1
 
 - You can switch to another app, such as screen sharing, to click Allow on the Mac. The question no longer goes away. The Mac needs the newest SmoothFlow to wait longer than half a minute.

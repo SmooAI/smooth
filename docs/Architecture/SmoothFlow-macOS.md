@@ -111,13 +111,19 @@ never removed, and a corrupt or newer-version value is ignored.
 The sidebar starts with your projects and the agents on them, the same ones the
 [web app](SmoothFlow-Web.md) and `th board` show. Sessions are listed below them.
 
+They are in one list, the newest first, whichever folder they are in. One that was quiet
+for 14 days with nobody on it is left out; Search and Pearls still find it. How that is
+told: [SmoothFlow for iPhone](../Engineering/SmoothFlow-iOS.md). Sessions that ended over
+a day ago are folded into "Ended earlier"; nothing is deleted.
+
 | Click                              | You get                                                                   |
 | ---------------------------------- | ------------------------------------------------------------------------- |
 | a project                          | everybody's terminal: the leader on the left, helpers beside it           |
 | an agent                           | that agent alone, with the whole tab, and its task and messages beside it |
 | **Only this**, **Show all** or ⌘⇧↩ | from the team to one agent, and back                                      |
-| Overview (⌘0)                      | every question that waits for you, and all projects                       |
+| Overview (⌘0)                      | every question that waits for you, and the projects in progress           |
 | Pearls (⌥⌘0)                       | every pearl of every project, in 3D                                       |
+| a folder                           | a terminal there: it was worked in lately, and nobody is there now        |
 | New project…                       | a form for the goal, the folder and who works on it                       |
 
 Agents that join or leave get and lose their pane by themselves. **Closing a pane
