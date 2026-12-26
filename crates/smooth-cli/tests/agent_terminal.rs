@@ -297,7 +297,7 @@ fn one_in_a_window_of_its_own_is_watched_and_then_moved() {
 
     mac.pty.write(b"\x14").unwrap();
     mac.wait("Move cc-work-aaaa here?");
-    mac.wait("after this turn");
+    mac.wait("After this turn");
     mac.pty.write(b"n").unwrap();
     own.wait("shell is back");
     own.wait("was moved to another window");
