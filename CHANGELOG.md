@@ -1,5 +1,15 @@
 # @smooai/smooth
 
+## 0.108.0
+
+### Minor Changes
+
+- f0144a6: SmoothFlow lists projects and agents in one list, the newest first, whichever folder they are in. `th board all` tells when something last happened in each folder and each agent's folder and session, and includes folders agents worked in that keep no pearls. Sessions that ended over a day ago are folded away.
+
+### Patch Changes
+
+- d9db998: Pairing a phone by tapping your Mac now survives the phone app being paused: the question stays on the Mac for five minutes, and the phone picks up the answer when it comes back.
+
 ## 0.107.0
 
 ### Minor Changes
