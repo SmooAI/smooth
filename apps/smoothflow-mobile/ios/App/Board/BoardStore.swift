@@ -17,6 +17,8 @@ final class BoardStore {
     private(set) var board: Board?
     private(set) var stories: [Key: Story] = [:]
     private(set) var problem: String?
+    /// What each folder's page says, by its root.
+    private(set) var folders: [String: FolderBrief] = [:]
     /// Closed agents being opened again.
     private(set) var resuming: Set<String> = []
     /// Half-written messages, by what they are for.
@@ -35,6 +37,7 @@ final class BoardStore {
         storyTurns = storyTurns.mapValues { $0 + 1 }
         board = nil
         stories = [:]
+        folders = [:]
         problem = nil
     }
 
@@ -79,6 +82,34 @@ final class BoardStore {
             stories[key] = story
         } catch {
             // What was known stays; the overview says when the Mac is gone.
+        }
+    }
+
+    /// Its page: git, files and where things stand. The Mac reads logs and asks
+    /// GitHub for it, so not as often as the rest.
+    func follow(folder root: String) async {
+        while !Task.isCancelled {
+            var pause = 15
+            do {
+                let brief = try JSONDecoder().decode(FolderBrief.self, from: await ask("folder", ["root": .string(root)].json))
+                if folders[root] != brief { folders[root] = brief }
+            } catch is CancellationError {
+                pause = 3
+            } catch {
+                // An older Mac has no such page; the agents and projects are still there.
+                pause = 60
+            }
+            try? await Task.sleep(for: .seconds(pause))
+        }
+    }
+
+    /// One file that a folder's page lists.
+    func file(_ path: String, in root: String) async -> Result<Data, Refusal> {
+        struct Sent: Decodable { var data: Data }
+        do {
+            return .success(try JSONDecoder().decode(Sent.self, from: await ask("file", ["root": .string(root), "path": .string(path)].json)).data)
+        } catch {
+            return .failure(Self.refusal(error) ?? Refusal(text: "The connection to your Mac was lost. Try again."))
         }
     }
 

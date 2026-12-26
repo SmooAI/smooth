@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// One folder: who works there, its projects and the tasks somebody has started.
+/// One folder: what it is, where things stand, who works there, the files they
+/// made, its projects and the tasks somebody has started.
 struct FolderView: View {
     let client: FlowClient
     let root: String
     @State private var starts = false
+    @State private var showsClosed = false
     @State private var showsOlder = false
 
     private var folder: Folder? { client.board.board?.folders().first { $0.root == root } }
@@ -22,10 +24,12 @@ struct FolderView: View {
                     .padding(FlowTheme.Space.lg)
             }
         }
+        .accessibilityIdentifier("folder.page")
         .background(FlowTheme.ground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $starts) { NewWorkSheet(client: client, root: root) }
         .task { await client.board.follow() }
+        .task(id: root) { await client.board.follow(folder: root) }
     }
 
     @ViewBuilder
@@ -33,6 +37,7 @@ struct FolderView: View {
         let listed = folder.listedGoals()
         let older = folder.goals.filter { !listed.contains($0) }
         let work = folder.recentWork()
+        let brief = client.board.folders[root]
         VStack(alignment: .leading, spacing: FlowTheme.Space.md) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(folder.name)
@@ -40,14 +45,28 @@ struct FolderView: View {
                     .foregroundStyle(FlowTheme.ink)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("folder.title")
-                Text("Last worked in: \(folder.lastActive())")
-                    .font(FlowTheme.TextStyle.caption)
-                    .foregroundStyle(FlowTheme.muted)
+                if !folder.lastActive().isEmpty {
+                    Text("Last worked in: \(folder.lastActive())")
+                        .font(FlowTheme.TextStyle.caption)
+                        .foregroundStyle(FlowTheme.muted)
+                }
+                if let about = brief?.about, !about.isEmpty {
+                    Text(about)
+                        .font(FlowTheme.TextStyle.callout)
+                        .foregroundStyle(FlowTheme.muted)
+                        .padding(.top, FlowTheme.Space.xs)
+                        .accessibilityIdentifier("folder.about")
+                }
             }
+            if let brief, brief.branch != nil || brief.site != nil { FolderChips(brief: brief) }
             Button("Start an agent here") { starts = true }
                 .buttonStyle(FlowPrimaryButtonStyle(fullWidth: true))
                 .accessibilityIdentifier("folder.start")
 
+            if let stand = brief?.stands {
+                title("Where things stand")
+                StandCard(stand: stand)
+            }
             if !folder.agents.isEmpty {
                 title("Agents")
                 ForEach(folder.agents) { AgentSummaryRow(agent: $0, board: client.board) }
@@ -55,7 +74,15 @@ struct FolderView: View {
             let closed = client.board.board?.closedAgents().filter { $0.root == folder.root } ?? []
             if !closed.isEmpty {
                 title("Closed agents")
-                ForEach(closed) { AgentSummaryRow(agent: $0, board: client.board) }
+                ForEach(closed.prefix(Board.closedListed)) { AgentSummaryRow(agent: $0, board: client.board) }
+                if closed.count > Board.closedListed {
+                    FoldLine(title: "Older closed agents", count: closed.count - Board.closedListed, isOpen: $showsClosed)
+                    if showsClosed { ForEach(closed.dropFirst(Board.closedListed)) { AgentSummaryRow(agent: $0, board: client.board) } }
+                }
+            }
+            if let files = brief?.files, !files.isEmpty {
+                title("Files")
+                FolderFiles(files: files, root: root, board: client.board)
             }
             if !listed.isEmpty {
                 title("Projects")
@@ -64,6 +91,10 @@ struct FolderView: View {
             if !work.isEmpty {
                 title("Started tasks")
                 ForEach(work, id: \.id) { task($0) }
+            }
+            if let commits = brief?.commits, !commits.isEmpty {
+                title("Recent commits")
+                CommitList(commits: commits)
             }
             if !older.isEmpty {
                 FoldLine(title: "Older projects", count: older.count, isOpen: $showsOlder)

@@ -58,12 +58,12 @@ final class SmoothFlowUITests: XCTestCase {
         return el
     }
 
-    /// Swipes the sessions list up until `identifier` is on screen: rows below the
+    /// Swipes a list up until `identifier` is on screen: rows below the
     /// fold are lazy (not in the tree), and the grouped list (th-741245) moves
     /// rows around, so tests find rows by identifier, never by position.
-    private func scrollTo(_ identifier: String, maxSwipes: Int = 8, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    private func scrollTo(_ identifier: String, on screen: String = "sessions.list", maxSwipes: Int = 8, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let el = element(identifier)
-        let list = waitFor("sessions.list", file: file, line: line)
+        let list = waitFor(screen, file: file, line: line)
         var swipes = 0
         while !(el.exists && el.isHittable), swipes < maxSwipes {
             list.swipeUp(velocity: .slow)
@@ -424,7 +424,22 @@ final class SmoothFlowUITests: XCTestCase {
         scrollTo("home.folders").tap()
         scrollTo("home.folder.smooth").tap()
         _ = waitFor("folder.title", timeout: 5)
+        XCTAssertTrue(app.staticTexts["Where things stand"].waitForExistence(timeout: 10))
         shoot("folder")
+        scrollTo("folder.file.login-plan.md", on: "folder.page").tap()
+        XCTAssertTrue(app.staticTexts["The profile can wait."].waitForExistence(timeout: 10))
+        shoot("folder-markdown")
+        app.buttons["Done"].firstMatch.tap()
+        scrollTo("folder.file.before.html", on: "folder.page").tap()
+        XCTAssertTrue(app.staticTexts["This file is 17 MB, too big to send to a phone. Open it on the Mac."].waitForExistence(timeout: 10))
+        shoot("folder-files")
+        scrollTo("folder.file.login-audit.pdf", on: "folder.page").tap()
+        XCTAssertTrue(app.navigationBars["login-audit"].waitForExistence(timeout: 15) || app.navigationBars["login-audit.pdf"].exists, "the PDF is not on screen")
+        shoot("folder-pdf")
+        // Its label is iOS's: a word before 26, a cross since.
+        app.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close', 'close'}")).firstMatch.tap()
+        element("folder.page").swipeDown()
+        element("folder.page").swipeDown()
         waitFor("folder.start", timeout: 5).tap()
         XCTAssertTrue(waitFor("sessions.new.folder.smooth", timeout: 5).isSelected)
         shoot("new-in-folder")

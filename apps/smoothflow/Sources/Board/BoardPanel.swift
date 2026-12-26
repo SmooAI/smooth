@@ -49,25 +49,39 @@ struct BoardPanel: View {
     }
 }
 
-private enum PanelTab: String { case chat = "Chat", tasks = "Tasks", task = "Task", team = "Team", docs = "Docs", changes = "Changes" }
+enum PanelTab: String {
+    case chat = "Chat", tasks = "Tasks", task = "Task", team = "Team", docs = "Docs", changes = "Changes"
+
+    /// The tabs to show and the one that is open. `all`: those with something in
+    /// them. While that is still being read, the one picked last stays.
+    static func choose(_ picked: PanelTab, of all: [PanelTab], isReading: Bool) -> (all: [PanelTab], shown: PanelTab) {
+        // An agent has a task where a project has tasks.
+        let wanted = picked == .task || picked == .tasks ? all.first { $0 == .task || $0 == .tasks } ?? .chat : picked
+        guard !all.contains(wanted) else { return (all, wanted) }
+        return isReading ? (all + [wanted], wanted) : (all, .chat)
+    }
+}
 
 private struct Tabs<Content: View>: View {
+    /// Those with something in them.
     let all: [PanelTab]
+    var isReading = false
     @ViewBuilder let content: (PanelTab) -> Content
     @AppStorage("board.tab") private var picked = PanelTab.chat
 
     var body: some View {
-        // An agent has a task where a project has tasks.
-        let shown = all.contains(picked) ? picked : picked == .task || picked == .tasks ? all[1] : .chat
-        HStack(spacing: Theme.Space.lg) {
-            ForEach(all, id: \.self) { tab in
-                PanelTabButton(title: tab.rawValue, isSelected: tab == shown) { picked = tab }
-                    .accessibilityIdentifier("panel.tab.\(tab.rawValue)")
-                    .accessibilityAddTraits(tab == shown ? .isSelected : [])
+        let (all, shown) = PanelTab.choose(picked, of: all, isReading: isReading)
+        if all.count > 1 {
+            HStack(spacing: Theme.Space.lg) {
+                ForEach(all, id: \.self) { tab in
+                    PanelTabButton(title: tab.rawValue, isSelected: tab == shown) { picked = tab }
+                        .accessibilityIdentifier("panel.tab.\(tab.rawValue)")
+                        .accessibilityAddTraits(tab == shown ? .isSelected : [])
+                }
             }
+            .padding(.horizontal, Theme.Space.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, Theme.Space.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
         PresenceDivider()
         content(shown).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -137,7 +151,8 @@ struct ProjectPanel: View {
                     .padding(.top, 4)
                 ProjectName(project: project, actions: actions)
             }
-            Text([card.references, project.repo, card.tasksDone, card.isDone ? "finished" : lead.map { "led by \($0)" } ?? "nobody is on it"].joined(separator: " · "))
+            FolderLink(name: project.repo, root: project.root, actions: actions)
+            Text([card.references, card.tasksDone, card.isDone ? "finished" : lead.map { "led by \($0)" } ?? "nobody is on it"].joined(separator: " · "))
                 .font(Theme.TextStyle.caption)
                 .foregroundStyle(Color(Theme.muted))
                 .textSelection(.enabled)
@@ -147,7 +162,11 @@ struct ProjectPanel: View {
         .padding(.bottom, Theme.Space.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .task { await actions.store.follow(key) }
-        Tabs(all: [.chat, .tasks, .team, .docs, .changes]) { tab in
+        let tabs: [(PanelTab, Bool)] = [
+            (.chat, true), (.tasks, (story?.tasks.count ?? card.total) > 0), (.team, true),
+            (.docs, story?.docs.isEmpty == false), (.changes, story?.changes.isEmpty == false),
+        ]
+        Tabs(all: tabs.filter(\.1).map(\.0), isReading: story == nil) { tab in
             switch tab {
             case .tasks, .task: TasksPage(project: project, board: board, story: story, actions: actions)
             case .team: Page { TeamPage(project: project, story: story, lead: lead, actions: actions) }
@@ -177,6 +196,24 @@ struct ProjectPanel: View {
                      })
                      .padding(Theme.Space.md)
         }
+    }
+}
+
+/// To the page of the folder something is in.
+private struct FolderLink: View {
+    let name, root: String
+    let actions: BoardActions
+
+    var body: some View {
+        Button { actions.showFolder(root) } label: {
+            Label(name, systemImage: "folder")
+                .font(Theme.TextStyle.caption.weight(.medium))
+                .foregroundStyle(Color(Theme.ink))
+                .underline()
+        }
+        .buttonStyle(.plain)
+        .help("Everything in \(root)")
+        .accessibilityIdentifier("panel.folder")
     }
 }
 
@@ -247,6 +284,7 @@ struct AgentPanel: View {
                     .foregroundStyle(Color(Theme.ink))
                     .accessibilityIdentifier("panel.name")
             }
+            if let place = board.repos.first(where: { $0.root == who.root }) { FolderLink(name: place.project, root: place.root, actions: actions) }
             HStack(spacing: Theme.Space.xxs) {
                 Text("\(who.harnessName) · \(who.doing)" + (job.project == nil ? "" : leads == nil ? " · on" : " · leads"))
                     .foregroundStyle(Color(who.needsYou ? Theme.amber : Theme.muted))
@@ -267,13 +305,20 @@ struct AgentPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: said) { await actions.store.follow(said) }
         .task(id: work) { await actions.store.follow(work) }
-        Tabs(all: [.chat, leads == nil ? .task : .tasks, .docs, .changes]) { tab in
+        let docs = Story.docs(of: done, and: story)
+        // Without a pearl, what it changed where it works.
+        let changes = work == nil ? story : done
+        let tabs: [(PanelTab, Bool)] = [
+            (.chat, true),
+            (leads == nil ? .task : .tasks, leads.map { (done?.tasks.count ?? $0.card.total) > 0 } ?? (job.card != nil || story?.tasks.isEmpty == false)),
+            (.docs, !docs.isEmpty), (.changes, changes?.changes.isEmpty == false),
+        ]
+        Tabs(all: tabs.filter(\.1).map(\.0), isReading: story == nil || work != nil && done == nil) { tab in
             switch tab {
             case .tasks where leads != nil: TasksPage(project: leads!, board: board, story: done, actions: actions)
             case .task, .tasks, .team: task(done, steps: story?.tasks ?? [])
-            case .docs: DocsPage(docs: done == nil && story == nil ? nil : Story.docs(of: done, and: story))
-            // Without a pearl, what it changed where it works.
-            case .changes: ChangesPage(story: work == nil ? story : done)
+            case .docs: DocsPage(docs: done == nil && story == nil ? nil : docs)
+            case .changes: ChangesPage(story: changes)
             case .chat: chat(story)
             }
         }

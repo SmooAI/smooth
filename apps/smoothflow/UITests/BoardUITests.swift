@@ -74,6 +74,16 @@ final class BoardUITests: FlowUITestCase {
         XCTAssertTrue(waitUntil { self.app.staticTexts["Quick login"].exists || self.element("board.project.th-login1").label.contains("Quick login") }, dump())
     }
 
+    func testAProjectLeadsToItsFoldersPage() {
+        element("board.project.th-login1").click()
+        element("panel.folder").click()
+        XCTAssertTrue(waitUntil { self.app.staticTexts["folder.title"].exists && self.app.staticTexts["Where things stand"].exists }, dump())
+        element("folder.file.protocol.md").click()
+        XCTAssertTrue(waitUntil { self.app.staticTexts.containing(NSPredicate(format: "value CONTAINS 'protocol' OR label CONTAINS 'protocol'")).count > 1 }, dump())
+        element("folder.start").click()
+        XCTAssertTrue(waitUntil { !self.app.staticTexts["folder.title"].exists }, dump())
+    }
+
     func testAMessageGoesToTheLeader() {
         element("board.project.th-login1").click()
         // The panel opens on the tab that was looked at last.

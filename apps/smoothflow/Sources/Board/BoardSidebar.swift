@@ -108,7 +108,7 @@ struct BoardSidebar: View {
 
     /// A folder worked in lately with no project and nobody there now.
     private func folder(_ f: Folder) -> some View {
-        row(id: "folder.\(f.name)", isOn: false) { app.mainWindow?.center.newShell(in: f.root) } label: {
+        row(id: "folder.\(f.name)", isOn: app.shown == .folder(f.root)) { app.showBoard(.folder(f.root)) } label: {
             Image(systemName: "folder")
                 .font(Theme.TextStyle.caption)
                 .frame(width: 14)
@@ -123,7 +123,7 @@ struct BoardSidebar: View {
                 .foregroundStyle(Color(Theme.faint))
                 .fixedSize()
         }
-        .help("Open a terminal in \(f.root)")
+        .help(f.root)
     }
 
     @ViewBuilder

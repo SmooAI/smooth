@@ -281,18 +281,25 @@ fn commits(root: &Path, now: DateTime<Utc>) -> Vec<Commit> {
 /// The newest of what an agent said it is at and what was noted on a pearl.
 fn stands(pearls: Option<&PearlStore>, here: &[Here], now: DateTime<Utc>) -> Option<Stand> {
     let noted = pearls.and_then(|p| last_checkpoint(p).ok().flatten());
-    let said = here.iter().map(|h| h.agent).find(|a| !a.summary.trim().is_empty()).map(|a| {
-        let at = now - chrono::Duration::seconds(a.idle_secs.max(0));
-        (
-            at,
-            Stand {
-                text: a.summary.trim().to_string(),
-                next: None,
-                from: a.name.clone(),
-                ago: ago(at, now),
-            },
-        )
-    });
+    // By the age of the words: an agent busy now may have been summed up days ago.
+    let written = |a: &Entry| a.summary_secs.max(a.idle_secs).max(0);
+    let said = here
+        .iter()
+        .map(|h| h.agent)
+        .filter(|a| !a.summary.trim().is_empty())
+        .min_by_key(|a| written(a))
+        .map(|a| {
+            let at = now - chrono::Duration::seconds(written(a));
+            (
+                at,
+                Stand {
+                    text: a.summary.trim().to_string(),
+                    next: None,
+                    from: a.name.clone(),
+                    ago: ago(at, now),
+                },
+            )
+        });
     let noted = noted.map(|(at, text, next, from)| {
         (
             at,
@@ -461,6 +468,7 @@ mod tests {
             has_terminal: false,
             needs_summary: false,
             idle_secs,
+            summary_secs: idle_secs,
             session: None,
         }
     }
@@ -625,5 +633,13 @@ mod tests {
         );
         assert_eq!(stands(None, &here, Utc::now()).unwrap().from, "ada");
         assert_eq!(stands(None, &[], Utc::now()), None);
+
+        // Busy a minute ago, but what is written about it is from yesterday.
+        let mut busy = agent("bob", "Released 1.0", 60);
+        busy.summary_secs = 86_400;
+        let place = || tmp.path().into();
+        let here = [Here { agent: &busy, place: place() }, Here { agent: &old, place: place() }];
+        assert_eq!(stands(None, &here, Utc::now()).unwrap().from, "ada");
+        assert_eq!(stands(None, &here[..1], Utc::now()).unwrap().ago, "1d");
     }
 }
