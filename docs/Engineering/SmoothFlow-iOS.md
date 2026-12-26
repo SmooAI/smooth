@@ -35,7 +35,8 @@ Mac's own Tailscale address. There is no account and no server in between.
 - An agent's Terminal tab uses the frames of a session's terminal, with
   `agent:<name>` as the session. It shows what `th board terminal <name>` does: the
   agent's own screen, or **Watching** for one that runs in another window on the Mac.
-  From there **ctrl** then **t** takes it over.
+  What is typed there goes to it as a message, and a tap on **Continue here** moves
+  its session into a terminal of our own (`crates/smooth-cli/src/watch.rs`).
 
 Big Smooth's dot stays hidden until something answers it (`RootView.onBigSmoothSend`).
 

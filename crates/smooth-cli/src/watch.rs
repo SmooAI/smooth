@@ -178,7 +178,9 @@ impl App {
     }
 
     fn click(&mut self, x: u16, y: u16) -> Act {
-        let key = self.buttons.iter().find(|(r, _)| r.contains((x, y).into())).map(|(_, k)| *k);
+        // A finger is less exact than a mouse, and the line above does nothing.
+        let at = |y: u16| self.buttons.iter().find(|(r, _)| r.contains((x, y).into())).map(|(_, k)| *k);
+        let key = at(y).or_else(|| at(y.saturating_add(1)));
         key.map_or(Act::Nothing, |k| self.pressed(k))
     }
 
@@ -300,17 +302,20 @@ impl App {
     }
 
     fn draw_bar(&mut self, f: &mut Frame, area: Rect) {
-        let choices: &[(&str, KeyCode)] = match self.ask {
-            Ask::Nothing if self.is_closed => &[("ctrl+t open it here", KeyCode::F(2))],
-            Ask::Nothing => &[("ctrl+t take over", KeyCode::F(2))],
-            Ask::Sure if self.log.is_working => &[
-                ("enter after this turn", KeyCode::Enter),
-                ("n now, mid-turn", KeyCode::Char('n')),
-                ("esc cancel", KeyCode::Esc),
-            ],
-            Ask::Sure => &[("enter move it", KeyCode::Enter), ("esc cancel", KeyCode::Esc)],
-            Ask::Waiting => &[("n now, mid-turn", KeyCode::Char('n')), ("esc cancel", KeyCode::Esc)],
-            Ask::Moving => &[],
+        // The keys come after the buttons: a phone has room for the buttons only.
+        let leave = if self.window == Window::Persons { " · ctrl+c leaves" } else { "" };
+        let (choices, keys): (&[(&str, KeyCode)], String) = match self.ask {
+            Ask::Nothing => (
+                &[("Continue here", KeyCode::F(2))],
+                format!("ctrl+t · enter sends{leave} · from its log, not its screen"),
+            ),
+            Ask::Sure if self.log.is_working => (
+                &[("After this turn", KeyCode::Enter), ("Now", KeyCode::Char('n')), ("Cancel", KeyCode::Esc)],
+                "enter · n · esc".into(),
+            ),
+            Ask::Sure => (&[("Continue here", KeyCode::Enter), ("Cancel", KeyCode::Esc)], "enter · esc".into()),
+            Ask::Waiting => (&[("Now", KeyCode::Char('n')), ("Cancel", KeyCode::Esc)], "n · esc".into()),
+            Ask::Moving => (&[], String::new()),
         };
         self.buttons.clear();
         let mut x = area.x;
@@ -326,10 +331,7 @@ impl App {
             self.buttons.extend(button);
             put(f, " ".into(), Style::default(), None);
         }
-        if self.ask == Ask::Nothing {
-            let leave = if self.window == Window::Persons { " · ctrl+c leaves" } else { "" };
-            put(f, format!("enter sends{leave} · from its log, not its screen"), theme::muted(), None);
-        }
+        put(f, keys, theme::muted(), None);
     }
 
     fn lines(&self, width: usize) -> Vec<Line<'static>> {
@@ -413,7 +415,7 @@ mod tests {
         assert!(s.contains("from its log, not its screen") && !s.contains("ctrl+c leaves"), "{s}");
         // The newest stays in view, down to a phone.
         let s = screen(&mut app(false), 30, 8);
-        assert!(s.contains("○ idle") && s.contains("tests pass.") && s.contains("take over"), "{s}");
+        assert!(s.contains("○ idle") && s.contains("tests pass.") && s.contains("[ Continue here ]"), "{s}");
     }
 
     #[test]
@@ -443,20 +445,20 @@ mod tests {
     #[test]
     fn moving_it_asks_first_and_can_wait_for_the_turn() {
         let mut a = app(true);
-        click(&mut a, "take over");
+        click(&mut a, "Continue here");
         let s = screen(&mut a, 100, 20);
         assert!(
-            s.contains("Move bob here?") && s.contains("dev server, stops") && s.contains("after this turn"),
+            s.contains("Move bob here?") && s.contains("dev server, stops") && s.contains("After this turn"),
             "{s}"
         );
         a.insert("not typed into the question");
         assert!(a.typed.is_empty());
-        click(&mut a, "after this turn");
+        click(&mut a, "After this turn");
         assert_eq!(a.ask, Ask::Waiting);
-        click(&mut a, "esc cancel");
+        click(&mut a, "Cancel");
         assert_eq!(a.ask, Ask::Nothing);
-        click(&mut a, "take over");
-        click(&mut a, "now, mid-turn");
+        click(&mut a, "Continue here");
+        click(&mut a, "Now");
         assert_eq!(a.ask, Ask::Moving);
 
         // With nothing to wait for there is only one way.
@@ -469,11 +471,27 @@ mod tests {
     }
 
     #[test]
+    fn every_button_fits_a_phone_and_takes_a_tap_just_above_it() {
+        let mut a = app(true);
+        a.ask = Ask::Sure;
+        let s = screen(&mut a, 44, 20);
+        assert!(s.contains("[ After this turn ] [ Now ] [ Cancel ]"), "{s}");
+
+        let mut a = app(false);
+        screen(&mut a, 44, 20);
+        let button = a.buttons[0].0;
+        a.click(button.x, button.y + 1);
+        assert_eq!(a.ask, Ask::Nothing, "the line to write on is no button");
+        a.click(button.x, button.y - 1);
+        assert_eq!(a.ask, Ask::Sure);
+    }
+
+    #[test]
     fn one_that_was_closed_opens_without_a_question() {
         let mut a = app(false);
         a.is_closed = true;
         assert!(screen(&mut a, 100, 20).contains("✕ closed"));
-        click(&mut a, "open it here");
+        click(&mut a, "Continue here");
         assert_eq!(a.ask, Ask::Moving);
     }
 

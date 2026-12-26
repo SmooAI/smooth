@@ -2029,7 +2029,7 @@ still opens: `th resume <name>`, or its pane in SmoothFlow, shows **Watching**. 
 is drawn from the session's log, so it has what was said and done, not the
 screen itself. What you type there reaches the agent as a message.
 
-- **ctrl+t takes it over.** After you confirm, the agent closes in its old window
+- **Continue here (ctrl+t) takes it over.** After you confirm, the agent closes in its old window
   and goes on here in the same conversation, with the model and permissions it was
   started with. Anything else running inside that window, like a dev server, stops.
 - While it works you choose: after this turn, or now, which cuts the turn off. If
