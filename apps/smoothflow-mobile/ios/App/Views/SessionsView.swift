@@ -5,7 +5,7 @@ enum HomeRoute: Hashable {
     case session(String)
     case folder(root: String)
     case project(root: String, id: String)
-    case agent(name: String)
+    case agent(name: String, terminal: Bool = false)
     case pearl(LoosePearl)
     case pearls
     case search
@@ -26,6 +26,7 @@ struct SessionsView: View {
     private var board: Board? { client.board.board }
     private var boardAsks: [Job] { board?.asks ?? [] }
     @State private var showsFolders = false
+    @State private var showsEarlier = false
     @State private var showsEnded = false
     /// Agents that have a session row below.
     private var shownSessions: Set<String> {
@@ -274,6 +275,7 @@ struct SessionsView: View {
     private var projectsSection: some View {
         let folders = folders
         let work = board?.work(shown: shownSessions) ?? []
+        let earlier = board?.earlierAgents(shown: shownSessions) ?? []
         VStack(alignment: .leading, spacing: FlowTheme.Space.sm) {
             HStack(spacing: FlowTheme.Space.xs) {
                 Text("Projects")
@@ -343,11 +345,18 @@ struct SessionsView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("home.project.\(project.card.id)")
                     case let .agent(agent, folder):
-                        NavigationLink(value: HomeRoute.agent(name: agent.name)) { AgentSummaryRow(agent: agent, folder: folder) }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("home.agent.\(agent.name)")
+                        AgentSummaryRow(agent: agent, board: client.board, folder: folder)
                     case let .folder(folder):
                         folderLink(folder)
+                    }
+                }
+            }
+            if !earlier.isEmpty {
+                FoldLine(title: "Closed earlier", count: earlier.count, isOpen: $showsEarlier)
+                    .accessibilityIdentifier("home.earlier")
+                if showsEarlier {
+                    ForEach(earlier) { a in
+                        AgentSummaryRow(agent: a, board: client.board, folder: board?.repos.first { $0.root == a.root }?.project)
                     }
                 }
             }
@@ -713,31 +722,105 @@ struct FolderTag: View {
     }
 }
 
+/// An agent in a list: a tap opens it, and beside that is the one thing to do
+/// with it, its terminal while it runs and Resume once it has closed.
 struct AgentSummaryRow: View {
     let agent: Agent
+    let board: BoardStore
     var folder: String?
+    @State private var refusal: String?
 
     var body: some View {
-        FlowSurfaceCard(tone: agent.needsYou ? .attention : .standard, padding: FlowTheme.Space.md) {
-            HStack(spacing: FlowTheme.Space.sm) {
-                StateIndicator(kind: FlowTheme.indicator(for: agent))
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: FlowTheme.Space.xs) {
+            FlowSurfaceCard(tone: agent.needsYou ? .attention : .standard, padding: FlowTheme.Space.md) {
+                HStack(spacing: FlowTheme.Space.sm) {
+                    // Not one link around all of it: a button inside a link is the link's.
+                    NavigationLink(value: HomeRoute.agent(name: agent.name)) { words }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home.agent.\(agent.name)")
+                    if agent.isLive { terminal } else { ResumeButton(agent: agent, board: board, refusal: $refusal) }
+                }
+            }
+            if let refusal { FlowInlineError(message: refusal) { self.refusal = nil } }
+        }
+    }
+
+    private var words: some View {
+        HStack(spacing: FlowTheme.Space.sm) {
+            StateIndicator(kind: FlowTheme.indicator(for: agent))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: FlowTheme.Space.xs) {
                     Text(agent.name)
                         .font(FlowTheme.TextStyle.cardTitle)
-                        .foregroundStyle(FlowTheme.ink)
-                    Text(agent.summary.isEmpty ? "\(agent.harnessName) · \(agent.doing)" : agent.summary)
-                        .font(FlowTheme.TextStyle.caption)
-                        .foregroundStyle(agent.needsYou ? FlowTheme.amber : FlowTheme.muted)
+                        .foregroundStyle(agent.isLive ? FlowTheme.ink : FlowTheme.muted)
                         .lineLimit(1)
+                    if let folder { FolderTag(name: folder) }
                 }
-                Spacer()
-                if let folder { FolderTag(name: folder) }
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(FlowTheme.faint)
-                    .accessibilityHidden(true)
+                Text(line)
+                    .font(FlowTheme.TextStyle.caption)
+                    .foregroundStyle(agent.needsYou ? FlowTheme.amber : FlowTheme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: FlowTheme.touchTarget)
+        .contentShape(Rectangle())
+    }
+
+    private var line: String {
+        if agent.isLive { return agent.summary.isEmpty ? "\(agent.harnessName) · \(agent.doing)" : agent.summary }
+        let doing = agent.doing.prefix(1).uppercased() + agent.doing.dropFirst()
+        return agent.summary.isEmpty ? "\(doing) · \(agent.harnessName)" : "\(doing) · \(agent.summary)"
+    }
+
+    private var terminal: some View {
+        NavigationLink(value: HomeRoute.agent(name: agent.name, terminal: true)) {
+            Image(systemName: "terminal")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(FlowTheme.ink)
+                .frame(width: FlowTheme.touchTarget, height: FlowTheme.touchTarget)
+                .background(FlowTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous).strokeBorder(FlowTheme.border, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Terminal of \(agent.name)")
+        .accessibilityIdentifier("home.terminal.\(agent.name)")
+    }
+}
+
+/// Opens a closed agent again, where it left off.
+struct ResumeButton: View {
+    let agent: Agent
+    let board: BoardStore
+    @Binding var refusal: String?
+    var fullWidth = false
+    var done: () -> Void = {}
+
+    var body: some View {
+        let isBusy = board.resuming.contains(agent.name)
+        Button(isBusy ? "Opening…" : "Resume") {
+            refusal = nil
+            Task {
+                switch await board.resume(agent) {
+                case .success: done()
+                case let .failure(said): refusal = said.text
+                }
             }
         }
+        .disabled(isBusy)
+        .modifier(ResumeLook(isMain: fullWidth))
+        .accessibilityLabel("Resume \(agent.name)")
+        .accessibilityIdentifier("resume.\(agent.name)")
+    }
+}
+
+/// Coral on the agent's own page. In a list, one per row would be too many.
+private struct ResumeLook: ViewModifier {
+    let isMain: Bool
+
+    func body(content: Content) -> some View {
+        if isMain { content.buttonStyle(FlowPrimaryButtonStyle(fullWidth: true)) } else { content.buttonStyle(FlowSecondaryButtonStyle()) }
     }
 }
 

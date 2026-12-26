@@ -84,4 +84,25 @@ final class BoardStoreTests: XCTestCase {
         store.reset()
         XCTAssertNil(store.board)
     }
+
+    func testAClosedAgentIsOpenedOnceHoweverOftenItIsTapped() async throws {
+        var asked: [String] = []
+        var letGo: CheckedContinuation<Void, Never>?
+        let store = BoardStore { what, with in
+            guard what == "resume" else { return Data(#"{"agents":[],"harnesses":[],"repos":[]}"#.utf8) }
+            asked.append(String(decoding: try JSONEncoder().encode(with), as: UTF8.self))
+            await withCheckedContinuation { letGo = $0 }
+            return Data(#"{"note":"max is back"}"#.utf8)
+        }
+        let max = Agent(name: "max", harness: "codex", isLive: false, isWorking: false, needsYou: false, ago: "3h", summary: "", hasTerminal: false)
+        async let first = store.resume(max)
+        while letGo == nil { await Task.yield() }
+        XCTAssertEqual(store.resuming, ["max"])
+        _ = await store.resume(max)
+        letGo?.resume()
+        let answer = await first
+        XCTAssertEqual(try answer.get().note, "max is back")
+        XCTAssertEqual(asked, [#"{"agent":"max"}"#])
+        XCTAssertTrue(store.resuming.isEmpty)
+    }
 }

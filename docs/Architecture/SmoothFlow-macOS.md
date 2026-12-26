@@ -113,13 +113,14 @@ The sidebar starts with your projects and the agents on them, the same ones the
 
 They are in one list, the newest first, whichever folder they are in. One that was quiet
 for 14 days with nobody on it is left out; Search and Pearls still find it. How that is
-told: [SmoothFlow for iPhone](../Engineering/SmoothFlow-iOS.md). Sessions that ended over
+told, and which closed agents can be resumed: [SmoothFlow for iPhone](../Engineering/SmoothFlow-iOS.md). Sessions that ended over
 a day ago are folded into "Ended earlier"; nothing is deleted.
 
 | Click                              | You get                                                                   |
 | ---------------------------------- | ------------------------------------------------------------------------- |
 | a project                          | everybody's terminal: the leader on the left, helpers beside it           |
 | an agent                           | that agent alone, with the whole tab, and its task and messages beside it |
+| **Resume** on a closed agent       | the same conversation, running again                                      |
 | **Only this**, **Show all** or ⌘⇧↩ | from the team to one agent, and back                                      |
 | Overview (⌘0)                      | every question that waits for you, and the projects in progress           |
 | Pearls (⌥⌘0)                       | every pearl of every project, in 3D                                       |

@@ -5,6 +5,7 @@ import SwiftUI
 struct BoardSidebar: View {
     @ObservedObject var store: BoardStore
     @ObservedObject var app: AppController
+    @State private var showsEarlier = false
     /// Harness sessions that have a row of their own below.
     var shownSessions: Set<String> = []
     var rename: (Renaming) -> Void
@@ -64,6 +65,23 @@ struct BoardSidebar: View {
                 case let .agent(a, folder): agent(a, note: folder ?? a.ago)
                 case let .folder(f): folder(f)
                 }
+            }
+
+            let earlier = store.board?.earlierAgents(shown: shownSessions) ?? []
+            if !earlier.isEmpty {
+                row(id: "earlier", isOn: false) { showsEarlier.toggle() } label: {
+                    Image(systemName: showsEarlier ? "chevron.down" : "chevron.right")
+                        .font(Theme.TextStyle.micro)
+                        .frame(width: 14)
+                    Text("Closed earlier")
+                        .font(Theme.TextStyle.callout)
+                    Spacer(minLength: Theme.Space.xs)
+                    Text("\(earlier.count)")
+                        .font(Theme.TextStyle.micro)
+                        .monospacedDigit()
+                }
+                .foregroundStyle(Color(Theme.muted))
+                if showsEarlier { ForEach(earlier) { agent($0, note: $0.ago) } }
             }
 
             row(id: "new", isOn: app.shown == .new) { app.showBoard(.new) } label: {
@@ -170,10 +188,31 @@ struct BoardSidebar: View {
 
     private var waiting: Int { store.board?.agents.filter(\.needsYou).count ?? 0 }
 
+    @ViewBuilder
     private func agent(_ a: Agent, note: String) -> some View {
+        if a.isLive {
+            running(a, note: note)
+        } else {
+            // Beside the row, not in it: a button inside a button never gets the click.
+            HStack(spacing: Theme.Space.xxs) {
+                running(a, note: a.ago)
+                ResumeButton(agent: a, actions: app.boardActions)
+                    .buttonStyle(.plain)
+                    .font(Theme.TextStyle.micro.weight(.semibold))
+                    .foregroundStyle(Color(Theme.ink))
+                    .padding(.horizontal, Theme.Space.sm)
+                    .padding(.vertical, Theme.Space.xxs)
+                    .background(Color(Theme.surfaceElevated), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color(Theme.border), lineWidth: 1))
+                    .padding(.trailing, Theme.Space.xs)
+            }
+        }
+    }
+
+    private func running(_ a: Agent, note: String) -> some View {
         let isOn = app.shown == .agent(a.name)
         return row(id: "agent.\(a.name)", isOn: isOn, accentAmber: a.needsYou) { app.open(agent: a.name) } label: {
-            StateGlyph(a.needsYou ? .ask : a.isWorking ? .on : .quiet)
+            StateGlyph(!a.isLive ? .done : a.needsYou ? .ask : a.isWorking ? .on : .quiet)
             Text(a.name)
                 .font(Theme.TextStyle.callout.weight(isOn || a.needsYou ? .medium : .regular))
                 .foregroundStyle(Color(isOn ? Theme.ink : Theme.muted))
@@ -186,7 +225,7 @@ struct BoardSidebar: View {
                 .monospacedDigit()
                 .fixedSize()
         }
-        .help([a.harnessName, a.summary].filter { !$0.isEmpty }.joined(separator: " · "))
+        .help([a.harnessName, a.isLive ? "" : a.doing, a.summary].filter { !$0.isEmpty }.joined(separator: " · "))
     }
 
     /// A button, not a list selection: a click on the open project is how

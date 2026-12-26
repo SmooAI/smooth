@@ -50,10 +50,12 @@ struct FolderView: View {
 
             if !folder.agents.isEmpty {
                 title("Agents")
-                ForEach(folder.agents) { agent in
-                    NavigationLink(value: HomeRoute.agent(name: agent.name)) { AgentSummaryRow(agent: agent) }
-                        .buttonStyle(.plain)
-                }
+                ForEach(folder.agents) { AgentSummaryRow(agent: $0, board: client.board) }
+            }
+            let closed = client.board.board?.closedAgents().filter { $0.root == folder.root } ?? []
+            if !closed.isEmpty {
+                title("Closed agents")
+                ForEach(closed) { AgentSummaryRow(agent: $0, board: client.board) }
             }
             if !listed.isEmpty {
                 title("Projects")

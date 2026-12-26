@@ -71,8 +71,8 @@ struct RootView: View {
                     FolderView(client: client, root: root)
                 case let .project(root, id):
                     ProjectView(board: client.board, root: root, projectId: id, onBigSmooth: openBigSmooth)
-                case let .agent(name):
-                    AgentView(board: client.board, agentName: name, client: client, onBigSmooth: openBigSmooth)
+                case let .agent(name, terminal):
+                    AgentView(board: client.board, agentName: name, client: client, onBigSmooth: openBigSmooth, startsInTerminal: terminal)
                 case let .pearl(pearl):
                     ProjectView(board: client.board, root: pearl.root, projectId: pearl.id, loose: pearl, onBigSmooth: openBigSmooth)
                 case .search:

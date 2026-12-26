@@ -53,8 +53,8 @@ enum CommandPalette {
             PaletteItem(target: .board(p.place), title: p.title, detail: "Project \(p.card.id) · \(p.card.isDone ? "finished" : p.crew.isEmpty ? "nobody on it" : p.crew.count == 1 ? "1 agent" : "\(p.crew.count) agents")",
                         glyph: p.needsYou ? .ask : p.isWorking ? .on : .quiet)
         }
-        let agents = board.agents.map { a in
-            PaletteItem(target: .board(.agent(a.name)), title: a.name, detail: "\(a.harnessName) · \(a.doing)", glyph: a.needsYou ? .ask : a.isWorking ? .on : .quiet)
+        let agents = (board.agents + board.closedAgents()).map { a in
+            PaletteItem(target: .board(.agent(a.name)), title: a.name, detail: "\(a.harnessName) · \(a.doing)", glyph: !a.isLive ? .done : a.needsYou ? .ask : a.isWorking ? .on : .quiet)
         }
         return projects + agents
     }

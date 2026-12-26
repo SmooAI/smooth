@@ -179,6 +179,7 @@ enum FlowTheme {
     }
 
     static func indicator(for agent: Agent) -> Indicator {
+        if !agent.isLive { return .done }
         if agent.needsYou { return .ask }
         if agent.isWorking { return .on }
         return .quiet

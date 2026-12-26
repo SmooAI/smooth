@@ -90,6 +90,9 @@ enum Api {
     /// Models of the installed harnesses, and team templates
     #[command(hide = true)]
     Teams,
+    /// Open a closed agent again, in the background
+    #[command(hide = true)]
+    Resume { agent: String },
     /// Become the terminal of a background agent
     #[command(hide = true)]
     Terminal { agent: String },
@@ -103,10 +106,16 @@ struct Overview {
     harnesses: Vec<&'static str>,
     /// Every running agent, also those on no card.
     agents: Vec<Placed>,
+    /// Agents that have stopped lately and can be opened again, the last one first.
+    closed: Vec<Placed>,
     repos: Vec<RepoBoard>,
 }
 
-/// A running agent and where it runs.
+/// How long a closed agent stays on offer, and how many of them.
+const CLOSED_SECS: i64 = 14 * 86_400;
+const CLOSED_SENT: usize = 30;
+
+/// An agent and where it works.
 #[derive(Serialize)]
 struct Placed {
     #[serde(flatten)]
@@ -444,6 +453,19 @@ fn newest_first<'a>(live: &HashMap<&'a str, &Entry>) -> Vec<&'a str> {
     let mut names: Vec<&str> = live.keys().copied().collect();
     names.sort_by_key(|n| (live[n].idle_secs.max(0) / 60, *n));
     names
+}
+
+/// Agents that stopped lately and that `can_open` says can go on.
+fn reopenable(agents: &[Entry], can_open: impl Fn(&Entry) -> bool) -> HashMap<&str, &Entry> {
+    let mut closed: Vec<&Entry> = agents.iter().filter(|e| e.is_closed && e.idle_secs < CLOSED_SECS).collect();
+    closed.sort_by_key(|e| e.idle_secs);
+    // Looking for each one's folder reads the disk, so the last ones only.
+    closed
+        .into_iter()
+        .filter(|e| can_open(e))
+        .take(CLOSED_SENT)
+        .map(|e| (e.name.as_str(), e))
+        .collect()
 }
 
 /// Agent → the repo it works in, or its folder when that is no repo. The home
@@ -990,22 +1012,37 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             repos.sort_by(|a, b| a.root.cmp(&b.root));
             let live: HashMap<&str, &Entry> = roster.agents.iter().filter(|a| !a.is_closed).map(|a| (a.name.as_str(), a)).collect();
             let asking = asked(&known, &live, &asking);
-            let agents = newest_first(&live)
-                .into_iter()
-                .map(|n| Placed {
-                    who: who(n, &live, &asking),
-                    root: places.get(n).cloned(),
-                    session: live[n].session.clone(),
-                    active_at: (Utc::now().timestamp() - live[n].idle_secs.max(0)) / 600 * 600,
-                })
-                .collect();
+            // One in a temporary folder was somebody's experiment.
+            let is_temporary = |n: &str| places.get(n).is_some_and(|r| r.starts_with("/private/tmp/") || r.starts_with("/tmp/"));
+            let closed = reopenable(&roster.agents, |e| {
+                if is_temporary(&e.name) {
+                    return false;
+                }
+                let agent = known.iter().find(|a| a.name == e.name);
+                agent
+                    .zip(e.session.as_deref())
+                    .is_some_and(|(a, s)| crate::agent_session::can_open(&dirs, a, s))
+            });
+            let placed = |all: &HashMap<&str, &Entry>| -> Vec<Placed> {
+                newest_first(all)
+                    .into_iter()
+                    .map(|n| Placed {
+                        who: who(n, all, &asking),
+                        root: places.get(n).cloned(),
+                        session: all[n].session.clone(),
+                        active_at: (Utc::now().timestamp() - all[n].idle_secs.max(0)) / 600 * 600,
+                    })
+                    .collect()
+            };
             serde_json::to_string(&Overview {
-                agents,
+                agents: placed(&live),
+                closed: placed(&closed),
                 harnesses: crate::board_screen::usable_harnesses(),
                 me,
                 repos,
             })?
         }
+        Api::Resume { agent } => note(crate::agent_session::open_again(crate::agent_session::local(&mail)?, &agent)?),
         Api::Show { id } => {
             let pearls = pearls()?;
             let roster = look().await?;
@@ -1213,6 +1250,28 @@ mod tests {
         let live: HashMap<&str, &Entry> = all.iter().map(|e| (e.name.as_str(), e)).collect();
         assert_eq!(newest_first(&live), ["ada", "ahead", "bob", "hours", "ancient"]);
         assert!(newest_first(&HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn agents_that_stopped_lately_are_offered_again() {
+        let closed = |name: &str, idle_secs| Entry {
+            idle_secs,
+            ..entry(name, true)
+        };
+        let mut all = vec![entry("runs", false), closed("ada", 60), closed("old", CLOSED_SECS), closed("gone", 5)];
+        let offered = |all: &[Entry]| {
+            let found = reopenable(all, |e| e.name != "gone");
+            newest_first(&found).into_iter().map(String::from).collect::<Vec<_>>()
+        };
+        assert_eq!(offered(&all), ["ada"]);
+        let ada = reopenable(&all, |_| true);
+        assert!(!who("ada", &ada, &HashMap::new()).is_live);
+        all.extend((0..CLOSED_SENT as i64).map(|i| closed(&format!("n{i:02}"), 120 + i * 60)));
+        assert_eq!(
+            (offered(&all).len(), offered(&all)[0].as_str()),
+            (CLOSED_SENT, "ada"),
+            "the oldest are left out"
+        );
     }
 
     #[test]

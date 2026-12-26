@@ -311,6 +311,10 @@ test('flow.board: the projects, one card, and a question that gets its answer', 
         assert.ok(!asks(await ask('')).includes(name));
         const gone = await ask('send', { root: '/r', to: 'nobody', body: 'hi' });
         assert.deepEqual([gone.status, gone.data.error], [400, 'nobody is not running']);
+        assert.equal((await ask('resume', { agent: 'max' })).data.note, 'max is back');
+        const after = (await ask('')).data;
+        assert.ok(after.agents.some((a) => a.name === 'max' && a.is_live) && !after.closed.length);
+        assert.equal((await ask('resume', { agent: 'max' })).status, 400);
         assert.ok((await ask('graph')).data.pearls.some((p) => p.title === 'Quieter alerts'));
         assert.equal((await ask('terminal')).status, 404);
     } finally {

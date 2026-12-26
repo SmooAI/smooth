@@ -435,6 +435,35 @@ fn reopen(store: &MailStore, dirs: &Dirs, agent: &MailAgent, session: &str, harn
     Ok(terminal)
 }
 
+/// Can `th resume` open this closed session: is its folder still there, and its
+/// harness one that th knows?
+pub fn can_open(dirs: &Dirs, agent: &MailAgent, session: &str) -> bool {
+    is_safe_id(session) && harness_of(&agent.harness).is_ok() && folder(dirs, agent, session).is_ok()
+}
+
+/// `th resume <name> --background` for a front end: opens a closed agent and says
+/// so. One that runs already is left alone, so two quick taps open it once.
+///
+/// # Errors
+/// Returns an error when there is no session to open, or its folder is gone.
+pub fn open_again(store: &MailStore, name: &str) -> Result<String> {
+    let running_already = |name: &str| format!("{name} is running already");
+    if starting(&session_state_dir(), name.trim()).is_some() {
+        return Ok(running_already(name.trim()));
+    }
+    let name = name.trim().to_string();
+    let agent = store.get_agent(&name)?.with_context(|| format!("no agent is called '{name}'"))?;
+    let dirs = Dirs::real();
+    let session = session_of(store, &dirs, &agent)?.with_context(|| format!("'{name}' has no recorded session to open"))?;
+    if matches!(running(&dirs.sessions, &agent, &session), Running::Background(_) | Running::Elsewhere(_)) {
+        return Ok(running_already(&name));
+    }
+    let harness = harness_of(&agent.harness)?;
+    let launch = reopening(&harness, &Engine::default(), folder(&dirs, &agent, &session)?, &session)?;
+    reopen(store, &dirs, &agent, &session, &harness, launch)?;
+    Ok(format!("{name} is back"))
+}
+
 /// Make sure that an agent th started before is running, opening it again if it
 /// was closed. `false` when it is gone for good and a new one has to take over.
 pub fn bring_back(store: &MailStore, name: &str, engine: &Engine) -> Result<bool> {
@@ -1398,6 +1427,34 @@ mod tests {
         // What the mail says wins.
         s.set_session("tickets", "s-3").unwrap();
         assert_eq!(of("tickets").as_deref(), Some("s-3"));
+    }
+
+    #[test]
+    fn a_closed_agent_can_be_opened_while_its_folder_is_there() {
+        let (tmp, s) = store();
+        let dirs = Dirs {
+            home: tmp.path().into(),
+            sessions: tmp.path().join("sessions"),
+        };
+        let work = tmp.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        s.register("ada", "codex", None, &work).unwrap();
+        s.register("pi", "no-such-harness", None, &work).unwrap();
+        let of = |n: &str| s.get_agent(n).unwrap().unwrap();
+        assert!(can_open(&dirs, &of("ada"), "s-1"));
+        assert!(!can_open(&dirs, &of("ada"), "../s-1"), "no path in a session's name");
+        assert!(!can_open(&dirs, &of("pi"), "s-1"), "a harness th can't start");
+        std::fs::remove_dir(&work).unwrap();
+        assert!(!can_open(&dirs, &of("ada"), "s-1"), "the folder is gone");
+    }
+
+    #[test]
+    fn opening_an_agent_nobody_knows_says_so() {
+        let (tmp, s) = store();
+        assert!(open_again(&s, "no-such-agent-here").is_err());
+        s.register("never-spoke", "codex", None, tmp.path()).unwrap();
+        let said = open_again(&s, "never-spoke").unwrap_err().to_string();
+        assert!(said.contains("no recorded session"), "{said}");
     }
 
     #[test]

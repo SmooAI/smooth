@@ -274,13 +274,21 @@ fn pid_alive(pid: i64) -> bool {
         // No cheap liveness check — assume alive rather than reap wrongly.
         return true;
     }
+    // In a sandbox this can't ask about others' processes, or can't run at all.
+    // Only a clear "no such process" counts, or one sandboxed agent's look
+    // around would mark everybody offline.
     std::process::Command::new("kill")
         .arg("-0")
         .arg(pid.to_string())
+        .env("LC_ALL", "C")
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+        .output()
+        .map_or(true, |o| o.status.success() || !is_gone(&String::from_utf8_lossy(&o.stderr)))
+}
+
+/// What `kill` says when there is no such process.
+fn is_gone(said: &str) -> bool {
+    said.to_lowercase().contains("no such process")
 }
 
 /// `git rev-parse` context of `cwd`: (repo root, worktree root, branch).
@@ -578,13 +586,17 @@ impl MailStore {
         )?)
     }
 
-    /// Refresh an agent's `last_seen` (heartbeat). No-op if unregistered.
+    /// Refresh an agent's `last_seen` (heartbeat). No-op if unregistered. One that
+    /// was marked offline is back: only a running session has a heartbeat.
     ///
     /// # Errors
     /// Returns an error if the write fails.
     pub fn touch(&self, name: &str) -> Result<()> {
         self.conn
-            .execute("UPDATE agents SET last_seen = ?1 WHERE name = ?2", params![now(), name.trim()])
+            .execute(
+                "UPDATE agents SET last_seen = ?1, status = CASE WHEN status = 'offline' THEN 'idle' ELSE status END WHERE name = ?2",
+                params![now(), name.trim()],
+            )
             .context("touch agent")?;
         Ok(())
     }
@@ -1164,6 +1176,25 @@ mod tests {
         s.touch("a").unwrap();
         assert!(s.get_agent("a").unwrap().unwrap().last_seen >= before);
         s.touch("nobody").unwrap(); // no-op, not an error
+
+        s.set_status("a", AgentStatus::Offline, None).unwrap();
+        s.touch("a").unwrap();
+        assert_eq!(s.get_agent("a").unwrap().unwrap().status, AgentStatus::Idle, "a heartbeat means it runs");
+        s.set_status("a", AgentStatus::Working, None).unwrap();
+        s.touch("a").unwrap();
+        assert_eq!(s.get_agent("a").unwrap().unwrap().status, AgentStatus::Working);
+    }
+
+    #[test]
+    fn only_a_missing_process_counts_as_gone() {
+        assert!(is_gone("kill: 99999: No such process"));
+        assert!(!is_gone("kill: 1: Operation not permitted"));
+        assert!(!is_gone(""));
+        #[cfg(unix)]
+        {
+            assert!(pid_alive(1), "it runs, but belongs to somebody else");
+            assert!(!pid_alive(2_000_000_000));
+        }
     }
 
     #[test]

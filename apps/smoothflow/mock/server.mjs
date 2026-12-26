@@ -675,7 +675,7 @@ const server = http.createServer((req, res) => {
     if (url.pathname === '/api/board/card') return json(200, story(url.searchParams.get('id')));
     if (url.pathname === '/api/board/graph') return json(200, graph);
     if (url.pathname === '/api/board/teams') return json(200, teams);
-    if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/board\/(rename|send|start|create|team|template)$/))) {
+    if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/board\/(rename|resume|send|start|create|team|template)$/))) {
         let raw = '';
         req.on('data', (chunk) => (raw += chunk));
         req.on('end', () => {

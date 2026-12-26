@@ -798,7 +798,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
 
     private func crew(of t: SurfaceTab) -> [Agent] {
         guard let board = app.board.board, let place = t.board?.place else { return [] }
-        if case let .agent(name) = place { return [board.agent(name)].compactMap { $0 } }
+        if case let .agent(name) = place { return [board.known(name)].compactMap { $0 } }
         return board.projects.first { $0.place == place }?.crew ?? []
     }
 
@@ -813,13 +813,13 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         guard let board = app.board.board else {
             return pane.show(note: app.board.problem ?? "Loading…", header: "")
         }
-        guard let name, let a = board.agent(name) else {
+        guard let name, let a = board.known(name) else {
             return pane.show(note: "Nobody is on it right now. A message in the panel on the right starts an agent.", header: "")
         }
         if a.canBeShown {
             pane.host(app.agentTerminal(name).surface, id: "agent:\(name)")
         } else {
-            pane.show(note: "\(name) has stopped. A message in the panel on the right starts it again.", header: name)
+            pane.show(note: "\(name) has closed. Resume it in the panel on the right.", header: name)
         }
         pane.onOnly = { [weak self] in
             self?.paneActivated(for: name)

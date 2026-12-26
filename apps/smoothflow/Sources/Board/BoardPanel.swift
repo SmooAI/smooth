@@ -32,7 +32,7 @@ struct BoardPanel: View {
                     gone("This project finished more than a week ago, or is gone.")
                 }
             case let .agent(name):
-                if let who = board.agent(name) { AgentPanel(job: board.job(of: who), board: board, actions: actions) } else { gone("\(name) isn't running.") }
+                if let who = board.known(name) { AgentPanel(job: board.job(of: who), board: board, actions: actions) } else { gone("\(name) isn't running.") }
             }
         } else {
             gone(store.problem ?? "Reading your projects…")
@@ -287,11 +287,17 @@ struct AgentPanel: View {
                 if job.who.needsYou { QuestionCard(ask: job, actions: actions, reread: [said, work]) }
             }
             PresenceDivider()
-            Composer(crew: [job.who], actions: actions, draftId: "to:\(job.who.name)") { to, text in
-                guard let root else { return false }
-                return await actions.act("send", BoardStore.SendBody(root: root, to: to, body: text, about: job.card?.id), then: [said, work]) != nil
+            if job.who.isLive {
+                Composer(crew: [job.who], actions: actions, draftId: "to:\(job.who.name)") { to, text in
+                    guard let root else { return false }
+                    return await actions.act("send", BoardStore.SendBody(root: root, to: to, body: text, about: job.card?.id), then: [said, work]) != nil
+                }
+                .padding(Theme.Space.md)
+            } else {
+                ResumeButton(agent: job.who, actions: actions)
+                    .buttonStyle(PresencePrimaryButtonStyle())
+                    .padding(Theme.Space.md)
             }
-            .padding(Theme.Space.md)
         }
     }
 

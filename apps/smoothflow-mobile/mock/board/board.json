@@ -47,6 +47,21 @@
             "has_terminal": false
         }
     ],
+    "closed": [
+        {
+            "name": "max",
+            "harness": "codex",
+            "is_live": false,
+            "is_working": false,
+            "needs_you": false,
+            "question": null,
+            "ago": "3h",
+            "summary": "Wrote the release notes",
+            "has_terminal": false,
+            "root": "/Users/you/dev/smooai/smooth",
+            "session": "s-max"
+        }
+    ],
     "repos": [
         {
             "root": "/Users/you/dev/smooai/smooth",

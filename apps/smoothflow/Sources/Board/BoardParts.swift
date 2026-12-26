@@ -7,7 +7,7 @@ struct StateGlyph: View {
     enum State: Int { case ask, on, quiet, done }
     let state: State
     init(_ state: State) { self.state = state }
-    init(_ who: Agent?) { state = who.map { !$0.isLive ? .quiet : $0.needsYou ? .ask : .on } ?? .quiet }
+    init(_ who: Agent?) { state = who.map { !$0.isLive ? .done : $0.needsYou ? .ask : .on } ?? .quiet }
 
     var body: some View {
         StateIndicator(kind: indicator)
@@ -56,6 +56,16 @@ final class BoardActions {
         }
     }
 
+    /// Closed agents being opened again.
+    private(set) var resuming: Set<String> = []
+
+    /// Open a closed agent again, where it left off, and show it.
+    func resume(_ agent: Agent) async {
+        guard resuming.insert(agent.name).inserted else { return }
+        defer { resuming.remove(agent.name) }
+        if await act("resume", BoardStore.ResumeBody(agent: agent.name)) != nil { open(.agent(agent.name)) }
+    }
+
     /// Good news goes away by itself.
     func tell(_ next: Notice?) {
         fading?.cancel()
@@ -65,6 +75,19 @@ final class BoardActions {
             try? await Task.sleep(for: .seconds(5))
             if !Task.isCancelled { self?.notice = nil }
         }
+    }
+}
+
+struct ResumeButton: View {
+    let agent: Agent
+    let actions: BoardActions
+
+    var body: some View {
+        let isBusy = actions.resuming.contains(agent.name)
+        Button(isBusy ? "Opening…" : "Resume") { Task { await actions.resume(agent) } }
+            .disabled(isBusy)
+            .accessibilityLabel("Resume \(agent.name)")
+            .accessibilityIdentifier("resume.\(agent.name)")
     }
 }
 

@@ -170,6 +170,7 @@ pub fn board_router(state: BoardState) -> Router {
         .route("/api/board/start", post(start))
         .route("/api/board/create", post(create))
         .route("/api/board/rename", post(rename))
+        .route("/api/board/resume", post(resume))
         .route("/api/board/teams", get(teams))
         .route("/api/board/team", post(team))
         .route("/api/board/template", post(template))
@@ -201,6 +202,7 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
             "start" => start(st, Json(read(with)?)).await,
             "create" => create(st, Json(read(with)?)).await,
             "rename" => rename(st, Json(read(with)?)).await,
+            "resume" => resume(st, Json(read(with)?)).await,
             "team" => team(st, Json(read(with)?)).await,
             "template" => template(st, Json(read(with)?)).await,
             _ => Err(failure(StatusCode::NOT_FOUND, "This Mac can't do that yet. Update Smooth on it.")),
@@ -314,6 +316,18 @@ struct RenameBody {
 
 async fn rename(State(st): State<BoardState>, Json(b): Json<RenameBody>) -> Result<Json<Value>, Failure> {
     st.act(&b.root, &["rename", "--", &b.id, &b.name]).await
+}
+
+/// Agents are known by name on the whole machine, so this needs no repo.
+#[derive(Deserialize)]
+struct ResumeBody {
+    agent: String,
+}
+
+async fn resume(State(st): State<BoardState>, Json(b): Json<ResumeBody>) -> Result<Json<Value>, Failure> {
+    let done = st.run(None, &["resume", "--", &b.agent]).await?;
+    *st.overview.lock().await = None;
+    Ok(Json(done))
 }
 
 #[derive(Deserialize)]
@@ -564,6 +578,7 @@ mod tests {
             ("POST", "/api/board/start"),
             ("POST", "/api/board/create"),
             ("POST", "/api/board/rename"),
+            ("POST", "/api/board/resume"),
             ("GET", "/api/board/teams?root=x"),
             ("POST", "/api/board/team"),
             ("POST", "/api/board/template"),
@@ -626,6 +641,7 @@ mod tests {
             ),
             ("create", json!({ "root": root, "title": "T" }), "create --about= -- T"),
             ("rename", json!({ "root": root, "id": "th-1", "name": "-x y" }), "rename -- th-1 -x y"),
+            ("resume", json!({ "agent": "-ada" }), "resume -- -ada"),
             ("team", json!({ "root": root, "id": "th-1", "team": team }), "team -- th-1 {lead:1}"),
             ("template", json!({ "root": root, "name": "Mine", "team": team }), "template -- Mine {lead:1}"),
             ("template", json!({ "root": root, "name": "Mine" }), "template -- Mine"),

@@ -139,6 +139,16 @@ struct HomePage: View {
                 }
             }
 
+            let closed = board.closedAgents().prefix(Board.closedListed)
+            if !closed.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Space.md) {
+                    sectionHeading("Pick up where you left off", count: 0)
+                    VStack(spacing: Theme.Space.sm) {
+                        ForEach(closed) { ClosedAgentRow(agent: $0, folder: folder(of: $0), actions: actions) }
+                    }
+                }
+            }
+
             if !finished.isEmpty {
                 VStack(alignment: .leading, spacing: Theme.Space.md) {
                     sectionHeading("Finished this week", count: finished.count)
@@ -172,6 +182,8 @@ struct HomePage: View {
         }
     }
 
+    private func folder(of a: Agent) -> String? { board.repos.first { $0.root == a.root }?.project }
+
     private func sectionHeading(_ title: String, count: Int) -> some View {
         HStack(spacing: Theme.Space.sm) {
             Text(title)
@@ -198,6 +210,45 @@ struct HomePage: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("home.card.\(id)")
+    }
+}
+
+/// An agent that has closed: what it was on, and a button to go on.
+private struct ClosedAgentRow: View {
+    let agent: Agent
+    let folder: String?
+    let actions: BoardActions
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+        HStack(spacing: Theme.Space.md) {
+            Button { actions.open(.agent(agent.name)) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: Theme.Space.sm) {
+                        Text(agent.name)
+                            .font(Theme.TextStyle.cardTitle)
+                            .foregroundStyle(Color(Theme.ink))
+                        Text([folder, agent.harnessName, agent.doing].compactMap { $0 }.joined(separator: " · "))
+                            .font(Theme.TextStyle.caption)
+                            .foregroundStyle(Color(Theme.faint))
+                    }
+                    if !agent.summary.isEmpty {
+                        Text(agent.summary)
+                            .font(Theme.TextStyle.caption)
+                            .foregroundStyle(Color(Theme.muted))
+                    }
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("home.closed.\(agent.name)")
+            ResumeButton(agent: agent, actions: actions).buttonStyle(PresenceSecondaryButtonStyle())
+        }
+        .padding(Theme.Space.md)
+        .background(Color(Theme.surface), in: shape)
+        .overlay(shape.strokeBorder(Color(Theme.border), lineWidth: 1))
     }
 }
 
