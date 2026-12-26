@@ -1,5 +1,13 @@
 # SmoothFlow for iPhone
 
+## 0.18.0
+
+- One Start button: say what you want to work on, and an agent gets going right away.
+- It can work in a folder you used, in a new one, or in a repository it clones first.
+- Pick who works on it: your usual agent, another one, or one of your teams.
+- A terminal opens from the same place.
+- New folders, clones and teams need the newest SmoothFlow on the Mac.
+
 ## 0.17.0
 
 - A folder's page fills itself in: what it is, its branch and pull request, where things stand, recent commits, and the files made there.

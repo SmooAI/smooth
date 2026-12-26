@@ -74,6 +74,33 @@ final class BoardPanelTests: XCTestCase {
         XCTAssertTrue(file.source.hasPrefix("a · ada · just now"), file.source)
     }
 
+    @MainActor
+    func testStartFillsInWhatItCan() {
+        let form = StartForm()
+        XCTAssertFalse(form.canStart)
+        form.said = "Build a recipe scaler"
+        XCTAssertFalse(form.canStart, "no folder yet")
+        form.use(folder: "/w/smooth")
+        form.trust = true
+        XCTAssertTrue(form.canStart)
+        XCTAssertEqual(form.plan(newIn: nil), "⌘↩ starts it in smooth.")
+        form.spot = .clone
+        XCTAssertFalse(form.trust, "trust was given for the folder, not for somebody's code")
+        XCTAssertFalse(form.canStart)
+        form.spot = .new
+        XCTAssertTrue(form.trust)
+        XCTAssertEqual(form.start.folderName, "recipe-scaler")
+        XCTAssertEqual(form.plan(newIn: "/w"), "⌘↩ makes /w/recipe-scaler and starts it there.")
+        form.trust = false
+        form.use(folder: "/w/smooth")
+        XCTAssertEqual(form.spot, .folder)
+        form.trust = true
+        form.use(folder: "/w/smooth")
+        XCTAssertTrue(form.trust, "it is the same folder")
+        form.use(folder: "/w/other")
+        XCTAssertFalse(form.trust)
+    }
+
     func testWhatNeedsSomebodyIsFirstAndDoneIsLast() throws {
         let tasks = try Story.decode(Data(story.utf8)).tasks
         let rows = TasksPage.rows(tasks, cards: [card("t2", who: agent("old", live: false)), card("t3", who: agent("bob", asks: true))])

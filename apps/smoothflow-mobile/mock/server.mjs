@@ -47,6 +47,7 @@ import { readFileSync } from 'node:fs';
 // Also exported for the test: createMockFlowServer().
 import { WebSocketServer } from 'ws';
 
+import { begin, teams } from './board/begin.mjs';
 import { fileAnswer, folder } from './board/folder.mjs';
 import { BASES, MockDiffState, reviewMessage } from './diff-fixture.mjs';
 import { DaemonSession, createDaemonPairing, errorFrame, unb64 } from './flow-e2e.mjs';
@@ -508,6 +509,8 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
                 board.agents.push({ ...back, is_live: true, has_terminal: true });
                 return say(200, { note: `${w.agent} is back` });
             }
+            if (m.ask === 'teams') return say(200, teams);
+            if (m.ask === 'begin') return say(...begin(board, w));
             if (['start', 'create', 'rename'].includes(m.ask)) return say(200, { note: `${m.ask} went through` });
             say(404, { error: "This Mac can't do that yet. Update Smooth on it." });
         },

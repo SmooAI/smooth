@@ -7,6 +7,11 @@ struct Board: Decodable, Equatable, Sendable {
     var repos: [Repo]
     /// What an agent can be started on here.
     var harnesses: [String] = []
+    /// The one that work goes to when nobody picks. An older `th` doesn't say, and
+    /// can't make folders or clone either.
+    var usual: String? = nil
+    /// Where a new folder or a clone goes.
+    var newIn: String? = nil
     /// Agents that stopped lately and can be opened again, the last one first. An
     /// older `th` doesn't say.
     var closed: [Agent]? = nil

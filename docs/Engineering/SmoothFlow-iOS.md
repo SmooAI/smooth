@@ -40,7 +40,11 @@ Mac's own Tailscale address. There is no account and no server in between.
   them as `closed`, at most 30, and only those whose folder and recorded session are
   still there. A running agent's row has a button straight to its terminal.
 - Sessions that ended over a day ago are folded into "Ended earlier". Nothing is deleted.
-- New starts a session in the folder picked there, the most recent one unless changed.
+- Start asks what you want to work on, and the button names where it will happen: a
+  folder worked in lately, a new one, or a repository to clone. One agent of your usual
+  kind starts, or the one or the team picked under Change. Terminal opens a shell instead.
+  A Mac without `begin` (its overview has no `usual`) gets a plain session, in a folder
+  it already has
 - Projects and their agents come over the same socket: `flow.board` asks the Mac what
   its `/api/board` would answer (`BoardStore`).
 - An agent's Task and Docs need nothing from the agent. `th board show <agent>`

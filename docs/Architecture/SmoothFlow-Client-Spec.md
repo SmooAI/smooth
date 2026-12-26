@@ -206,7 +206,8 @@ Windows Terminal. The fleet-action family (`⌘⌥` on the Mac) is **Ctrl+Alt**.
 
 | Action                            | macOS                 | Linux / Windows                                               |
 | --------------------------------- | --------------------- | ------------------------------------------------------------- |
-| New Session                       | ⌃⌘N                   | Ctrl+Shift+N                                                  |
+| Start Something New               | ⌃⌘N                   | -                                                             |
+| New Session                       | menu only             | Ctrl+Shift+N                                                  |
 | New Shell Here                    | ⌘N                    | Ctrl+Shift+Alt+T                                              |
 | Fan Out                           | ⌘⇧N                   | Ctrl+Shift+Alt+N                                              |
 | Steer Focused / Steer All Working | ⌘↩ / ⌘⌥↩              | Ctrl+Enter / Ctrl+Alt+Enter                                   |

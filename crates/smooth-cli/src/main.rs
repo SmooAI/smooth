@@ -15,6 +15,7 @@ mod boot_ui;
 mod calendar_setup;
 mod cargo_cmd;
 // Chrome talks to its native host over a Unix socket; `th chrome install` is macOS/Linux only.
+mod begin;
 #[cfg(unix)]
 mod chrome;
 mod ci_queue;

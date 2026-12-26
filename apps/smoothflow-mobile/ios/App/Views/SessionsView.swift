@@ -20,7 +20,8 @@ struct SessionsView: View {
     let notifications: NotificationStatusStore
     @Binding var showConnect: Bool
     var onBigSmooth: (() -> Void)?
-    @State private var newWorkMode: NewWorkMode?
+    var onStarted: (HomeRoute) -> Void = { _ in }
+    @State private var starts = false
 
     private var store: FlowStore { client.store }
     private var board: Board? { client.board.board }
@@ -129,9 +130,7 @@ struct SessionsView: View {
         }
         .background(FlowTheme.ground.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(item: $newWorkMode) { mode in
-            NewWorkSheet(client: client, initialMode: mode)
-        }
+        .sheet(isPresented: $starts) { StartSheet(client: client, onStarted: onStarted) }
         .task(id: store.connection) {
             guard store.connection == .connected else { return }
             await client.board.follow()
@@ -300,18 +299,6 @@ struct SessionsView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("home.pearls")
-                if board?.repos.isEmpty == false {
-                    Button { newWorkMode = .project } label: {
-                        Label("New project", systemImage: "plus")
-                            .font(FlowTheme.TextStyle.caption.weight(.medium))
-                            .foregroundStyle(FlowTheme.muted)
-                            .padding(.horizontal, FlowTheme.Space.sm)
-                            .frame(minHeight: FlowTheme.touchTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("home.newProject")
-                }
             }
             .padding(.top, FlowTheme.Space.xs)
             .accessibilityElement(children: .contain)
@@ -328,7 +315,7 @@ struct SessionsView: View {
                             Text("No projects yet")
                                 .font(FlowTheme.TextStyle.cardTitle)
                                 .foregroundStyle(FlowTheme.ink)
-                            Text("Say what you want. An agent plans it and gets going.")
+                            Text("Press Start and say what you want. An agent gets going.")
                                 .font(FlowTheme.TextStyle.caption)
                                 .foregroundStyle(FlowTheme.muted)
                         }
@@ -443,8 +430,8 @@ struct SessionsView: View {
 
     private var bottomDock: some View {
         HStack(spacing: FlowTheme.Space.md) {
-            Button { newWorkMode = .session } label: {
-                Label("New", systemImage: "plus")
+            Button { starts = true } label: {
+                Label("Start", systemImage: "plus")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, FlowTheme.Space.lg)
@@ -454,7 +441,7 @@ struct SessionsView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Start something new")
-            .accessibilityIdentifier("home.new")
+            .accessibilityIdentifier("home.start")
 
             NavigationLink(value: HomeRoute.search) {
                 Label("Search", systemImage: "magnifyingglass")

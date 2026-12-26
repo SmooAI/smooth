@@ -68,6 +68,9 @@ enum Api {
         #[arg(long)]
         on: Option<String>,
     },
+    /// Start something new: an agent on it, or a project with a team
+    #[command(hide = true)]
+    Begin(crate::begin::BeginArgs),
     /// Create a project
     #[command(hide = true)]
     Create {
@@ -111,6 +114,10 @@ struct Overview {
     me: String,
     /// Harnesses a new agent can run on.
     harnesses: Vec<&'static str>,
+    /// The one that work goes to when nobody picks.
+    usual: String,
+    /// Where a new folder or a clone goes.
+    new_in: String,
     /// Every running agent, also those on no card.
     agents: Vec<Placed>,
     /// Agents that have stopped lately and can be opened again, the last one first.
@@ -1001,7 +1008,7 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
     // What is sent here is delivered as the person's own words.
     if matches!(
         what,
-        Api::Send { .. } | Api::Start { .. } | Api::Rename { .. } | Api::Team { .. } | Api::Template { .. } | Api::Create { team: Some(_), .. }
+        Api::Send { .. } | Api::Start { .. } | Api::Begin(_) | Api::Rename { .. } | Api::Team { .. } | Api::Template { .. } | Api::Create { team: Some(_), .. }
     ) && crate::mail::current_session_id().is_some()
     {
         anyhow::bail!("this speaks for your user. To write to an agent yourself: th msg send <name> \"…\"");
@@ -1069,6 +1076,8 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
                 agents: placed(&live),
                 closed: placed(&closed),
                 harnesses: crate::board_screen::usable_harnesses(),
+                usual: crate::begin::usual().on,
+                new_in: crate::begin::new_folders_in().display().to_string(),
                 me,
                 repos,
             })?
@@ -1139,23 +1148,8 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             };
             note(crate::board_screen::act(&mail, &pearls()?, &me, cwd, Job::Send { to, body }).await?)
         }
-        Api::Start { id, said, on } => {
-            let pearls = pearls()?;
-            let seat = on.map(|on| Seat::parse("lead", &on)).transpose()?;
-            let roster = look().await?;
-            let board = collect(&pearls, mail.local(), &roster, &HashSet::new(), Utc::now())?;
-            let card = board
-                .cards
-                .into_iter()
-                .find(|c| c.id == id && matches!(c.kind, Kind::Pearl | Kind::Project))
-                .with_context(|| format!("no open pearl {id} here"))?;
-            // Two devices, or two quick clicks, must not put two agents on it.
-            if let Some(w) = card.who.as_ref().filter(|w| w.is_live) {
-                anyhow::bail!("{} is on it already", w.name);
-            }
-            let card = Box::new(card);
-            note(crate::board_screen::act(&mail, &pearls, &me, cwd, Job::Start { card, seat, said }).await?)
-        }
+        Api::Start { id, said, on } => note(start(&mail, &pearls()?, &me, cwd, &id, &said, on.as_deref()).await?),
+        Api::Begin(args) => serde_json::to_string(&crate::begin::begin(&mail, &me, cwd, args).await?)?,
         Api::Create { title, about, team } => {
             // The person may name a folder that had no pearls before.
             let pearls = PearlStore::init(cwd)?;
@@ -1201,6 +1195,24 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
     };
     println!("{json}");
     Ok(())
+}
+
+/// Put a new agent on a pearl or project.
+pub async fn start(mail: &Mail, pearls: &PearlStore, me: &str, cwd: &Path, id: &str, said: &str, on: Option<&str>) -> Result<String> {
+    let seat = on.map(|on| Seat::parse("lead", on)).transpose()?;
+    let roster = crate::mail_roster::with_closed(mail, me, &Dirs::real()).await?;
+    let board = collect(pearls, mail.local(), &roster, &HashSet::new(), Utc::now())?;
+    let card = board
+        .cards
+        .into_iter()
+        .find(|c| c.id == id && matches!(c.kind, Kind::Pearl | Kind::Project))
+        .with_context(|| format!("no open pearl {id} here"))?;
+    // Two devices, or two quick clicks, must not put two agents on it.
+    if let Some(w) = card.who.as_ref().filter(|w| w.is_live) {
+        anyhow::bail!("{} is on it already", w.name);
+    }
+    let card = Box::new(card);
+    crate::board_screen::act(mail, pearls, me, cwd, Job::Start { card, seat, said: said.into() }).await
 }
 
 fn note(note: String) -> String {

@@ -119,10 +119,11 @@ final class KeymapTests: XCTestCase {
     }
 
     /// SMOODEV-4111: SmoothFlow starts like a terminal. ⌘N is a plain shell,
-    /// the agent dialog moved to ⌃⌘N (⌥⌘N is Deny), and ⌘⇧N stays Fan Out.
+    /// ⌃⌘N is Start (⌥⌘N is Deny), and ⌘⇧N stays Fan Out.
     func testCommandNIsAPlainShell() {
         XCTAssertEqual(Keymap.default.chord(for: .newShell), KeyChord("n", command: true))
-        XCTAssertEqual(Keymap.default.chord(for: .newSession), KeyChord("n", command: true, control: true))
+        XCTAssertEqual(Keymap.default.chord(for: .newProject), KeyChord("n", command: true, control: true))
+        XCTAssertNil(Keymap.default.chord(for: .newSession), "every option of an agent session is in the menus")
         XCTAssertEqual(Keymap.default.chord(for: .fanOut), KeyChord("n", command: true, shift: true))
         XCTAssertEqual(Keymap.default.chord(for: .deny), KeyChord("n", command: true, option: true))
         XCTAssertNil(Keymap.default.chord(for: .newShellInDirectory), "menu-only until someone binds it")

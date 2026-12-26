@@ -5,6 +5,7 @@ import SwiftUI
 struct FolderView: View {
     let client: FlowClient
     let root: String
+    var onStarted: (HomeRoute) -> Void = { _ in }
     @State private var starts = false
     @State private var showsClosed = false
     @State private var showsOlder = false
@@ -27,7 +28,7 @@ struct FolderView: View {
         .accessibilityIdentifier("folder.page")
         .background(FlowTheme.ground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $starts) { NewWorkSheet(client: client, root: root) }
+        .sheet(isPresented: $starts) { StartSheet(client: client, root: root, onStarted: onStarted) }
         .task { await client.board.follow() }
         .task(id: root) { await client.board.follow(folder: root) }
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What takes the whole center: the overview, the pearls, a folder, or the form
-/// for a new project.
+/// What takes the whole center: the overview, the pearls, a folder, or the page
+/// where something new starts.
 struct BoardPage: View {
     @MainActor
     @Observable
@@ -10,7 +10,6 @@ struct BoardPage: View {
     let shown: Shown
     @ObservedObject var store: BoardStore
     let actions: BoardActions
-    let form: NewProject
     var leave: () -> Void = {}
 
     var body: some View {
@@ -23,7 +22,7 @@ struct BoardPage: View {
                 Group {
                     if let board = store.board {
                         switch shown.page {
-                        case .new: NewProjectPage(form: form, board: board, actions: actions)
+                        case .new: StartPage(form: actions.form, board: board, actions: actions)
                         case let .folder(root): FolderPage(root: root, board: board, actions: actions).id(root)
                         default: HomePage(board: board, actions: actions)
                         }
@@ -39,7 +38,7 @@ struct BoardPage: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if shown.page == .new, store.board != nil { StartBar(form: form, actions: actions) } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if shown.page == .new, store.board != nil { StartBar(form: actions.form, actions: actions) } }
         .overlay(alignment: .top) { NoticeBar(actions: actions).frame(maxWidth: 560) }
         .background(Color(Theme.ground))
     }
@@ -139,7 +138,7 @@ struct HomePage: View {
                                 .lineLimit(2)
                         }
                     }
-                    NewProjectCard(action: actions.showNew)
+                    StartCard { actions.showNew(nil) }
                 }
             }
 
@@ -279,7 +278,7 @@ private struct ProgressBar: View {
     }
 }
 
-private struct NewProjectCard: View {
+private struct StartCard: View {
     let action: () -> Void
     @State private var isOver = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -294,11 +293,11 @@ private struct NewProjectCard: View {
                         .foregroundStyle(Color(Theme.ink))
                         .frame(width: 22, height: 22)
                         .background(Color(Theme.surfaceElevated), in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-                    Text("New project")
+                    Text("Start something new")
                         .font(Theme.TextStyle.cardTitle)
                         .foregroundStyle(Color(Theme.ink))
                 }
-                Text("Say what you want. An agent plans it and gets going.")
+                Text("Say what you want. An agent gets going right away.")
                     .font(Theme.TextStyle.caption)
                     .foregroundStyle(Color(Theme.muted))
                     .multilineTextAlignment(.leading)
@@ -314,214 +313,5 @@ private struct NewProjectCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("home.card.new")
-    }
-}
-
-/// The form for a new project. Kept outside the view, so what was typed is still
-/// there after a look at something else.
-@MainActor
-@Observable
-final class NewProject {
-    var title = ""
-    var goal = ""
-    var dir = UserDefaults.standard.string(forKey: folderKey) ?? ""
-    var trust = false
-    var team: Team?
-    private(set) var teams: Teams?
-    private(set) var problem: String?
-    private(set) var isBusy = false
-    /// Made, but its agent didn't start yet.
-    private(set) var made: (root: String, id: String)?
-
-    static let folderKey = "board.folder"
-
-    var chosen: Team { team ?? teams?.templates.first { !$0.isMine && $0.missing.isEmpty }?.team ?? .alone }
-    var canStart: Bool { !isBusy && teams != nil && ![title, goal, dir].contains { $0.trimmed.isEmpty } }
-
-    func prepare(_ store: BoardStore) async {
-        let board = store.board
-        if dir.isEmpty { dir = board?.projects.first?.root ?? board?.repos.first?.root ?? "" }
-        switch await store.teams(root: board?.repos.first?.root) {
-        case let .success(t): teams = t
-        case let .failure(said): problem = said.text
-        }
-    }
-
-    func start(_ actions: BoardActions) async {
-        isBusy = true
-        problem = nil
-        defer { isBusy = false }
-        let folder = dir.trimmed
-        var theirs = chosen
-        theirs.dir = folder
-        theirs.trust = trust
-        // Trying again after a failed start must not make a second project, and
-        // the team may be what has to change.
-        if let made {
-            guard await actions.act("team", BoardStore.TeamBody(root: made.root, id: made.id, team: theirs)) != nil else { return }
-        } else {
-            switch await actions.store.act("create", BoardStore.CreateBody(root: folder, title: title.trimmed, about: goal.trimmed, team: theirs)) {
-            case let .success(a):
-                guard let root = a.root, let id = a.id else { problem = "Can't read what th says. Update SmoothFlow or th."; return }
-                made = (root, id)
-                UserDefaults.standard.set(folder, forKey: Self.folderKey)
-            case let .failure(said):
-                problem = said.text
-                return
-            }
-        }
-        guard let place = made, await actions.act("start", BoardStore.StartBody(root: place.root, id: place.id, said: goal.trimmed)) != nil else { return }
-        (title, goal, trust, team, made) = ("", "", false, nil, nil)
-        actions.open(.project(root: place.root, id: place.id))
-    }
-
-    var isMade: Bool { made != nil }
-}
-
-/// Start, always in sight however long the form is.
-struct StartBar: View {
-    @Bindable var form: NewProject
-    let actions: BoardActions
-
-    var body: some View {
-        HStack(spacing: Theme.Space.md) {
-            PrimaryButton(title: form.isBusy ? "Starting…" : "Start", isEnabled: form.canStart) { Task { await form.start(actions) } }
-                .controlSize(.large)
-                .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityIdentifier("new.start")
-            if let problem = form.problem {
-                Text(problem)
-                    .font(Theme.TextStyle.callout)
-                    .foregroundStyle(Color(Theme.danger))
-                    .textSelection(.enabled)
-                    .lineLimit(3)
-            } else {
-                Text(form.title.trimmed.isEmpty ? "Give it a name first." : "⌘↩")
-                    .font(Theme.TextStyle.callout)
-                    .foregroundStyle(Color(Theme.muted))
-            }
-        }
-        .padding(.horizontal, Theme.Space.xxl)
-        .padding(.vertical, Theme.Space.md)
-        .frame(maxWidth: Theme.Chrome.pageMaxWidth, alignment: .leading)
-        .frame(maxWidth: .infinity)
-        .background(Color(Theme.panelGround))
-        .overlay(alignment: .top) { PresenceDivider() }
-    }
-}
-
-struct NewProjectPage: View {
-    @Bindable var form: NewProject
-    let board: Board
-    let actions: BoardActions
-    @FocusState private var isNaming: Bool
-    @FocusState private var isWritingGoal: Bool
-    @State private var isChoosing = false
-
-    var body: some View {
-        let fieldShape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-        VStack(alignment: .leading, spacing: Theme.Space.xl) {
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Text("New project")
-                    .font(Theme.TextStyle.pageTitle)
-                    .foregroundStyle(Color(Theme.ink))
-                    .accessibilityIdentifier("new.title")
-                Text("An agent plans it, splits it into tasks, gets others to help, and asks you when it needs a decision.")
-                    .font(Theme.TextStyle.callout)
-                    .foregroundStyle(Color(Theme.muted))
-            }
-
-            VStack(alignment: .leading, spacing: Theme.Space.lg) {
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    Text("Project name")
-                        .font(Theme.TextStyle.label.weight(.semibold))
-                        .foregroundStyle(Color(Theme.ink))
-                    TextField("Project name", text: $form.title, prompt: Text("e.g. Faster login").foregroundStyle(Color(Theme.faint)))
-                        .textFieldStyle(.plain)
-                        .font(Theme.TextStyle.body)
-                        .foregroundStyle(Color(Theme.ink))
-                        .padding(.horizontal, Theme.Space.md)
-                        .padding(.vertical, Theme.Space.sm + 1)
-                        .background(Color(Theme.fieldGround), in: fieldShape)
-                        .overlay(fieldShape.strokeBorder(Color(isNaming ? Theme.borderFocused : Theme.borderStrong), lineWidth: 1))
-                        .focused($isNaming)
-                        .disabled(form.isMade)
-                        .accessibilityIdentifier("new.name")
-                }
-
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    Text("What should it achieve?")
-                        .font(Theme.TextStyle.label.weight(.semibold))
-                        .foregroundStyle(Color(Theme.ink))
-                    ZStack(alignment: .topLeading) {
-                        if form.goal.isEmpty {
-                            Text("Describe the outcome, constraints, or what done looks like…")
-                                .font(Theme.TextStyle.body)
-                                .foregroundStyle(Color(Theme.faint))
-                                .padding(.horizontal, Theme.Space.md + 3)
-                                .padding(.vertical, Theme.Space.sm + 2)
-                                .allowsHitTesting(false)
-                        }
-                        TextEditor(text: $form.goal)
-                            .font(Theme.TextStyle.body)
-                            .foregroundStyle(Color(Theme.ink))
-                            .focused($isWritingGoal)
-                            .scrollContentBackground(.hidden)
-                            .padding(.horizontal, Theme.Space.sm)
-                            .padding(.vertical, Theme.Space.xs)
-                            .accessibilityIdentifier("new.goal")
-                    }
-                    .frame(height: 116)
-                    .background(Color(Theme.fieldGround), in: fieldShape)
-                    .overlay(fieldShape.strokeBorder(Color(isWritingGoal ? Theme.borderFocused : Theme.borderStrong), lineWidth: 1))
-                }
-
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    Text("Where")
-                        .font(Theme.TextStyle.label.weight(.semibold))
-                        .foregroundStyle(Color(Theme.ink))
-                    FolderFields(dir: $form.dir, trust: $form.trust, known: board.repos.map(\.root), isFixed: form.isMade)
-                }
-            }
-            .padding(Theme.Space.lg)
-            .background(Color(Theme.surface), in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous).strokeBorder(Color(Theme.border), lineWidth: 1))
-
-            VStack(alignment: .leading, spacing: Theme.Space.md) {
-                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    Text("Who works on it")
-                        .font(Theme.TextStyle.sectionTitle)
-                        .foregroundStyle(Color(Theme.ink))
-                    Text("The leader gives helpers work when it needs them. Picking them here is your permission for that; a helper costs nothing until then.")
-                        .font(Theme.TextStyle.callout)
-                        .foregroundStyle(Color(Theme.muted))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if let teams = form.teams {
-                    TemplateGrid(teams: teams, picked: form.chosen) { form.team = $0 }
-                    DisclosureGroup(isExpanded: $isChoosing) {
-                        TeamFields(team: Binding { form.chosen } set: { form.team = $0 }, teams: teams)
-                            .padding(.top, Theme.Space.md)
-                            .frame(maxWidth: 500, alignment: .leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } label: {
-                        Button("Choose the harness and model of each agent") { isChoosing.toggle() }
-                            .buttonStyle(.plain)
-                            .font(Theme.TextStyle.label)
-                            .foregroundStyle(Color(Theme.muted))
-                            .accessibilityIdentifier("new.choose")
-                    }
-                    .padding(.top, Theme.Space.xxs)
-                } else if form.problem == nil {
-                    Text("Asking which models there are…")
-                        .font(Theme.TextStyle.callout)
-                        .foregroundStyle(Color(Theme.muted))
-                }
-            }
-        }
-        .frame(maxWidth: Theme.Chrome.formMaxWidth, alignment: .leading)
-        .onAppear { isNaming = true }
-        .task { await form.prepare(actions.store) }
     }
 }

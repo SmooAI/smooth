@@ -42,7 +42,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     private(set) var page: Page?
     private let shownPage = BoardPage.Shown()
     private lazy var pageView: NSView = {
-        let v = NSHostingView(rootView: BoardPage(shown: shownPage, store: app.board, actions: app.boardActions, form: NewProject(), leave: { [weak self] in self?.show(page: .home) }))
+        let v = NSHostingView(rootView: BoardPage(shown: shownPage, store: app.board, actions: app.boardActions, leave: { [weak self] in self?.show(page: .home) }))
         // The window decides how large it is, not the text in it.
         v.sizingOptions = []
         return v

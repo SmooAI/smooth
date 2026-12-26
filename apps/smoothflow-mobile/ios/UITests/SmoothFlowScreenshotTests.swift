@@ -94,7 +94,7 @@ final class SmoothFlowScreenshotTests: XCTestCase {
             try snap("02-home-below")
             app.swipeDown()
             app.swipeDown()
-            tap("home.new")
+            tap("home.start")
             try snap("03-new")
             app.buttons["Cancel"].firstMatch.tap()
             XCTAssertFalse(el("bigsmooth.dot").exists, "Big Smooth's dot shows only once he can answer")
