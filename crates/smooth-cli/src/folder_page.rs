@@ -545,7 +545,9 @@ mod tests {
         run(&root, &["commit", "-qm", "Start"]);
         // An agent's own checkout, with one file committed there and one not.
         let tree = tmp.path().canonicalize().unwrap().join("tree");
-        run(&root, &["worktree", "add", "-q", "-b", "fix", tree.to_str().unwrap()]);
+        // Git on Windows can't make a folder at the long form of a path.
+        let short = tree.to_str().unwrap().trim_start_matches(r"\\?\");
+        run(&root, &["worktree", "add", "-q", "-b", "fix", short]);
         write(&tree.join("docs/plan.md"), "plan");
         run(&tree, &["add", "."]);
         run(&tree, &["commit", "-qm", "Plan"]);
