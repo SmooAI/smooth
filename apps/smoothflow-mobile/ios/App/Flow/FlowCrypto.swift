@@ -173,6 +173,10 @@ public struct FlowPairing: Codable, Equatable, Sendable, Identifiable {
     public var key: Data
     public var phonePublicKey: Data
     public var pairedAt: Date
+    /// Where that Mac is, and what this phone called itself there. Kept with the key,
+    /// so a phone whose settings were lost still finds its way back (SMOODEV-4311).
+    public var address: URL?
+    public var phoneDevice: String?
 
     public var id: String { daemonDevice }
 

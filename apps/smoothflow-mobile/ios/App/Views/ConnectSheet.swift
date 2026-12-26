@@ -75,6 +75,14 @@ struct ConnectSheet: View {
                 .foregroundStyle(FlowTheme.muted)
                 .textCase(.uppercase)
 
+            if !client.isPairing, !env.settings.useMock, case let .offline(why) = client.store.connection {
+                Text(why)
+                    .font(FlowTheme.TextStyle.callout)
+                    .foregroundStyle(FlowTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("connect.why")
+            }
+
             if env.settings.tailnetMac == nil && !client.isPairing {
                 NearbyMacsCard(
                     state: nearbyState,

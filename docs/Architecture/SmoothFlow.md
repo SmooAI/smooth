@@ -742,12 +742,16 @@ polls `GET /api/flow/pairings?nearby=1`; it ends 10 s after the last poll.
   `{"smoothflow":1,"name":"marvin","url":"https://…"}` by UDP to `:8449`, where the
   app listens while it searches.
 
-The phone then opens the route and sends `flow.knock {label, platform}`. It gets
+The phone then opens the route and sends `flow.knock {label, platform, ticket}`. It gets
 `flow.knock {number}`; the phones screen shows the same number, and
 `PUT /api/flow/knock {id, allow}` answers. After Allow the phone gets
 `flow.knock {url}`, an ordinary pairing link, over TLS that ends on this machine,
 and pairs with it as if it had scanned the code. One phone can ask at a time, for
-two minutes. The app accepts only `.ts.net` names that resolve inside the tailnet,
+five minutes. `ticket` is a secret the phone makes for that one question: iOS pauses
+the app when the person switches to another one, such as screen sharing to click
+Allow, so the question outlives the connection and the phone asks again with the
+same ticket to get the answer. Closing the socket properly takes the question back.
+The app accepts only `.ts.net` names that resolve inside the tailnet,
 so nobody on the same Wi-Fi can pose as the Mac.
 
 Anyone on the tailnet can dial the route, so it is stricter than the relay. The

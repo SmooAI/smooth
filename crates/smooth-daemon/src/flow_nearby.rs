@@ -14,6 +14,11 @@
 //! show the same number, chosen here; when the person clicks Allow, the phone
 //! gets an ordinary pairing link, the one the QR would have shown, over the TLS
 //! connection that ends on this machine.
+//!
+//! A phone that goes quiet while it waits is often just in someone's hand: they
+//! switched to another app to reach this very screen, and iOS paused the one that
+//! asked. So its question stays up, and so does the answer. The phone asks again
+//! with the same `ticket`, a secret it made for this one question.
 
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,7 +32,7 @@ use crate::flow_e2e::PairingState;
 /// How long one look keeps this machine findable.
 const WINDOW: Duration = Duration::from_secs(10);
 /// How long a phone may wait for the click.
-pub const KNOCK_TTL: Duration = Duration::from_secs(120);
+pub const KNOCK_TTL: Duration = Duration::from_secs(300);
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(2);
 /// Where the app listens for a machine on the tailnet.
 const UDP_PORT: u16 = 8449;
@@ -53,7 +58,21 @@ pub struct Knock {
 struct Pending {
     knock: Knock,
     at: Instant,
+    /// How the phone picks up where it left off. Phones from before this send none,
+    /// and their question ends with their connection.
+    ticket: Option<String>,
     answer: watch::Sender<Answer>,
+}
+
+impl Pending {
+    fn is_live(&self) -> bool {
+        self.at.elapsed() <= KNOCK_TTL && (self.ticket.is_some() || !self.answer.is_closed())
+    }
+
+    /// Still a question for the person.
+    fn is_open(&self) -> bool {
+        self.is_live() && *self.answer.borrow() == Answer::Waiting
+    }
 }
 
 #[derive(Default)]
@@ -91,10 +110,8 @@ impl Nearby {
     pub fn look(self: &Arc<Self>) -> Option<Knock> {
         let mut inner = self.lock();
         inner.until = Some(Instant::now() + WINDOW);
-        if inner.pending.as_ref().is_some_and(|p| p.at.elapsed() > KNOCK_TTL || p.answer.is_closed()) {
-            inner.pending = None;
-        }
-        let knock = inner.pending.as_ref().map(|p| p.knock.clone());
+        inner.pending.take_if(|p| !p.is_live());
+        let knock = inner.pending.as_ref().filter(|p| p.is_open()).map(|p| p.knock.clone());
         if !inner.announcing {
             if let Some(url) = self.pairing.direct() {
                 inner.announcing = true;
@@ -105,13 +122,21 @@ impl Nearby {
         knock
     }
 
-    /// A phone asks. `Err` is the sentence for its screen.
-    pub fn knock(&self, label: &str, platform: &str) -> Result<(Knock, watch::Receiver<Answer>), &'static str> {
+    /// A phone asks, or comes back for the answer. `Err` is the sentence for its screen.
+    pub fn knock(&self, label: &str, platform: &str, ticket: Option<&str>) -> Result<(Knock, watch::Receiver<Answer>), &'static str> {
+        let ticket = ticket.filter(|t| (16..=80).contains(&t.len()));
         let mut inner = self.lock();
+        if let Some(p) = inner
+            .pending
+            .as_ref()
+            .filter(|p| p.is_live() && ticket.is_some() && p.ticket.as_deref() == ticket)
+        {
+            return Ok((p.knock.clone(), p.answer.subscribe()));
+        }
         if !inner.is_open() {
             return Err("On your Mac, open Settings, Phones, then try again.");
         }
-        if inner.pending.as_ref().is_some_and(|p| p.at.elapsed() <= KNOCK_TTL && !p.answer.is_closed()) {
+        if inner.pending.as_ref().is_some_and(Pending::is_open) {
             return Err("Another phone is asking right now. Try again in a moment.");
         }
         let id = uuid::Uuid::new_v4();
@@ -125,6 +150,7 @@ impl Nearby {
         inner.pending = Some(Pending {
             knock: knock.clone(),
             at: Instant::now(),
+            ticket: ticket.map(ToString::to_string),
             answer,
         });
         drop(inner);
@@ -134,11 +160,17 @@ impl Nearby {
     /// The person clicked. False = that phone isn't asking any more.
     pub fn answer(&self, id: &str, allow: bool) -> bool {
         let mut inner = self.lock();
-        let Some(p) = inner.pending.take_if(|p| p.knock.id == id) else {
+        inner.pending.take_if(|p| !p.is_live());
+        let Some(p) = inner.pending.as_ref().filter(|p| p.is_open() && p.knock.id == id) else {
             return false;
         };
-        drop(inner);
-        p.at.elapsed() <= KNOCK_TTL && p.answer.send(if allow { Answer::Allowed } else { Answer::Refused }).is_ok()
+        p.answer.send_replace(if allow { Answer::Allowed } else { Answer::Refused });
+        true
+    }
+
+    /// The phone took its question back.
+    pub fn withdraw(&self, id: &str) {
+        self.lock().pending.take_if(|p| p.knock.id == id);
     }
 }
 
@@ -218,18 +250,18 @@ mod tests {
     #[tokio::test]
     async fn nobody_can_ask_while_the_screen_is_closed() {
         let n = nearby();
-        assert!(n.knock("iPhone", "ios").is_err());
+        assert!(n.knock("iPhone", "ios", None).is_err());
         assert!(n.look().is_none());
-        assert!(n.knock("iPhone", "ios").is_ok());
+        assert!(n.knock("iPhone", "ios", None).is_ok());
     }
 
     #[tokio::test]
     async fn one_phone_at_a_time_and_the_answer_reaches_it() {
         let n = nearby();
         n.look();
-        let (knock, wait) = n.knock("  Brent's\n iPhone ", "ios").unwrap();
+        let (knock, wait) = n.knock("  Brent's\n iPhone ", "ios", None).unwrap();
         assert_eq!(knock.label, "Brent's iPhone");
-        assert!(n.knock("Other", "ios").is_err());
+        assert!(n.knock("Other", "ios", None).is_err());
         assert_eq!(n.look().unwrap().number, knock.number);
         assert!(!n.answer("someone-else", true));
         assert_eq!(*wait.borrow(), Answer::Waiting);
@@ -243,11 +275,46 @@ mod tests {
     async fn a_phone_that_left_makes_room() {
         let n = nearby();
         n.look();
-        let (knock, wait) = n.knock("iPhone", "ios").unwrap();
+        let (knock, wait) = n.knock("iPhone", "ios", None).unwrap();
         drop(wait);
         assert!(n.look().is_none());
         assert!(!n.answer(&knock.id, true));
-        assert!(n.knock("Other", "ios").is_ok());
+        assert!(n.knock("Other", "ios", None).is_ok());
+    }
+
+    const TICKET: &str = "3f6b1c9e-ticket-of-one-phone";
+
+    #[tokio::test]
+    async fn a_paused_phone_keeps_its_question_and_gets_the_answer() {
+        let n = nearby();
+        n.look();
+        let (knock, wait) = n.knock("iPhone", "ios", Some(TICKET)).unwrap();
+        drop(wait);
+        assert_eq!(n.look().unwrap().id, knock.id, "still on the screen");
+        assert!(n.knock("Other", "ios", Some("another-phones-ticket")).is_err());
+        assert!(n.answer(&knock.id, true));
+        assert!(n.look().is_none(), "answered");
+        assert!(!n.answer(&knock.id, false), "once");
+        // The screen may be closed by then.
+        n.lock().until = None;
+        let (again, wait) = n.knock("iPhone", "ios", Some(TICKET)).unwrap();
+        assert_eq!(again.number, knock.number);
+        assert_eq!(*wait.borrow(), Answer::Allowed);
+        for guess in [None, Some("another-phones-ticket"), Some("")] {
+            assert!(n.knock("iPhone", "ios", guess).is_err(), "{guess:?} is not that phone");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_phone_can_take_its_question_back() {
+        let n = nearby();
+        n.look();
+        let (knock, _wait) = n.knock("iPhone", "ios", Some(TICKET)).unwrap();
+        n.withdraw("someone-else");
+        assert!(n.look().is_some());
+        n.withdraw(&knock.id);
+        assert!(n.look().is_none());
+        assert!(!n.answer(&knock.id, true));
     }
 
     #[test]

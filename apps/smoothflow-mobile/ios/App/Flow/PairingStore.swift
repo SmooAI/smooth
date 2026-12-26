@@ -4,7 +4,8 @@ import Security
 /// Where the pairings JSON lives: the Keychain in the app, memory in tests
 /// (an unsigned test host — `CODE_SIGNING_ALLOWED=NO` — has no Keychain).
 protocol PairingBacking: Sendable {
-    func read() async -> String?
+    /// nil = nothing saved. Throws when that can't be known, as before the phone's first unlock.
+    func read() async throws -> String?
     func write(_ json: String) async
     func clear() async
 }
@@ -17,10 +18,14 @@ struct KeychainPairingBacking: PairingBacking {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "pairings"]
     }
 
-    func read() async -> String? {
+    struct Unreadable: Error { var status: OSStatus }
+
+    func read() async throws -> String? {
         var found: CFTypeRef?
         let ask = item.merging([kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]) { $1 }
-        guard SecItemCopyMatching(ask as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
+        let status = SecItemCopyMatching(ask as CFDictionary, &found)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = found as? Data else { throw Unreadable(status: status) }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -55,9 +60,13 @@ actor PairingStore {
         self.backing = backing
     }
 
-    func load() async -> [FlowPairing] {
+    func load() async -> [FlowPairing] { await read() ?? [] }
+
+    /// nil = they can't be read right now. That isn't the same as none, and isn't remembered.
+    func read() async -> [FlowPairing]? {
         if let cache { return cache }
-        let decoded = await backing.read().flatMap { Data($0.utf8) }.flatMap { try? JSONDecoder().decode([FlowPairing].self, from: $0) } ?? []
+        guard let json = try? await backing.read() as String?? else { return nil }
+        let decoded = json.flatMap { try? JSONDecoder().decode([FlowPairing].self, from: Data($0.utf8)) } ?? []
         cache = decoded
         return decoded
     }

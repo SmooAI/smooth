@@ -50,7 +50,7 @@ struct NearbyMacsCard: View {
 
                 case let .searching(macs):
                     if macs.isEmpty {
-                        Text("On your Mac, open Settings, Phones.")
+                        Text("On your Mac, open SmoothFlow, then Settings, Phones, and leave it open. Your Mac shows up here.")
                             .font(FlowTheme.TextStyle.callout)
                             .foregroundStyle(FlowTheme.muted)
                             .accessibilityIdentifier("nearby.empty")
