@@ -67,8 +67,10 @@ codex|opencode|cursor` is `th pkg install <this dir> --harness <x>` plus the
       `cc-smooth-th-e651bc-agent-onboard-a21c`) with `--no-push` (registration
       fires on every start; pearls are local SQLite so it is cheap).
     - `on-first-prompt.sh` (UserPromptSubmit) fires **once**, after the first
-      prompt. In a repo it asks to put the work on a pearl, so that it shows in
-      SmoothFlow. A placeholder session is also asked to rename itself to a
+      prompt. In a repo it asks to put the work on a pearl, and the pearl in its
+      project, so that it shows in SmoothFlow. Codex, Antigravity and OpenCode 2
+      hear the same from `th msg hook` (`TRACK` in `mail_delivery.rs`; a test keeps
+      the two texts equal). A placeholder session is also asked to rename itself to a
       task-meaningful handle: `th agent rename --from <placeholder> --to <new>`
       (carries its mail over); one started with a name keeps it.
       Registration is always-on and safe — since pearl th-374f85 the mailbox is a

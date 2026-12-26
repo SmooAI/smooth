@@ -63,12 +63,22 @@ export const createBus = (ctx, { run = th, retryMs = RETRY_MS, post = postFlow()
 
     const status = (session, value) => run(['agent', 'status', '--status', value], { session }).catch(() => {});
 
+    /// How to track the work, once per session. Queued without starting a turn, so the
+    /// agent reads it together with the first prompt.
+    const track = async (session) => {
+        const input = JSON.stringify({ session_id: session, cwd, hook_event_name: 'Track' });
+        const result = await run(['msg', 'hook', 'opencode'], { session, input }).catch(() => undefined);
+        if (!result?.out) return;
+        await ctx.client.session.synthetic?.({ sessionID: session, text: result.out, resume: false }).catch(() => {});
+    };
+
     /// Call with whatever session is on screen; following one twice is a no-op.
     const follow = (sid) => {
         const session = sid && rootOf(sid);
         if (!session || followed.has(session) || isClosed) return;
         followed.add(session);
         post('SessionStart', session, cwd, {});
+        void track(session);
         void wait(session, 'SessionStart');
     };
 
