@@ -53,6 +53,27 @@ final class BoardPanelTests: XCTestCase {
         XCTAssertEqual(s.lines.first { $0.id == "m1" }?.text, "go on\nplease")
     }
 
+    func testATabWithNothingInItIsNotShown() {
+        func open(_ picked: PanelTab, _ all: [PanelTab], isReading: Bool = false) -> PanelTab { PanelTab.choose(picked, of: all, isReading: isReading).shown }
+        XCTAssertEqual(open(.docs, [.chat, .docs]), .docs)
+        XCTAssertEqual(open(.docs, [.chat]), .chat)
+        XCTAssertEqual(open(.docs, [.chat], isReading: true), .docs, "it may yet have some")
+        XCTAssertEqual(PanelTab.choose(.docs, of: [.chat], isReading: true).all, [.chat, .docs])
+        XCTAssertEqual(open(.tasks, [.chat, .task]), .task, "a project has tasks, an agent a task")
+        XCTAssertEqual(open(.tasks, [.chat]), .chat)
+    }
+
+    func testAFoldersPageIsReadAndOnlyLinksToTheWeb() throws {
+        let brief = try JSONDecoder().decode(FolderBrief.self, from: Data(#"{"about":"","branch":null,"changed":0,"link":"https://github.com/h/b","pull":{"number":1,"title":"x","url":"file:///etc","state":"open"},"stands":null,"commits":[],"files":[{"path":"/t/a/plan.md","name":"a/plan.md","by":"ada","ago":"now","size":10}]}"#.utf8))
+        XCTAssertEqual(brief.siteName, "h/b")
+        XCTAssertNil(brief.pullSite)
+        XCTAssertNil(brief.changes)
+        let file = try XCTUnwrap(brief.files.first)
+        XCTAssertEqual(file.title, "plan.md")
+        XCTAssertTrue(file.isMarkdown)
+        XCTAssertTrue(file.source.hasPrefix("a · ada · just now"), file.source)
+    }
+
     func testWhatNeedsSomebodyIsFirstAndDoneIsLast() throws {
         let tasks = try Story.decode(Data(story.utf8)).tasks
         let rows = TasksPage.rows(tasks, cards: [card("t2", who: agent("old", live: false)), card("t3", who: agent("bob", asks: true))])

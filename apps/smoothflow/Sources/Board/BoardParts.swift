@@ -33,12 +33,18 @@ final class BoardActions {
     /// Bring a project or an agent on screen.
     @ObservationIgnored let open: (BoardPlace) -> Void
     @ObservationIgnored let showNew: () -> Void
+    @ObservationIgnored let showFolder: (String) -> Void
+    /// A terminal in a folder.
+    @ObservationIgnored let openShell: (String) -> Void
     @ObservationIgnored private var fading: Task<Void, Never>?
 
-    init(store: BoardStore, open: @escaping (BoardPlace) -> Void, showNew: @escaping () -> Void) {
+    init(store: BoardStore, open: @escaping (BoardPlace) -> Void, showNew: @escaping () -> Void,
+         showFolder: @escaping (String) -> Void = { _ in }, openShell: @escaping (String) -> Void = { _ in }) {
         self.store = store
         self.open = open
         self.showNew = showNew
+        self.showFolder = showFolder
+        self.openShell = openShell
     }
 
     /// The answer, or nil when it didn't work; the notice says why.

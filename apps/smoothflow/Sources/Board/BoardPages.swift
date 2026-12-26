@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What takes the whole center: the overview, the pearls, or the form for a new
-/// project.
+/// What takes the whole center: the overview, the pearls, a folder, or the form
+/// for a new project.
 struct BoardPage: View {
     @MainActor
     @Observable
@@ -22,7 +22,11 @@ struct BoardPage: View {
             ScrollView {
                 Group {
                     if let board = store.board {
-                        if shown.page == .new { NewProjectPage(form: form, board: board, actions: actions) } else { HomePage(board: board, actions: actions) }
+                        switch shown.page {
+                        case .new: NewProjectPage(form: form, board: board, actions: actions)
+                        case let .folder(root): FolderPage(root: root, board: board, actions: actions).id(root)
+                        default: HomePage(board: board, actions: actions)
+                        }
                     } else {
                         Text(store.problem ?? "Reading your projects…")
                             .font(Theme.TextStyle.callout)
@@ -144,7 +148,7 @@ struct HomePage: View {
                 VStack(alignment: .leading, spacing: Theme.Space.md) {
                     sectionHeading("Pick up where you left off", count: 0)
                     VStack(spacing: Theme.Space.sm) {
-                        ForEach(closed) { ClosedAgentRow(agent: $0, folder: folder(of: $0), actions: actions) }
+                        ForEach(closed) { AgentRow(agent: $0, folder: folder(of: $0), actions: actions) }
                     }
                 }
             }
@@ -213,8 +217,8 @@ struct HomePage: View {
     }
 }
 
-/// An agent that has closed: what it was on, and a button to go on.
-private struct ClosedAgentRow: View {
+/// An agent and what it is or was on. One that has closed has a button to go on.
+struct AgentRow: View {
     let agent: Agent
     let folder: String?
     let actions: BoardActions
@@ -225,6 +229,7 @@ private struct ClosedAgentRow: View {
             Button { actions.open(.agent(agent.name)) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Theme.Space.sm) {
+                        if agent.isLive { StateGlyph(agent) }
                         Text(agent.name)
                             .font(Theme.TextStyle.cardTitle)
                             .foregroundStyle(Color(Theme.ink))
@@ -244,7 +249,7 @@ private struct ClosedAgentRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("home.closed.\(agent.name)")
-            ResumeButton(agent: agent, actions: actions).buttonStyle(PresenceSecondaryButtonStyle())
+            if !agent.isLive { ResumeButton(agent: agent, actions: actions).buttonStyle(PresenceSecondaryButtonStyle()) }
         }
         .padding(Theme.Space.md)
         .background(Color(Theme.surface), in: shape)

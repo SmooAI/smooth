@@ -316,6 +316,10 @@ test('flow.board: the projects, one card, and a question that gets its answer', 
         assert.ok(after.agents.some((a) => a.name === 'max' && a.is_live) && !after.closed.length);
         assert.equal((await ask('resume', { agent: 'max' })).status, 400);
         assert.ok((await ask('graph')).data.pearls.some((p) => p.title === 'Quieter alerts'));
+        const { files } = (await ask('folder', { root: '/r' })).data;
+        const plan = await ask('file', { root: '/r', path: files[0].path });
+        assert.match(Buffer.from(plan.data.data, 'base64').toString(), /^# Faster login/);
+        assert.equal((await ask('file', { root: '/r', path: '/etc/passwd' })).status, 400);
         assert.equal((await ask('terminal')).status, 404);
     } finally {
         c.ws.close();

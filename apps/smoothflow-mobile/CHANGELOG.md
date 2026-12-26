@@ -1,5 +1,13 @@
 # SmoothFlow for iPhone
 
+## 0.17.0
+
+- A folder's page fills itself in: what it is, its branch and pull request, where things stand, recent commits, and the files made there.
+- Tap a file to read it: Markdown, PDF, HTML, CSV and pictures, up to 5 MB.
+- A project links to its folder's page.
+- Tabs with nothing in them are no longer shown.
+- The Mac needs the newest SmoothFlow for this.
+
 ## 0.16.0
 
 - Closed agents stay in the list with a Resume button. It opens the same conversation again.

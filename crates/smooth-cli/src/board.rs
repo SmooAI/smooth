@@ -20,6 +20,7 @@ use smooth_pearls::team_store::one_line;
 use smooth_pearls::{AgentStatus, MailAgent, MailStore, Pearl, PearlQuery, PearlStatus, PearlStore, PearlType};
 
 use crate::board_screen::Job;
+use crate::folder_page::Here;
 use crate::mail_backend::Mail;
 use crate::mail_roster::{Dirs, Entry, Line as Message, Roster};
 use crate::pearls_handoff::{is_checkpoint_comment, merged_handoff, parse_checkpoints};
@@ -90,6 +91,12 @@ enum Api {
     /// Models of the installed harnesses, and team templates
     #[command(hide = true)]
     Teams,
+    /// What the page of this folder says
+    #[command(hide = true)]
+    Folder,
+    /// One file of that page
+    #[command(hide = true)]
+    File { path: String },
     /// Open a closed agent again, in the background
     #[command(hide = true)]
     Resume { agent: String },
@@ -203,7 +210,7 @@ struct File {
     removed: usize,
 }
 
-fn git(dir: &std::path::Path, args: &[&str]) -> Option<String> {
+pub fn git(dir: &std::path::Path, args: &[&str]) -> Option<String> {
     let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -485,6 +492,30 @@ fn repos_of<'a>(agents: &'a [MailAgent], home: Option<&Path>) -> HashMap<&'a str
         })
         .filter(|(_, root)| home.is_none_or(|h| Path::new(root) != h))
         .collect()
+}
+
+/// How many of a folder's agents its page reads.
+const HERE_READ: usize = 40;
+
+/// Who works or worked in the repo at `root`, the last to speak first.
+fn here<'a>(agents: &'a [Entry], known: &[MailAgent], root: &Path) -> Vec<Here<'a>> {
+    let places = repos_of(known, None);
+    let mut here: Vec<Here> = agents
+        .iter()
+        .filter(|e| places.get(e.name.as_str()).is_some_and(|r| Path::new(r) == root))
+        .map(|agent| Here {
+            agent,
+            place: known
+                .iter()
+                .find(|k| k.name == agent.name)
+                .and_then(|k| k.worktree.as_deref())
+                .filter(|w| !w.is_empty())
+                .map_or_else(|| root.to_path_buf(), Into::into),
+        })
+        .collect();
+    here.sort_by_key(|h| h.agent.idle_secs);
+    here.truncate(HERE_READ);
+    here
 }
 
 /// Folders agents worked in that keep no pearls yet, on the board all the same.
@@ -1043,6 +1074,16 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             })?
         }
         Api::Resume { agent } => note(crate::agent_session::open_again(crate::agent_session::local(&mail)?, &agent)?),
+        Api::Folder | Api::File { .. } => {
+            let roster = look().await?;
+            let known = mail.local().map(MailStore::list_agents).transpose()?.unwrap_or_default();
+            let root = cwd.canonicalize()?;
+            let here = here(&roster.agents, &known, &root);
+            match what {
+                Api::File { path } => crate::folder_page::file(&root, &here, &dirs, &path)?,
+                _ => serde_json::to_string(&crate::folder_page::page(&root, pearls().ok().as_ref(), &here, &dirs, Utc::now()))?,
+            }
+        }
         Api::Show { id } => {
             let pearls = pearls()?;
             let roster = look().await?;
@@ -1062,6 +1103,16 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             if let Some(a) = roster.agents.iter().find(|a| a.name == id) {
                 let place = agents.iter().find(|k| k.name == id).and_then(|k| k.worktree.as_deref());
                 own_work(&mut detail, a, place.map_or(pearls.project_root(), Path::new), Utc::now());
+            }
+            // What a project's agents wrote is the project's too, shared or not.
+            if pearls.get(&id)?.is_some_and(|p| p.pearl_type == PearlType::Epic) {
+                for a in roster.agents.iter().filter(|a| people.contains(a.name.as_str())) {
+                    let place = agents.iter().find(|k| k.name == a.name).and_then(|k| k.worktree.as_deref());
+                    let mut theirs = Detail::default();
+                    own_work(&mut theirs, a, place.map_or(pearls.project_root(), Path::new), Utc::now());
+                    theirs.docs.retain(|d| !detail.docs.iter().any(|k| k.name == d.name));
+                    detail.docs.extend(theirs.docs);
+                }
             }
             let messages = roster.messages.iter().filter(|m| people.contains(m.peer.as_str())).cloned().collect();
             serde_json::to_string(&Story {

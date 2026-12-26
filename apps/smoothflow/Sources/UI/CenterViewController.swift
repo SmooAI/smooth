@@ -37,8 +37,8 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// The two rows that belong to a session, not to a project.
     private var sessionRows: [NSView] = []
 
-    /// The overview or a new project over the whole center, in place of the tabs.
-    enum Page: String { case home, pearls, new }
+    /// The overview, a folder or a new project over the whole center, in place of the tabs.
+    enum Page: Equatable { case home, pearls, new, folder(String) }
     private(set) var page: Page?
     private let shownPage = BoardPage.Shown()
     private lazy var pageView: NSView = {
@@ -853,6 +853,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
             case .home: .home
             case .pearls: .pearls
             case .new: .new
+            case let .folder(root): .folder(root)
             }
         } else if let board {
             if case let .agent(name) = board.subject { shown = .agent(name) } else { shown = .team(board.place) }

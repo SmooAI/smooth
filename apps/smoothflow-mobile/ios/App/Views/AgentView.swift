@@ -30,7 +30,14 @@ struct AgentView: View {
     private var job: Job? { agent.flatMap { board.board?.job(of: $0) } }
 
     private var tabs: [Tab] {
-        Tab.allCases.filter { $0 != .terminal || (client != nil && agent?.canBeShown == true) }
+        Tab.allCases.filter { tab in
+            switch tab {
+            case .chat: true
+            case .terminal: client != nil && agent?.canBeShown == true
+            case .tasks: job?.card != nil || own?.tasks.isEmpty == false
+            case .docs: !docs.isEmpty
+            }
+        }
     }
 
     private var storyKey: BoardStore.Key? {
@@ -122,7 +129,7 @@ struct AgentView: View {
                                 .padding(.horizontal, FlowTheme.Space.lg)
                                 .padding(.bottom, FlowTheme.Space.sm)
                         }
-                        tabBar
+                        if tabs.count > 1 { tabBar }
                         FlowHairline()
                         tabContent
                             .padding(FlowTheme.Space.lg)
@@ -293,11 +300,6 @@ struct AgentView: View {
                         }
                     }
                 }
-            } else if own?.tasks.isEmpty != false {
-                Text("\(agentName) isn't on a pearl, and hasn't written down any steps. Ask for either in the chat.")
-                    .font(FlowTheme.TextStyle.callout)
-                    .foregroundStyle(FlowTheme.muted)
-                    .padding(.top, FlowTheme.Space.lg)
             }
 
             let tasks = (story?.tasks ?? []) + (own?.tasks ?? [])
@@ -341,11 +343,6 @@ struct AgentView: View {
                         }
                     }
                 }
-            } else {
-                Text("Markdown files that \(agentName) writes show up here.")
-                    .font(FlowTheme.TextStyle.callout)
-                    .foregroundStyle(FlowTheme.muted)
-                    .padding(.top, FlowTheme.Space.lg)
             }
         }
     }

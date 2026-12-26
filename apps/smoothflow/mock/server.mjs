@@ -11,6 +11,7 @@
 
 import { createHash } from 'node:crypto';
 import http from 'node:http';
+import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.argv[2] || process.env.PORT || 8790);
 const now = () => new Date().toISOString();
@@ -211,6 +212,17 @@ const story = (id) => ({
     team: null,
     seats: {},
 });
+/** What a folder's page says. Its file is a real one: the app reads it from disk. */
+const folderPage = {
+    about: 'Runs many coding agents on one machine.',
+    branch: 'faster-login',
+    changed: 3,
+    link: 'https://github.com/SmooAI/smooth',
+    pull: { number: 142, title: 'Faster login', url: 'https://github.com/SmooAI/smooth/pull/142', state: 'open' },
+    stands: { text: 'The keys are cached.', next: 'Move the profile call.', from: 'ada', ago: '12m' },
+    commits: [{ title: 'Cache the signing keys', by: 'Ada', ago: '12m' }],
+    files: [{ path: fileURLToPath(new URL('protocol.md', import.meta.url)), name: 'mock/protocol.md', by: 'ada', ago: '2h', size: 9000 }],
+};
 /** Every pearl on the machine and what connects them. */
 const graphPearl = (id, project, title, status) => ({
     id,
@@ -673,6 +685,7 @@ const server = http.createServer((req, res) => {
     let m;
     if (url.pathname === '/api/board') return json(200, board());
     if (url.pathname === '/api/board/card') return json(200, story(url.searchParams.get('id')));
+    if (url.pathname === '/api/board/folder') return json(200, folderPage);
     if (url.pathname === '/api/board/graph') return json(200, graph);
     if (url.pathname === '/api/board/teams') return json(200, teams);
     if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/board\/(rename|resume|send|start|create|team|template)$/))) {

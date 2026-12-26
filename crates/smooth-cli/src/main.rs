@@ -28,6 +28,7 @@ mod ext;
 mod fda;
 mod flow;
 mod flow_hook;
+mod folder_page;
 mod gradient;
 mod hooks;
 /// macOS Messages setup driven by `th doctor --setup-imessage` (pearl th-1665ed).

@@ -39,7 +39,10 @@ struct ProjectView: View {
     }
 
     private var availableTabs: [Tab] {
-        var tabs: [Tab] = [.chat, .tasks, .docs]
+        // A tab with nothing in it is only a way to be disappointed.
+        var tabs: [Tab] = [.chat]
+        if (story?.tasks.count ?? project?.card.total ?? 0) > 0 { tabs.append(.tasks) }
+        if story?.docs.isEmpty == false { tabs.append(.docs) }
         if let changes = story?.changes, !changes.isEmpty { tabs.append(.changes) }
         return tabs
     }
@@ -74,7 +77,7 @@ struct ProjectView: View {
                                 .padding(.horizontal, FlowTheme.Space.lg)
                                 .padding(.bottom, FlowTheme.Space.sm)
                         }
-                        tabBar
+                        if availableTabs.count > 1 { tabBar }
                         FlowHairline()
                         tabContent
                             .padding(FlowTheme.Space.lg)
@@ -101,6 +104,9 @@ struct ProjectView: View {
             }
         }
         .background(FlowTheme.ground.ignoresSafeArea())
+        .onChange(of: availableTabs) { _, left in
+            if !left.contains(tab) { tab = .chat }
+        }
         .navigationTitle(showNavTitle ? (title) : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -156,6 +162,18 @@ struct ProjectView: View {
                     .foregroundStyle(FlowTheme.muted)
                     .lineLimit(2)
             }
+            if let project {
+                NavigationLink(value: HomeRoute.folder(root: root)) {
+                    Label(project.repo, systemImage: "folder")
+                        .font(FlowTheme.TextStyle.label)
+                        .foregroundStyle(FlowTheme.ink)
+                        .frame(minHeight: FlowTheme.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open the folder \(project.repo)")
+                .accessibilityIdentifier("project.folder")
+            }
         }
         .padding(.horizontal, FlowTheme.Space.lg)
         .padding(.top, FlowTheme.Space.xs)
@@ -166,7 +184,7 @@ struct ProjectView: View {
 
     private var metaSummary: String? {
         guard let project else { return loose.map { "\($0.id) · \($0.isFinished ? "finished" : "nobody is on it")" } }
-        var parts = [project.card.references, project.repo, project.card.tasksDone]
+        var parts = [project.card.references, project.card.tasksDone]
         if let lead = project.lead { parts.append("led by \(lead)") }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -302,12 +320,7 @@ struct ProjectView: View {
     private var tasksTab: some View {
         LazyVStack(alignment: .leading, spacing: FlowTheme.Space.sm) {
             if let tasks = story?.tasks {
-                if tasks.isEmpty {
-                    Text("No tasks yet.")
-                        .font(FlowTheme.TextStyle.callout)
-                        .foregroundStyle(FlowTheme.muted)
-                        .padding(.top, FlowTheme.Space.lg)
-                } else {
+                if !tasks.isEmpty {
                     ForEach(tasks) { task in
                         FlowSurfaceCard(padding: FlowTheme.Space.md) {
                             HStack(alignment: .top, spacing: FlowTheme.Space.md) {
@@ -344,12 +357,7 @@ struct ProjectView: View {
     private var docsTab: some View {
         VStack(alignment: .leading, spacing: FlowTheme.Space.md) {
             if let docs = story?.docs {
-                if docs.isEmpty {
-                    Text("Plans and notes the agents share show up here.")
-                        .font(FlowTheme.TextStyle.callout)
-                        .foregroundStyle(FlowTheme.muted)
-                        .padding(.top, FlowTheme.Space.lg)
-                } else {
+                if !docs.isEmpty {
                     if docs.count > 1 {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: FlowTheme.Space.sm) {

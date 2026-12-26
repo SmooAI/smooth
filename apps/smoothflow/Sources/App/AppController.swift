@@ -24,7 +24,8 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     let store = FlowStore()
     /// Projects and the agents `th` runs on them.
     let board = BoardStore()
-    private(set) lazy var boardActions = BoardActions(store: board, open: { [weak self] in self?.open($0) }, showNew: { [weak self] in self?.showBoard(.new) })
+    private(set) lazy var boardActions = BoardActions(store: board, open: { [weak self] in self?.open($0) }, showNew: { [weak self] in self?.showBoard(.new) },
+                                                         showFolder: { [weak self] in self?.showBoard(.folder($0)) }, openShell: { [weak self] in self?.mainWindow?.center.newShell(in: $0) })
     let daemon = DaemonManager()
     /// The live keyboard map (Settings ▸ Keyboard + ~/.smooth/smoothflow/keybindings.toml).
     let keymap = KeymapStore()
@@ -70,6 +71,7 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
 
     enum Shown: Equatable {
         case home, pearls, new
+        case folder(String)
         case team(BoardPlace)
         case agent(String)
         case session

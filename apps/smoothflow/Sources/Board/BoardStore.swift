@@ -82,6 +82,17 @@ final class BoardStore: ObservableObject {
         } catch {}
     }
 
+    /// A folder's page. The daemon reads logs and asks GitHub for it, so not as
+    /// often as the rest.
+    func follow(folder root: String) async {
+        while !Task.isCancelled {
+            if isVisible() || stories.folders[root] == nil,
+               let data = try? await ask("folder", [URLQueryItem(name: "root", value: root)]),
+               let brief = try? JSONDecoder().decode(FolderBrief.self, from: data) { stories.keep(brief, of: root) }
+            try? await Task.sleep(for: .seconds(15))
+        }
+    }
+
     func teams(root: String?) async -> Result<Teams, Refusal> {
         do {
             return .success(try Teams.decode(await ask("teams", root.map { [URLQueryItem(name: "root", value: $0)] } ?? [])))
@@ -172,6 +183,8 @@ final class Stories {
     struct Key: Hashable, Sendable { var root, id: String }
 
     private(set) var known: [Key: Story] = [:]
+    /// What each folder's page says, by its root.
+    private(set) var folders: [String: FolderBrief] = [:]
     private(set) var problem: String?
     /// Half-written messages, by what they are for.
     var drafts: [String: String] = [:]
@@ -188,6 +201,10 @@ final class Stories {
         guard turns[key] == turn, known[key] != story else { return }
         if known.count >= 40, known[key] == nil { known = [:] }
         known[key] = story
+    }
+
+    func keep(_ brief: FolderBrief, of root: String) {
+        if folders[root] != brief { folders[root] = brief }
     }
 
     func failed(_ said: String) {

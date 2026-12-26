@@ -34,6 +34,7 @@ use tokio::sync::Mutex;
 
 /// An overview this young is served without running `th` again.
 const FRESH: Duration = Duration::from_millis(2500);
+const FOLDER_FRESH: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 type Failure = (StatusCode, Json<Value>);
@@ -46,6 +47,7 @@ pub struct BoardState {
     /// The pearls themselves, for the graph.
     db: Arc<Path>,
     overview: Arc<Mutex<Option<(Instant, Value)>>>,
+    folders: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
 }
 
 impl BoardState {
@@ -62,6 +64,7 @@ impl BoardState {
             token: token.map(Into::into),
             db: smooth_pearls::default_db_path().into(),
             overview: Arc::default(),
+            folders: Arc::default(),
         }
     }
 
@@ -166,6 +169,8 @@ pub fn board_router(state: BoardState) -> Router {
         .route("/api/board", get(overview))
         .route("/api/board/card", get(card))
         .route("/api/board/graph", get(graph))
+        .route("/api/board/folder", get(folder))
+        .route("/api/board/file", get(file))
         .route("/api/board/send", post(send))
         .route("/api/board/start", post(start))
         .route("/api/board/create", post(create))
@@ -191,6 +196,8 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
         match what {
             "" => overview(st).await,
             "card" => card(st, Query(read(with)?)).await,
+            "folder" => folder(st, Query(read(with)?)).await,
+            "file" => file(st, Query(read(with)?)).await,
             "graph" => {
                 let Json(g) = graph(st).await?;
                 serde_json::to_value(g)
@@ -247,6 +254,37 @@ struct CardQuery {
 async fn card(State(st): State<BoardState>, Query(q): Query<CardQuery>) -> Result<Json<Value>, Failure> {
     st.repo(&q.root).await?;
     st.run(Some(&q.root), &["show", "--", &q.id]).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct FolderQuery {
+    root: String,
+}
+
+/// What a folder's page says. It asks git, GitHub and the agents' logs, so it is
+/// kept a little longer than the overview.
+async fn folder(State(st): State<BoardState>, Query(q): Query<FolderQuery>) -> Result<Json<Value>, Failure> {
+    st.repo(&q.root).await?;
+    if let Some((at, v)) = st.folders.lock().await.get(&q.root) {
+        if at.elapsed() < FOLDER_FRESH {
+            return Ok(Json(v.clone()));
+        }
+    }
+    let v = st.run(Some(&q.root), &["folder"]).await?;
+    st.folders.lock().await.insert(q.root, (Instant::now(), v.clone()));
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    root: String,
+    path: String,
+}
+
+/// `th` only gives out files that the folder's page lists.
+async fn file(State(st): State<BoardState>, Query(q): Query<FileQuery>) -> Result<Json<Value>, Failure> {
+    st.repo(&q.root).await?;
+    st.run(Some(&q.root), &["file", "--", &q.path]).await.map(Json)
 }
 
 #[derive(Deserialize)]
@@ -573,6 +611,8 @@ mod tests {
             ("GET", "/api/board"),
             ("GET", "/api/board/card?root=x&id=y"),
             ("GET", "/api/board/graph"),
+            ("GET", "/api/board/folder?root=x"),
+            ("GET", "/api/board/file?root=x&path=y"),
             ("GET", "/api/board/terminal?agent=bob"),
             ("POST", "/api/board/send"),
             ("POST", "/api/board/start"),
@@ -660,6 +700,21 @@ mod tests {
         let body = json!({ "root": root, "id": "th-1", "said": "go", "on": "claude" });
         let (status, said) = ask(app(root), "POST", "/api/board/start", "tok", body).await;
         assert_eq!((status, &said["error"]), (StatusCode::BAD_REQUEST, &json!("bob is on it already")));
+    }
+
+    #[tokio::test]
+    async fn a_folders_page_and_its_files_come_from_a_folder_on_the_board() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_str().unwrap();
+        for (what, with, want) in [
+            ("folder", json!({ "root": root }), "folder"),
+            ("file", json!({ "root": root, "path": "-x.pdf" }), "file -- -x.pdf"),
+        ] {
+            let (status, said) = answer(state(root), what, with).await;
+            assert_eq!((status, said["args"].as_str()), (StatusCode::OK, Some(want)), "{said}");
+            let (status, _) = answer(state(root), what, json!({ "root": "/etc", "path": "/etc/passwd" })).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
     }
 
     #[test]

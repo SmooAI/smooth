@@ -47,6 +47,7 @@ import { readFileSync } from 'node:fs';
 // Also exported for the test: createMockFlowServer().
 import { WebSocketServer } from 'ws';
 
+import { fileAnswer, folder } from './board/folder.mjs';
 import { BASES, MockDiffState, reviewMessage } from './diff-fixture.mjs';
 import { DaemonSession, createDaemonPairing, errorFrame, unb64 } from './flow-e2e.mjs';
 
@@ -491,6 +492,8 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
                 });
             if (m.ask === 'card') return say(200, card);
             if (m.ask === 'graph') return say(200, graph);
+            if (m.ask === 'folder') return say(200, folder);
+            if (m.ask === 'file') return say(...fileAnswer(w.path));
             const who = board.agents.find((a) => a.name === w.to);
             if (m.ask === 'send' && !who) return say(400, { error: `${w.to} is not running` });
             if (m.ask === 'send') {

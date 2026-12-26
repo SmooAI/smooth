@@ -85,6 +85,38 @@ final class BoardStoreTests: XCTestCase {
         XCTAssertNil(store.board)
     }
 
+    func testAFoldersPageAndItsFiles() async throws {
+        var letsFail = false
+        let store = BoardStore { what, with in
+            switch what {
+            case "folder":
+                XCTAssertEqual(with, .object(["root": .string("/r")]))
+                return Data(#"{"about":"Bills people.","branch":"fix","changed":1,"link":"https://github.com/h/b","pull":{"number":142,"title":"Credits","url":"javascript:alert(1)","state":"open"},"stands":{"text":"Merged","next":null,"from":"ada","ago":"now"},"commits":[],"files":[{"path":"/t/docs/a.pdf","name":"docs/a.pdf","by":null,"ago":"2h","size":2048}]}"#.utf8)
+            case "file":
+                if letsFail { throw BoardStore.Refusal(text: "too big") }
+                return Data(#"{"path":"/t/docs/a.pdf","data":"JVBERg=="}"#.utf8)
+            default: return Data(Self.overview.utf8)
+            }
+        }
+        await store.refresh()
+        let following = Task { await store.follow(folder: "/r") }
+        defer { following.cancel() }
+        for _ in 0 ..< 200 where store.folders["/r"] == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let brief = try XCTUnwrap(store.folders["/r"])
+        XCTAssertEqual([brief.changes, brief.siteName, brief.stands?.source], ["1 file changed", "h/b", "ada, just now"])
+        XCTAssertNil(brief.pullSite, "only the web is opened")
+        let file = try XCTUnwrap(brief.files.first)
+        XCTAssertEqual([file.title, file.kind, file.symbol], ["a.pdf", "pdf", "doc.richtext"])
+        XCTAssertTrue(file.source.hasPrefix("docs · 2h ago · "), file.source)
+        let data = await store.file(file.path, in: "/r")
+        XCTAssertEqual(data, .success(Data("%PDF".utf8)))
+        letsFail = true
+        let refused = await store.file(file.path, in: "/r")
+        XCTAssertEqual(refused, .failure(.init(text: "too big")))
+        store.reset()
+        XCTAssertTrue(store.folders.isEmpty)
+    }
+
     func testAClosedAgentIsOpenedOnceHoweverOftenItIsTapped() async throws {
         var asked: [String] = []
         var letGo: CheckedContinuation<Void, Never>?

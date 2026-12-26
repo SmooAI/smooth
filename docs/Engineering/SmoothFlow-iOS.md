@@ -48,13 +48,31 @@ Mac's own Tailscale address. There is no account and no server in between.
   Code where it keeps one) and the Markdown files it wrote, and shows the files as
   they are now. Files in temp folders, changesets and an agent's memory are left out.
   Each look reads on from where the last one stopped, which is kept in
-  `~/.smooth/agent-sessions/work/`. OpenCode keeps no log to read
+  `~/.smooth/agent-sessions/work/`. OpenCode is read from its database
   (`crates/smooth-cli/src/agent_work.rs`).
 - An agent's Terminal tab uses the frames of a session's terminal, with
   `agent:<name>` as the session. It shows what `th board terminal <name>` does: the
   agent's own screen, or **Watching** for one that runs in another window on the Mac.
   What is typed there goes to it as a message, and a tap on **Continue here** moves
   its session into a terminal of our own (`crates/smooth-cli/src/watch.rs`).
+
+### A folder's page
+
+What a folder is and where things stand there, without anybody writing it down
+(`th board folder [root]`, `crates/smooth-cli/src/folder_page.rs`):
+
+- **About**: the first real sentence of its README.
+- **Branch, changed files, link, pull request**: from git, and from `gh` when it is
+  installed and signed in.
+- **Where things stand**: the newest of an agent's summary there and a checkpoint
+  somebody wrote on a pearl. Its age is that of the words, not of the agent.
+- **Files**: Markdown, PDF, HTML, CSV and pictures that agents wrote there or that git
+  sees as new. Files in temp folders, changesets and an agent's memory are left out.
+- **Recent commits**, its projects, and its agents, closed ones too.
+
+The phone gets a file through `flow.board` `file` (`th board file`), and only one the
+page lists, up to 5 MB. The Mac keeps an answer for 10 seconds. An empty Tasks, Docs or
+Task tab is not shown.
 
 Big Smooth's dot stays hidden until something answers it (`RootView.onBigSmoothSend`).
 

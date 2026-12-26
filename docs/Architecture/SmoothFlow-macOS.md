@@ -124,7 +124,7 @@ a day ago are folded into "Ended earlier"; nothing is deleted.
 | **Only this**, **Show all** or ⌘⇧↩ | from the team to one agent, and back                                      |
 | Overview (⌘0)                      | every question that waits for you, and the projects in progress           |
 | Pearls (⌥⌘0)                       | every pearl of every project, in 3D                                       |
-| a folder                           | a terminal there: it was worked in lately, and nobody is there now        |
+| a folder                           | its page: what it is, where things stand, who works there, files, commits |
 | New project…                       | a form for the goal, the folder and who works on it                       |
 
 Agents that join or leave get and lose their pane by themselves. **Closing a pane
@@ -143,6 +143,12 @@ How it is built, in `Sources/Board/`:
   there is no web view in them. `BoardStore.follow` reads one card's `Story` every
   3 s while its view is there and the window can be seen. `Stories` keeps what was
   read, so a project opened before is there at once, and half-written messages.
+- **`FolderPage`** needs nobody to fill it in. It reads `GET /api/board/folder?root=`
+  every 15 s while it is open; the rules are in
+  [SmoothFlow for iPhone](../Engineering/SmoothFlow-iOS.md#a-folders-page). `FolderBrief`
+  (`Sources/Shared/`) is the same file in both apps. Files open from the disk:
+  Markdown in the page, the rest in Quick Look.
+- **A tab with nothing in it is not shown** in the panel (Tasks, Docs, Changes).
 - **`Prose`** draws the Markdown agents write, with the system's parser. It never
   loads anything: a picture shows as its description, and only `http(s)` links open.
 - **Actions on a session** (Allow, Kill, Steer, …) are off while a project is on

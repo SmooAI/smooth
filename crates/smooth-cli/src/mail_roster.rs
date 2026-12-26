@@ -68,6 +68,9 @@ pub struct Entry {
     pub needs_summary: bool,
     #[serde(skip)]
     pub idle_secs: i64,
+    /// How old the summary is. It can be from long before the last words.
+    #[serde(skip)]
+    pub summary_secs: i64,
     #[serde(skip)]
     pub session: Option<String>,
 }
@@ -288,6 +291,7 @@ fn entry(a: MailAgent, session: Option<String>, said: Session, dirs: &Dirs, now:
             (Some((_, at)), Some(replied)) => (replied - *at).num_seconds() > STALE_SECS,
             _ => false,
         };
+    let summary_secs = best.as_ref().map_or(idle_secs, |(_, at)| (now - *at).num_seconds().max(0));
     let summary = best.map_or_else(|| said.last_words().to_string(), |(t, _)| t);
     let worktree = a
         .worktree
@@ -314,6 +318,7 @@ fn entry(a: MailAgent, session: Option<String>, said: Session, dirs: &Dirs, now:
         has_terminal: false,
         needs_summary,
         idle_secs,
+        summary_secs,
         session,
     }
 }
@@ -526,7 +531,7 @@ pub fn claude_folder(home: &Path, id: &str) -> Option<PathBuf> {
 
 /// Read-only, and never creating the `-shm` file a plain read-only open needs
 /// when the owner has closed the database.
-fn open_db(path: &Path) -> Option<Connection> {
+pub fn open_db(path: &Path) -> Option<Connection> {
     if !path.is_file() {
         return None;
     }
@@ -966,6 +971,7 @@ mod tests {
         let list = || agents(vec![agent("bob", "claude-code", None)], "me", &d, &HashSet::new(), |_| None);
         let mut bob = list().remove(0);
         assert!(bob.needs_summary);
+        assert_eq!(bob.summary_secs, bob.idle_secs, "its last words are its summary");
         assert!(summary_prompt(&bob, &d).unwrap().contains("USER: fix it"));
         assert!(!save_summary(&mut bob, &d, "  "), "an empty answer is not a summary");
         assert!(save_summary(&mut bob, &d, "Fixing\nthe **login** bug"));
