@@ -320,8 +320,8 @@ fn prepare(
         store.set_session(name, id)?;
         std::fs::create_dir_all(&state)?;
         std::fs::write(state.join(id), name)?;
-        // It has its name, so the "pick a better one" reminder is not for it.
-        std::fs::write(state.join(format!("{id}.nudged")), "")?;
+        // It has its name, so on-first-prompt.sh doesn't ask for a better one.
+        std::fs::write(state.join(format!("{id}.named")), "")?;
         remember_terminal(&state, id, terminal)?;
     } else {
         token = Some(leave_name(&state, name, terminal)?);

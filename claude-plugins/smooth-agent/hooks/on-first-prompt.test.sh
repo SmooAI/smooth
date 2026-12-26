@@ -36,6 +36,13 @@ expect 'an agent with a name keeps it' "$said" 'rename' no
 expect 'and is asked for a pearl' "$said" 'th pearls update <id>' yes
 expect 'only once too' "$(SMOOTH_AGENT_HANDLE=fix-login run s3 repo)" 'pearl' no
 
+echo fix-search >"$tmp/state/s6"
+touch "$tmp/state/s6.named"
+said="$(run s6 repo)"
+expect 'an agent th spawned keeps its name' "$said" 'rename' no
+expect 'and is asked for a pearl' "$said" 'th pearls update <id>' yes
+expect 'and told about projects' "$said" 'th project add' yes
+
 expect 'without th nothing is said' "$(run s4 repo)" 'th' no
 expect 'an id that is a path is refused' "$(SMOOTH_AGENT_HANDLE=x run ../s5 repo)" 'th' no
 

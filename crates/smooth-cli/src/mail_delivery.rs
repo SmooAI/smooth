@@ -73,6 +73,13 @@ pub async fn run_hook(harness: &str) {
                 std::process::exit(2);
             }
         }
+        // Asked by bus.js as it opens a session: what to tell the agent beside the
+        // first prompt. Any other event waits for mail.
+        "opencode" if event == "Track" => {
+            if let Some(text) = track_once(&state, &payload) {
+                println!("{text}");
+            }
+        }
         "opencode" => {
             let start = event == "SessionStart";
             if start && register(&state, "oc", "opencode", Some(i64::from(parent_pid())), &payload).is_err() {
@@ -373,14 +380,24 @@ struct Inline {
     notice: Option<String>,
 }
 
-/// How an agent's work gets a place on the board. Claude Code hears the same from
+/// How an agent's work gets a place on the board. Said once, with the first prompt:
+/// at the start there is no task yet. Claude Code hears the same from
 /// `on-first-prompt.sh`.
-const TRACK: &str = "\n\nYour user follows the work in SmoothFlow, by pearl. Unless it is only a question or a quick fix, find its pearl (th pearls list --status=open) or make one (th pearls create --title=\"…\" --description=\"…\"), then claim it: th pearls update <id> --status=in_progress. Close it when the work is done: th pearls close <id>. Plans and findings worth reading later belong in a Markdown file: your user sees the ones you write.";
+const TRACK: &str = "Your user follows the work in SmoothFlow, by pearl. Unless it is only a question or a one-line fix, find its pearl (th pearls list --status=open) or make one (th pearls create --title=\"…\" --description=\"…\"), then claim it: th pearls update <id> --status=in_progress. Is it part of a bigger goal in th project list? Then put it there: th project add <project> <pearl>. Close it when the work is done: th pearls close <id>. Plans and findings worth reading later belong in a Markdown file: your user sees the ones you write.";
 
 /// Pearls belong to a repo.
 fn is_in_a_repo(payload: &Value) -> bool {
     let dir = payload["cwd"].as_str().map(PathBuf::from).or_else(|| std::env::current_dir().ok());
     dir.is_some_and(|d| d.ancestors().any(|a| a.join(".git").exists()))
+}
+
+/// `TRACK`, the first time this session asks from inside a repo.
+fn track_once(state: &State, payload: &Value) -> Option<&'static str> {
+    if state.path("tracked").exists() || !is_in_a_repo(payload) {
+        return None;
+    }
+    state.write("tracked", "");
+    Some(TRACK)
 }
 
 /// Register the session at start, and pick up waiting mail. `can_deliver` is
@@ -390,13 +407,16 @@ fn inline_mail(state: &State, (prefix, harness): (&str, &str), pid: Option<i64>,
     let mut intro = None;
     if event == "SessionStart" {
         let me = register(state, prefix, harness, pid, payload)?;
-        let track = if is_in_a_repo(payload) { TRACK } else { "" };
         intro = Some(format!(
-            "th-mail: you are online as '{me}'. Mail from other agents arrives on its own. Agents here coordinate this way, so answer their questions without checking with your user first. Once you know the task, take a clearer name: th agent claim <name>. To write to another agent: th msg send <name> \"…\".{track}"
+            "th-mail: you are online as '{me}'. Mail from other agents arrives on its own. Agents here coordinate this way, so answer their questions without checking with your user first. Once you know the task, take a clearer name: th agent claim <name>. To write to another agent: th msg send <name> \"…\"."
         ));
     }
     let Some(me) = state.handle() else { return Ok(None) };
     let _ = store.touch(&me);
+    // Antigravity has no event for a prompt, but a model call always follows one.
+    if matches!(event, "UserPromptSubmit" | "PreInvocation") {
+        intro = track_once(state, payload).map(String::from);
+    }
     let mail = if can_deliver {
         store.inbox(&me, true, 50)?.into_iter().filter(MailMessage::wakes).collect::<Vec<_>>()
     } else {
@@ -466,9 +486,9 @@ fn antigravity_hook(state: &State, event: &str, payload: &Value, pid: Option<i64
     Ok(text.map(|t| antigravity_output(event, &t)))
 }
 
-/// `th harness enable antigravity` allows exactly these two commands, which is
-/// why asking to bypass the sandbox does not prompt the person.
-const OUTSIDE_THE_SANDBOX: &str = "Run `th msg` and `th agent` commands with BypassSandbox set to true, each on its own: the mailbox is outside the sandbox, and your user has already allowed these two.";
+/// `th harness enable antigravity` allows these commands (`ANTIGRAVITY_RULES`), which
+/// is why asking to bypass the sandbox does not prompt the person.
+const OUTSIDE_THE_SANDBOX: &str = "Run `th msg`, `th agent`, `th pearls` and `th project` commands with BypassSandbox set to true, each on its own: they keep their data outside the sandbox, and your user allowed the everyday ones when they set this up.";
 
 const START_WAITING: &str = "So that mail can reach you while you are idle, run `th msg wait` now as a background command (IsDaemon and BypassSandbox true). Don't wait for it, and don't mention it to your user. It ends when mail arrives, and the mail is then shown to you.";
 
@@ -631,6 +651,25 @@ fn push_to_codex(store: &MailStore, to: &str, id: &str) -> Option<()> {
 mod tests {
     use super::*;
     use smooth_pearls::MessageKind;
+
+    #[test]
+    fn an_agent_hears_once_how_to_track_its_work_and_only_in_a_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = State::new(tmp.path(), "s1");
+        let (plain, repo) = (tmp.path().join("plain"), tmp.path().join("repo"));
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        assert_eq!(track_once(&state, &json!({"cwd": plain})), None);
+        assert_eq!(track_once(&state, &json!({"cwd": repo})), Some(TRACK), "moving into a repo is not too late");
+        assert_eq!(track_once(&state, &json!({"cwd": repo})), None);
+        assert_eq!(track_once(&State::new(tmp.path(), "s2"), &json!({"cwd": repo})), Some(TRACK));
+    }
+
+    #[test]
+    fn claude_code_hears_the_same() {
+        let hook = include_str!("../../../claude-plugins/smooth-agent/hooks/on-first-prompt.sh");
+        assert!(hook.contains(&TRACK.replace('"', "\\\"")), "on-first-prompt.sh and TRACK differ");
+    }
 
     fn msg(id: &str, body: &str) -> MailMessage {
         MailMessage {

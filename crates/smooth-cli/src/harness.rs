@@ -664,7 +664,22 @@ fn codex_sandbox_step(home: &Path) {
 
 /// Antigravity's sandbox keeps commands out of `~/.smooth`, so without these an
 /// agent there can't answer mail or wait for it.
-const ANTIGRAVITY_RULES: [&str; 2] = ["command(th msg)", "command(th agent)"];
+/// Not all of `th pearls` and `th project`: those can also start agents and undo links.
+const ANTIGRAVITY_RULES: [&str; 13] = [
+    "command(th msg)",
+    "command(th agent)",
+    "command(th pearls list)",
+    "command(th pearls ready)",
+    "command(th pearls show)",
+    "command(th pearls create)",
+    "command(th pearls update)",
+    "command(th pearls close)",
+    "command(th pearls checkpoint)",
+    "command(th project list)",
+    "command(th project show)",
+    "command(th project add)",
+    "command(th project note)",
+];
 
 fn antigravity_settings(home: &Path) -> PathBuf {
     home.join(".gemini/antigravity-cli/settings.json")
@@ -1330,7 +1345,7 @@ mod tests {
         assert!(!set_antigravity_rules(tmp.path(), true).unwrap(), "second call is a no-op");
         assert_eq!(
             read()["permissions"]["allow"],
-            serde_json::json!(["command(git push)", "command(th msg)", "command(th agent)"])
+            serde_json::json!(std::iter::once("command(git push)").chain(ANTIGRAVITY_RULES).collect::<Vec<_>>())
         );
         assert!(set_antigravity_rules(tmp.path(), false).unwrap());
         assert_eq!(

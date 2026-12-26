@@ -5,13 +5,15 @@ import { createBus, th } from './bus.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
-const setup = ({ failFirst = false } = {}) => {
+const setup = ({ failFirst = false, tracks = '' } = {}) => {
     const calls = [];
     const prompts = [];
     const posts = [];
+    const notes = [];
     let deliver;
     const run = (args, { session, input } = {}) => {
         const event = input && JSON.parse(input).hook_event_name;
+        if (event === 'Track') return Promise.resolve({ out: tracks });
         calls.push([args.slice(0, 4).join(' '), session, event].filter(Boolean).join(' | '));
         if (args[0] !== 'msg') return Promise.resolve({ out: '' });
         // Like the real hook: a second waiter for the session leaves at once.
@@ -23,6 +25,7 @@ const setup = ({ failFirst = false } = {}) => {
         data: { session: { root: (id) => (id === 'child' ? 'ses_1' : id) } },
         client: {
             session: {
+                synthetic: async (n) => notes.push(n),
                 prompt: async (p) => {
                     prompts.push(p);
                     if (failFirst && prompts.length === 1) throw new Error('server gone');
@@ -31,7 +34,7 @@ const setup = ({ failFirst = false } = {}) => {
         },
     };
     const bus = createBus(ctx, { run, retryMs: 1, post: (event, session, cwd, payload) => posts.push([event, session, payload]) });
-    return { bus, calls, prompts, posts, deliver: (t) => deliver(t), isWaiting: () => Boolean(deliver) };
+    return { bus, calls, prompts, posts, notes, deliver: (t) => deliver(t), isWaiting: () => Boolean(deliver) };
 };
 
 {
@@ -69,6 +72,15 @@ const setup = ({ failFirst = false } = {}) => {
     t.deliver('Agent mail for late');
     await tick();
     assert.equal(t.prompts.length, 1, 'nothing is delivered after closing');
+}
+
+{
+    const t = setup({ tracks: 'Your user follows …' });
+    t.bus.follow('ses_1');
+    t.bus.follow('ses_1');
+    await tick();
+    assert.deepEqual(t.notes, [{ sessionID: 'ses_1', text: 'Your user follows …', resume: false }], 'how to track the work, once, without starting a turn');
+    assert.equal(t.prompts.length, 0);
 }
 
 {

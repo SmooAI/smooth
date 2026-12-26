@@ -11,7 +11,8 @@
 #
 # The JSON payload on stdin has session_id and cwd. State is in
 # ~/.smooth/agent-sessions: `<session_id>` holds the handle, `<session_id>.nudged`
-# says that this has fired.
+# says that this has fired, and `<session_id>.named` that th started the agent with
+# its name.
 set -euo pipefail
 
 command -v jq >/dev/null 2>&1 || exit 0
@@ -37,10 +38,10 @@ handle="$(cat "$state_file" 2>/dev/null || true)"
 mkdir -p "$(dirname "$nudged_file")" 2>/dev/null || true
 touch "$nudged_file" 2>/dev/null || exit 0
 
-if [ -z "${SMOOTH_AGENT_HANDLE:-}" ]; then
+if [ -z "${SMOOTH_AGENT_HANDLE:-}" ] && [ ! -f "$state_file.named" ]; then
     echo "th-mail: you are registered on the bus under the placeholder handle '$handle'. Now that you know the task, pick a concise task-meaningful handle (lowercase-kebab, e.g. 'fix-auth-refresh') and run 'th agent rename --from $handle --to <new-handle>' — this carries your mail over and you won't be asked again."
 fi
 if git -C "${cwd:-.}" rev-parse --git-dir >/dev/null 2>&1; then
-    echo "Your user follows the work in SmoothFlow, by pearl. Unless it is only a question or a quick fix, find its pearl (th pearls list --status=open) or make one (th pearls create --title=\"…\" --description=\"…\"), then claim it: th pearls update <id> --status=in_progress. Close it when the work is done: th pearls close <id>. Plans and findings worth reading later belong in a Markdown file: your user sees the ones you write."
+    echo "Your user follows the work in SmoothFlow, by pearl. Unless it is only a question or a one-line fix, find its pearl (th pearls list --status=open) or make one (th pearls create --title=\"…\" --description=\"…\"), then claim it: th pearls update <id> --status=in_progress. Is it part of a bigger goal in th project list? Then put it there: th project add <project> <pearl>. Close it when the work is done: th pearls close <id>. Plans and findings worth reading later belong in a Markdown file: your user sees the ones you write."
 fi
 exit 0
