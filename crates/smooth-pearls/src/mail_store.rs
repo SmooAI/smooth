@@ -450,6 +450,10 @@ impl MailStore {
                  old_name TEXT PRIMARY KEY,
                  new_name TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS agent_starts (
+                 agent      TEXT PRIMARY KEY,
+                 started_by TEXT NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS mail_watch_offsets (
                  agent      TEXT PRIMARY KEY,
                  last_seq   INTEGER NOT NULL DEFAULT 0
@@ -518,6 +522,33 @@ impl MailStore {
             .execute("UPDATE agents SET session_id = ?1 WHERE name = ?2", params![session_id.trim(), name.trim()])
             .context("record agent session")?;
         Ok(())
+    }
+
+    /// Record which agent started `name`; `None` for the person. By name and not
+    /// in `agents`: some harnesses register only once they run.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn set_started_by(&self, name: &str, by: Option<&str>) -> Result<()> {
+        let name = name.trim();
+        match by.map(str::trim).filter(|b| !b.is_empty() && *b != name) {
+            Some(by) => self
+                .conn
+                .execute("INSERT OR REPLACE INTO agent_starts (agent, started_by) VALUES (?1, ?2)", params![name, by]),
+            None => self.conn.execute("DELETE FROM agent_starts WHERE agent = ?1", params![name]),
+        }
+        .context("record who started an agent")?;
+        Ok(())
+    }
+
+    /// Agent → the agent that started it.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn starters(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut stmt = self.conn.prepare("SELECT agent, started_by FROM agent_starts")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
     }
 
     /// The harness session last recorded for `name`.
@@ -631,6 +662,9 @@ impl MailStore {
         tx.execute("UPDATE messages SET from_agent = ?1 WHERE from_agent = ?2", params![new, old])?;
         tx.execute("UPDATE message_reads SET agent = ?1 WHERE agent = ?2", params![new, old])?;
         tx.execute("UPDATE mail_watch_offsets SET agent = ?1 WHERE agent = ?2", params![new, old])?;
+        tx.execute("DELETE FROM agent_starts WHERE agent = ?1", params![new])?;
+        tx.execute("UPDATE agent_starts SET agent = ?1 WHERE agent = ?2", params![new, old])?;
+        tx.execute("UPDATE agent_starts SET started_by = ?1 WHERE started_by = ?2", params![new, old])?;
         tx.execute("UPDATE teams SET leader = ?1 WHERE leader = ?2", params![new, old])?;
         tx.execute("UPDATE team_members SET agent = ?1 WHERE agent = ?2", params![new, old])?;
         tx.commit().context("commit rename")?;
@@ -695,6 +729,7 @@ impl MailStore {
         self.conn
             .execute("DELETE FROM agents WHERE name = ?1", params![name.trim()])
             .context("remove agent")?;
+        self.set_started_by(name, None)?;
         Ok(())
     }
 
@@ -1054,6 +1089,25 @@ mod tests {
         s.rename("a", "b").unwrap();
         assert_eq!(s.session_of("b").unwrap().as_deref(), Some("thread-1"));
         assert_eq!(s.session_of("nobody").unwrap(), None);
+    }
+
+    #[test]
+    fn who_started_an_agent_is_kept_through_renames() {
+        let (_t, s) = store();
+        reg(&s, "lead");
+        // Before it registers, as Codex does.
+        s.set_started_by("helper", Some("lead")).unwrap();
+        reg(&s, "helper");
+        s.rename("helper", "ux").unwrap();
+        s.rename("lead", "app").unwrap();
+        assert_eq!(s.starters().unwrap(), [("ux".to_string(), "app".to_string())].into());
+        // The name is used again, this time by the person; nobody starts itself.
+        s.set_started_by("ux", None).unwrap();
+        s.set_started_by("app", Some("app")).unwrap();
+        assert!(s.starters().unwrap().is_empty());
+        s.set_started_by("ux", Some("app")).unwrap();
+        s.remove_agent("ux").unwrap();
+        assert!(s.starters().unwrap().is_empty());
     }
 
     fn reg(s: &MailStore, name: &str) {

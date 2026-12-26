@@ -139,6 +139,8 @@ struct Placed {
     /// Its harness's own session, by which a front end knows that a session it
     /// shows already is this agent.
     session: Option<String>,
+    /// The agent that started it. None: the person did.
+    started_by: Option<String>,
     /// When it last said something, in Unix seconds, to ten minutes.
     active_at: i64,
 }
@@ -1026,6 +1028,7 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             let known = mail.local().map(MailStore::list_agents).transpose()?.unwrap_or_default();
             let home = dirs_next::home_dir().map(|h| h.canonicalize().unwrap_or(h));
             let places = repos_of(&known, home.as_deref());
+            let starters = mail.local().map(MailStore::starters).transpose()?.unwrap_or_default();
             let mut repos: Vec<RepoBoard> = Vec::new();
             for r in smooth_pearls::Registry::load()?.list() {
                 // A folder that is gone, or a store that won't open, must not hide the others.
@@ -1068,6 +1071,7 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
                         who: who(n, all, &asking),
                         root: places.get(n).cloned(),
                         session: all[n].session.clone(),
+                        started_by: starters.get(n).cloned(),
                         active_at: (Utc::now().timestamp() - all[n].idle_secs.max(0)) / 600 * 600,
                     })
                     .collect()

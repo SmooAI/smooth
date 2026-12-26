@@ -112,8 +112,8 @@ The sidebar starts with your projects and the agents on them, the same ones the
 [web app](SmoothFlow-Web.md) and `th board` show. Sessions are listed below them.
 
 They are in one list, the newest first, whichever folder they are in. One that was quiet
-for 14 days with nobody on it is left out; Search and Pearls still find it. How that is
-told, and which closed agents can be resumed: [SmoothFlow for iPhone](../Engineering/SmoothFlow-iOS.md). Sessions that ended over
+for 14 days with nobody on it is left out; Search and Pearls still find it. Agents
+that another agent started are below that agent. How that is told, and which closed agents can be resumed: [SmoothFlow for iPhone](../Engineering/SmoothFlow-iOS.md). Sessions that ended over
 a day ago are folded into "Ended earlier"; nothing is deleted.
 
 | Click                              | You get                                                                   |

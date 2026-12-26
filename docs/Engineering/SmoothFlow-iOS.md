@@ -34,6 +34,10 @@ Mac's own Tailscale address. There is no account and no server in between.
   Folders count wherever they are on the machine, with or without pearls. An agent
   carries its folder (`root`) and its harness's `session`, so one that has a session row
   already is not listed twice. An older Mac sends none of these: then the cards tell.
+- An agent that another agent started is listed with it (`Helpers.swift`, shared by both
+  apps): on the project its starter is on, or as a line below its starter. A helper with
+  a project of its own stays there. `th spawn` records the starter when an agent runs
+  it, and `th board all` sends it as `started_by`. Agents from before that stand alone.
 - Agents that closed in the last 14 days stand in the same list with **Resume**, which
   opens the same conversation again (`flow.board` with `resume`, `th board resume`). The
   six newest are listed and the rest are under "Closed earlier". `th board all` sends

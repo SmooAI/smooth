@@ -331,8 +331,8 @@ struct SessionsView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("home.project.\(project.card.id)")
-                    case let .agent(agent, folder):
-                        AgentSummaryRow(agent: agent, board: client.board, folder: folder)
+                    case let .agent(agent, folder, helpers):
+                        AgentSummaryRow(agent: agent, board: client.board, folder: folder, helpers: helpers)
                     case let .folder(folder):
                         folderLink(folder)
                     }
@@ -715,21 +715,57 @@ struct AgentSummaryRow: View {
     let agent: Agent
     let board: BoardStore
     var folder: String?
+    /// The agents it started.
+    var helpers: [Agent] = []
     @State private var refusal: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: FlowTheme.Space.xs) {
-            FlowSurfaceCard(tone: agent.needsYou ? .attention : .standard, padding: FlowTheme.Space.md) {
-                HStack(spacing: FlowTheme.Space.sm) {
-                    // Not one link around all of it: a button inside a link is the link's.
-                    NavigationLink(value: HomeRoute.agent(name: agent.name)) { words }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("home.agent.\(agent.name)")
-                    if agent.isLive { terminal } else { ResumeButton(agent: agent, board: board, refusal: $refusal) }
+            FlowSurfaceCard(tone: ([agent] + helpers).contains(where: \.needsYou) ? .attention : .standard, padding: FlowTheme.Space.md) {
+                VStack(alignment: .leading, spacing: FlowTheme.Space.xs) {
+                    main
+                    ForEach(helpers) { helper($0) }
                 }
             }
             if let refusal { FlowInlineError(message: refusal) { self.refusal = nil } }
         }
+    }
+
+    private var main: some View {
+        HStack(spacing: FlowTheme.Space.sm) {
+            // Not one link around all of it: a button inside a link is the link's.
+            NavigationLink(value: HomeRoute.agent(name: agent.name)) { words }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("home.agent.\(agent.name)")
+            if agent.isLive { terminal } else { ResumeButton(agent: agent, board: board, refusal: $refusal) }
+        }
+    }
+
+    /// Its page has the terminal and Resume, so the line is only a way there.
+    private func helper(_ a: Agent) -> some View {
+        NavigationLink(value: HomeRoute.agent(name: a.name)) {
+            HStack(spacing: FlowTheme.Space.sm) {
+                StateIndicator(kind: FlowTheme.indicator(for: a))
+                Text(a.name)
+                    .font(FlowTheme.TextStyle.callout)
+                    .foregroundStyle(a.isLive ? FlowTheme.ink : FlowTheme.muted)
+                    .lineLimit(1)
+                Spacer(minLength: FlowTheme.Space.xs)
+                Text(a.needsYou ? "asks you" : a.isLive ? a.ago : "closed")
+                    .font(FlowTheme.TextStyle.caption)
+                    .foregroundStyle(a.needsYou ? FlowTheme.amber : FlowTheme.muted)
+                Image(systemName: "chevron.right")
+                    .font(FlowTheme.TextStyle.caption)
+                    .foregroundStyle(FlowTheme.faint)
+                    .accessibilityHidden(true)
+            }
+            .padding(.leading, FlowTheme.Space.lg)
+            .frame(minHeight: FlowTheme.touchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Started by \(agent.name)")
+        .accessibilityIdentifier("home.agent.\(a.name)")
     }
 
     private var words: some View {

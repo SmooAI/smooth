@@ -326,6 +326,8 @@ fn prepare(
     } else {
         token = Some(leave_name(&state, name, terminal)?);
     }
+    let starter = current_session_id().and_then(|_| crate::mail::session_handle());
+    store.set_started_by(name, starter.as_deref())?;
     let answers_trust = engine.trust && harness.name == "claude";
     Ok((
         Launch {

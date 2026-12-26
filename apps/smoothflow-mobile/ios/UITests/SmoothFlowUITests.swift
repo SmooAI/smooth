@@ -346,6 +346,9 @@ final class SmoothFlowUITests: XCTestCase {
     /// An agent's terminal goes by the same frames, also for one that runs in a
     /// window of its own.
     func testAnAgentsTerminalOpensAndTakesKeys() throws {
+        // The agent it started is a line on its card.
+        scrollTo("home.agent.uma")
+        shoot("start-helpers")
         scrollTo("home.agent.ivy").tap()
         let observer = try MockObserver(url: mockURL)
         defer { observer.close() }

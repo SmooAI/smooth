@@ -119,6 +119,36 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(b.work(now: now).map(\.id), ["project /smooth new", "agent gift", "project /smooth mid", "agent home", "folder /docs"])
     }
 
+    func testHelpersStandBelowTheAgentThatStartedThem() {
+        func made(_ name: String, by: String? = nil, at: Int = 0) -> Agent {
+            var a = agent(name)
+            (a.startedBy, a.activeAt) = (by, at)
+            return a
+        }
+        func list(_ agents: [Agent]) -> [String] {
+            Board(agents: agents, repos: []).work().map { w in
+                guard case let .agent(a, _, helpers) = w else { return "?" }
+                return ([a.name] + helpers.map(\.name)).joined(separator: " ")
+            }
+        }
+        XCTAssertEqual(list([made("app", at: 1), made("ux", by: "app", at: 9), made("art", by: "ux"), made("else", at: 5)]), ["app ux art", "else"], "and lift it up")
+        XCTAssertEqual(list([made("ux", by: "gone")]), ["ux"])
+        XCTAssertEqual(list([made("a", by: "b", at: 2), made("b", by: "a", at: 1)]), ["a", "b"], "nobody is lost in a circle")
+    }
+
+    func testHelpersOfAProjectsAgentsAreOnTheProject() {
+        var goal = card("goal", kind: "project", lane: "projects", who: agent("ada"))
+        goal.activeAt = 1
+        var other = card("other", kind: "project", lane: "projects", who: agent("bob"))
+        other.activeAt = 1
+        var bob = agent("bob"), eve = agent("eve"), art = agent("art")
+        (bob.startedBy, eve.startedBy, art.startedBy) = ("ada", "ada", "eve")
+        let b = Board(agents: [agent("ada"), bob, art, eve], repos: [.init(root: "/r", project: "r", cards: [goal, other])])
+        XCTAssertEqual(b.projects.map { $0.crew.map(\.name) }, [["ada", "eve", "art"], ["bob"]], "bob has a project already")
+        XCTAssertEqual(b.alone, [])
+        XCTAssertEqual(b.home(of: "art"), b.projects[0].place)
+    }
+
     func testClosedAgentsStandAmongTheWorkAndTheRestAreAFoldAway() throws {
         let now = Date(timeIntervalSince1970: 100 * 86_400)
         func closed(_ name: String, _ hoursAgo: Int, root: String? = "/r", session: String? = nil) -> Agent {
@@ -144,7 +174,7 @@ final class BoardTests: XCTestCase {
         b.closed = [closed("max", 1), closed("ada", 1), closed("row", 1, session: "s1"), closed("sam", 3, root: "/only"), closed("home", 4, root: nil)]
         XCTAssertEqual(b.work(shown: ["s1"], now: now).map(\.id), ["agent max", "agent ada", "agent sam", "agent home"],
                        "by time, not twice, and in place of the folder's own line")
-        XCTAssertEqual(b.work(shown: ["s1"], now: now).first, .agent(closed("max", 1), folder: "r"))
+        XCTAssertEqual(b.work(shown: ["s1"], now: now).first, .agent(closed("max", 1), folder: "r", helpers: []))
         XCTAssertEqual(b.known("max")?.doing, "closed 1h ago")
         XCTAssertNil(b.agent("max"), "it does not run")
         XCTAssertEqual(b.known("ada")?.isLive, true, "a running one comes before a closed one of that name")

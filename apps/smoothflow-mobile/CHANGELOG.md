@@ -1,5 +1,10 @@
 # SmoothFlow for iPhone
 
+## 0.19.0
+
+- An agent that another agent started is shown with it, on the same project or as a line below it, and no longer as a project of its own.
+- Needs the newest SmoothFlow on the Mac, and counts for agents started from then on.
+
 ## 0.18.0
 
 - One Start button: say what you want to work on, and an agent gets going right away.
