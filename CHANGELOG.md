@@ -1,5 +1,13 @@
 # @smooai/smooth
 
+## 0.109.0
+
+### Minor Changes
+
+- 3f46d31: Every agent now hears how to put its work on a pearl, and the pearl in its project, together with its first prompt. Agents started with `th spawn` and OpenCode 2 sessions never heard it; Codex and Antigravity heard it before they had a task. Antigravity may run the everyday `th pearls` and `th project` commands without asking, after `th harness enable antigravity`.
+- a82752c: A folder in SmoothFlow has a page that fills itself in, on the Mac and the phone: what it is, its branch and pull request, where things stand, who works there, the files made there and the recent commits. `th board folder` prints it, and `th board file` hands over a file it lists. OpenCode's steps and files are read too. Tabs with nothing in them are no longer shown.
+- b8cf333: Closed agents stay in SmoothFlow's list with a Resume button that opens the same conversation again, on the Mac and the phone, and a running agent's row on the phone goes straight to its terminal. `th board all` lists them as `closed`, and `th board resume <agent>` opens one. An agent whose process can't be looked at from a sandbox is no longer taken for dead, and one that was comes back with its next sign of life.
+
 ## 0.108.0
 
 ### Minor Changes
