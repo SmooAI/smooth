@@ -94,7 +94,7 @@ final class BoardUITests: FlowUITestCase {
         said.typeText("Build a recipe scaler")
         XCTAssertTrue(waitUntil { go.isEnabled }, dump())
         app.typeKey(XCUIKeyboardKey.return, modifierFlags: .command)
-        XCTAssertTrue(waitUntil { !self.app.staticTexts["start.title"].exists && self.app.staticTexts["Build a recipe scaler"].exists }, dump())
+        XCTAssertTrue(waitUntil { !self.app.staticTexts["start.title"].exists && self.element("board.project.th-login1").label.contains("Build a recipe scaler") }, dump())
     }
 
     func testAMessageGoesToTheLeader() {
