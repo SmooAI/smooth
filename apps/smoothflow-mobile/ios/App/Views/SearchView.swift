@@ -168,7 +168,7 @@ struct SearchHits: Equatable {
         return SearchHits(
             folders: words.isEmpty ? [] : (board?.folders() ?? []).filter { has([$0.name]) },
             projects: (board?.projects ?? []).filter { p in has([p.card.title, p.card.id, p.repo] + p.crew.map(\.name)) },
-            agents: (board?.agents ?? []).filter { has([$0.name, $0.harnessName, $0.summary]) },
+            agents: ((board?.agents ?? []) + (board?.closedAgents() ?? [])).filter { has([$0.name, $0.harnessName, $0.summary]) },
             sessions: words.isEmpty ? [] : sessions.filter { has([$0.displayName(home: home), $0.title, $0.pearlId ?? "", FlowClientRules.projectName($0), $0.kind]) }
         )
     }

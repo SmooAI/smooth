@@ -478,7 +478,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             const w = m.with ?? {};
             if (!m.ask) return say(200, board);
             // An agent by itself: what it wrote down while it worked.
-            if (m.ask === 'card' && board.agents.some((a) => a.name === w.id))
+            if (m.ask === 'card' && [...board.agents, ...board.closed].some((a) => a.name === w.id))
                 return say(200, {
                     ...card,
                     id: w.id,
@@ -497,6 +497,13 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
                 Object.assign(who, { needs_you: false, is_working: true, question: null });
                 card.messages.push({ id: `m${card.messages.length + 1}`, peer: who.name, is_mine: true, body: w.body, at: '10:05', time: now() });
                 return say(200, { note: `sent to ${w.to}` });
+            }
+            if (m.ask === 'resume') {
+                const i = board.closed.findIndex((a) => a.name === w.agent);
+                if (i < 0) return say(400, { error: `no agent is called '${w.agent}'` });
+                const [back] = board.closed.splice(i, 1);
+                board.agents.push({ ...back, is_live: true, has_terminal: true });
+                return say(200, { note: `${w.agent} is back` });
             }
             if (['start', 'create', 'rename'].includes(m.ask)) return say(200, { note: `${m.ask} went through` });
             say(404, { error: "This Mac can't do that yet. Update Smooth on it." });

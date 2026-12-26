@@ -17,6 +17,8 @@ final class BoardStore {
     private(set) var board: Board?
     private(set) var stories: [Key: Story] = [:]
     private(set) var problem: String?
+    /// Closed agents being opened again.
+    private(set) var resuming: Set<String> = []
     /// Half-written messages, by what they are for.
     var drafts: [String: String] = [:]
     @ObservationIgnored private let ask: Ask
@@ -102,6 +104,13 @@ final class BoardStore {
     /// Put an agent on a pearl nobody is on. Without `on`, a project's own leader.
     func start(_ key: Key, saying text: String, on harness: String? = nil) async -> Result<Answer, Refusal> {
         await act("start", ["root": .string(key.root), "id": .string(key.id), "said": .string(text), "on": harness.map { .string($0) } ?? .null])
+    }
+
+    /// Open a closed agent again, where it left off.
+    func resume(_ agent: Agent) async -> Result<Answer, Refusal> {
+        guard resuming.insert(agent.name).inserted else { return .success(Answer()) }
+        defer { resuming.remove(agent.name) }
+        return await act("resume", ["agent": .string(agent.name)])
     }
 
     func create(_ title: String, about: String, in root: String) async -> Result<Answer, Refusal> {

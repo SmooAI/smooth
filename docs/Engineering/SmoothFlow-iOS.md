@@ -34,6 +34,11 @@ Mac's own Tailscale address. There is no account and no server in between.
   Folders count wherever they are on the machine, with or without pearls. An agent
   carries its folder (`root`) and its harness's `session`, so one that has a session row
   already is not listed twice. An older Mac sends none of these: then the cards tell.
+- Agents that closed in the last 14 days stand in the same list with **Resume**, which
+  opens the same conversation again (`flow.board` with `resume`, `th board resume`). The
+  six newest are listed and the rest are under "Closed earlier". `th board all` sends
+  them as `closed`, at most 30, and only those whose folder and recorded session are
+  still there. A running agent's row has a button straight to its terminal.
 - Sessions that ended over a day ago are folded into "Ended earlier". Nothing is deleted.
 - New starts a session in the folder picked there, the most recent one unless changed.
 - Projects and their agents come over the same socket: `flow.board` asks the Mac what

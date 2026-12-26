@@ -105,6 +105,7 @@ final class BoardStore: ObservableObject {
     struct RenameBody: Encodable { var root, id, name: String }
     struct SendBody: Encodable { var root, to, body: String; var about: String? }
     struct StartBody: Encodable { var root, id, said: String; var on: String? }
+    struct ResumeBody: Encodable { var agent: String }
     struct CreateBody: Encodable { var root, title, about: String; var team: Team }
     struct TeamBody: Encodable { var root, id: String; var team: Team }
     struct TemplateBody: Encodable { var root, name: String; var team: Team }

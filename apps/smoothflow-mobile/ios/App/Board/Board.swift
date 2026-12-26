@@ -7,6 +7,9 @@ struct Board: Decodable, Equatable, Sendable {
     var repos: [Repo]
     /// What an agent can be started on here.
     var harnesses: [String] = []
+    /// Agents that stopped lately and can be opened again, the last one first. An
+    /// older `th` doesn't say.
+    var closed: [Agent]? = nil
 
     struct Repo: Decodable, Equatable, Sendable {
         var root: String
@@ -75,6 +78,9 @@ struct Board: Decodable, Equatable, Sendable {
 
     func agent(_ name: String) -> Agent? { agents.first { $0.name == name && $0.isLive } }
 
+    /// Also one that has closed.
+    func known(_ name: String) -> Agent? { agent(name) ?? closed?.first { $0.name == name } }
+
     /// Where an agent is shown: in its project's tab, else in one of its own.
     func home(of name: String) -> BoardPlace {
         guard let p = projects.first(where: { p in p.crew.contains { $0.name == name } }) else { return .agent(name) }
@@ -107,7 +113,10 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable {
     var harnessName: String { harnessTitle(harness) }
 
     /// "waiting for you", "working", "quiet for 4m"
-    var doing: String { needsYou ? "waiting for you" : isWorking ? "working" : "quiet for \(ago)" }
+    var doing: String {
+        if !isLive { return ago == "now" ? "closed just now" : "closed \(ago) ago" }
+        return needsYou ? "waiting for you" : isWorking ? "working" : "quiet for \(ago)"
+    }
 }
 
 func harnessTitle(_ id: String) -> String {
@@ -206,15 +215,30 @@ extension Board {
     /// folder is a label on it, never an order.
     func work(shown: Set<String> = [], opened: BoardPlace? = nil, now: Date = .now) -> [Work] {
         var all: [(at: Int, work: Work)] = []
+        let stopped = closedAgents(shown: shown).prefix(Self.closedListed)
         for f in folders(shown: shown) {
             let goals = f.listedGoals(now: now, opened: opened)
             all += goals.map { ($0.card.activeAt ?? 0, .project($0)) }
             all += f.agents.map { ($0.activeAt ?? f.activeAt, .agent($0, folder: f.name)) }
-            if goals.isEmpty, f.agents.isEmpty, f.isRecent(now: now) { all.append((f.activeAt, .folder(f))) }
+            let isListed = !goals.isEmpty || !f.agents.isEmpty || stopped.contains { $0.root == f.root }
+            if !isListed, f.isRecent(now: now) { all.append((f.activeAt, .folder(f))) }
         }
         all += homeless(shown: shown).map { ($0.activeAt ?? 0, .agent($0, folder: nil)) }
+        all += stopped.map { a in (a.activeAt ?? 0, .agent(a, folder: repos.first { $0.root == a.root }?.project)) }
         return all.enumerated().sorted { (-$0.element.at, $0.offset) < (-$1.element.at, $1.offset) }.map(\.element.work)
     }
+
+    /// How many closed agents stand among the work. The rest are a fold away, or
+    /// they would bury what is going on.
+    static let closedListed = 6
+
+    /// Agents that can be opened again and have no row of their own already.
+    func closedAgents(shown: Set<String> = []) -> [Agent] {
+        (closed ?? []).filter { a in !isShown(a, shown) && !agents.contains { $0.name == a.name } }
+    }
+
+    /// Closed agents that `work` leaves out.
+    func earlierAgents(shown: Set<String> = []) -> [Agent] { Array(closedAgents(shown: shown).dropFirst(Self.closedListed)) }
 
     /// Every repo where something happened, the most recent first. `shown` are
     /// harness sessions that have a row of their own already; `withUnused` also

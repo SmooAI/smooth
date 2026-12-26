@@ -64,6 +64,41 @@ final class FolderTests: XCTestCase {
         XCTAssertEqual(b.work(now: now).map(\.id), ["project /smooth new", "agent gift", "project /smooth mid", "agent home", "folder /docs"])
     }
 
+    func testClosedAgentsStandAmongTheWorkAndTheRestAreAFoldAway() throws {
+        let now = Date(timeIntervalSince1970: 100 * 86_400)
+        func closed(_ name: String, _ hoursAgo: Int, root: String? = "/r", session: String? = nil) -> Agent {
+            var a = agent(name)
+            a.isLive = false
+            a.isWorking = false
+            a.hasTerminal = false
+            a.ago = "\(hoursAgo)h"
+            a.root = root
+            a.session = session
+            a.activeAt = 100 * 86_400 - hoursAgo * 3_600
+            return a
+        }
+        var ada = agent("ada")
+        ada.root = "/r"
+        ada.activeAt = 100 * 86_400 - 2 * 3_600
+        var b = Board(agents: [ada], repos: [
+            .init(root: "/r", project: "r", cards: [], activeAt: 100 * 86_400),
+            .init(root: "/only", project: "only", cards: [], activeAt: 100 * 86_400),
+        ])
+        XCTAssertEqual(b.work(now: now).map(\.id), ["folder /only", "agent ada"], "an older th tells of none")
+
+        b.closed = [closed("max", 1), closed("ada", 1), closed("row", 1, session: "s1"), closed("sam", 3, root: "/only"), closed("home", 4, root: nil)]
+        XCTAssertEqual(b.work(shown: ["s1"], now: now).map(\.id), ["agent max", "agent ada", "agent sam", "agent home"],
+                       "by time, not twice, and in place of the folder's own line")
+        XCTAssertEqual(b.work(shown: ["s1"], now: now).first, .agent(closed("max", 1), folder: "r"))
+        XCTAssertEqual(b.known("max")?.doing, "closed 1h ago")
+        XCTAssertNil(b.agent("max"), "it does not run")
+        XCTAssertEqual(b.known("ada")?.isLive, true, "a running one comes before a closed one of that name")
+
+        b.closed = (1 ... 9).map { closed("c\($0)", $0) }
+        XCTAssertEqual(b.work(now: now).filter { $0.id.hasPrefix("agent c") }.count, Board.closedListed)
+        XCTAssertEqual(b.earlierAgents().map(\.name), ["c7", "c8", "c9"])
+    }
+
     func testAnOlderMacTellsAFolderByItsCards() {
         let ada = agent("ada")
         var t = card("t", who: ada)

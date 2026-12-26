@@ -9,8 +9,11 @@ struct AgentView: View {
     /// Whose socket carries the terminal; the previews have none.
     var client: FlowClient?
     var onBigSmooth: (() -> Void)?
+    /// Opened by its terminal button.
+    var startsInTerminal = false
 
     @State private var tab: Tab = .chat
+    @State private var hasStarted = false
     @State private var sending = false
     @State private var refusal: String?
     @State private var showNavTitle = false
@@ -23,7 +26,7 @@ struct AgentView: View {
         var id: String { rawValue }
     }
 
-    private var agent: Agent? { board.board?.agents.first(where: { $0.name == agentName }) }
+    private var agent: Agent? { board.board?.known(agentName) }
     private var job: Job? { agent.flatMap { board.board?.job(of: $0) } }
 
     private var tabs: [Tab] {
@@ -85,6 +88,10 @@ struct AgentView: View {
         .onChange(of: tabs) { _, left in
             if !left.contains(tab) { tab = .chat }
         }
+        .onAppear {
+            if startsInTerminal, !hasStarted, tabs.contains(.terminal) { tab = .terminal }
+            hasStarted = true
+        }
         .navigationTitle(showNavTitle && tab != .terminal ? agentName : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -136,8 +143,18 @@ struct AgentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             FlowHairline()
-            composer
+            if let agent, !agent.isLive { resume(agent) } else { composer }
         }
+    }
+
+    /// Nobody reads a message now, so in its place is the way to get it back.
+    private func resume(_ agent: Agent) -> some View {
+        ResumeButton(agent: agent, board: board, refusal: $refusal, fullWidth: true) {
+            if tabs.contains(.terminal) { tab = .terminal }
+        }
+        .padding(.horizontal, FlowTheme.Space.lg)
+        .padding(.vertical, FlowTheme.Space.sm + 2)
+        .background(FlowTheme.panelGround)
     }
 
     // MARK: - Header

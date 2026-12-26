@@ -364,6 +364,23 @@ final class SmoothFlowUITests: XCTestCase {
         _ = waitFor("agent.composer.field", timeout: 5)
     }
 
+    /// A closed agent goes on where it left off, from its row and from its page,
+    /// and a running one's terminal is one tap from Home.
+    func testAClosedAgentIsResumedAndItsTerminalIsOneTapAway() throws {
+        XCTAssertTrue(scrollTo("home.agent.max").label.contains("Closed 3h ago"))
+        shoot("home-closed")
+        scrollTo("home.agent.max").tap()
+        waitFor("resume.max", timeout: 5)
+        XCTAssertFalse(app.descendants(matching: .any)["agent.composer.field"].exists, "nobody would read a message")
+        shoot("agent-closed")
+        app.navigationBars.buttons.firstMatch.tap()
+        scrollTo("resume.max").tap()
+        scrollTo("home.terminal.max").tap()
+        let screen = waitFor("session.terminal.screen")
+        XCTAssertTrue(waitUntil(timeout: 20) { screen.label.contains("Watching max") }, "nothing arrived: \(screen.label)")
+        shoot("agent-resumed")
+    }
+
     /// An agent on no pearl still has the steps and the files it wrote.
     func testAnAgentWithoutAPearlShowsItsStepsAndDocs() throws {
         scrollTo("home.agent.ivy").tap()

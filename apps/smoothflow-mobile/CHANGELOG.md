@@ -1,5 +1,12 @@
 # SmoothFlow for iPhone
 
+## 0.16.0
+
+- Closed agents stay in the list with a Resume button. It opens the same conversation again.
+- A running agent's row has a button that goes straight to its terminal.
+- Search and a folder's page find closed agents too.
+- Resume needs the newest SmoothFlow on the Mac.
+
 ## 0.15.0
 
 - Projects is one list, the newest first, whichever folder something is in. The folder is a small label.
