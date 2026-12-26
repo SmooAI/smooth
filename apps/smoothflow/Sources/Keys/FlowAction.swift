@@ -203,7 +203,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         case .zoomPane: return "Zoom Pane"
         case .overview: return "Projects Overview"
         case .pearls: return "Pearls"
-        case .newProject: return "New Project…"
+        case .newProject: return "Start Something New…"
         case .equalizePanes: return "Equalize Panes"
         case .inbox: return "Inbox"
         case .viewTerminal: return "Terminal"
@@ -264,8 +264,9 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
     ///   keeps its place as "close the whole tab, splits and all".
     /// - **⌘N is a plain shell, now** (SMOODEV-4111). SmoothFlow starts like
     ///   a terminal: ⌘N opens a shell in a new tab at once — no sheet — in the
-    ///   focused pane's current directory. The agent dialog is opt-in, on
-    ///   ⌃⌘N (⌥⌘N is Deny) and the sidebar's + menu.
+    ///   focused pane's current directory. ⌃⌘N is Start (⌥⌘N is Deny): say what
+    ///   you want and an agent is on it. The dialog with every option of an
+    ///   agent session is in the menus.
     /// - **⌘⇧ + arrow splits that way**, all four directions, and the new
     ///   pane is a NEW shell in the focused pane's current directory. ⌘D and
     ///   ⌘⇧D stay as Split Right / Split Down aliases (cmux/Ghostty muscle
@@ -275,7 +276,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .newShell: return KeyChord("n", command: true)
         case .newShellInDirectory: return nil
-        case .newSession: return KeyChord("n", command: true, control: true)
+        case .newSession: return nil
         case .fanOut: return KeyChord("n", command: true, shift: true)
         case .steerFocused: return KeyChord("enter", command: true)
         case .steerAll: return KeyChord("enter", command: true, option: true)
@@ -307,7 +308,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
 
         case .overview: return KeyChord("0", command: true)
         case .pearls: return KeyChord("0", command: true, option: true)
-        case .newProject: return nil
+        case .newProject: return KeyChord("n", command: true, control: true)
         case .inbox: return KeyChord("i", command: true)
         case .viewTerminal: return KeyChord("1", command: true, option: true)
         case .viewDiff: return KeyChord("2", command: true, option: true)

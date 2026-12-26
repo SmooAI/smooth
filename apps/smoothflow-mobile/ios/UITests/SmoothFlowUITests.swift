@@ -130,7 +130,7 @@ final class SmoothFlowUITests: XCTestCase {
         _ = waitFor("sessions.group.needs-you", timeout: 5)
     }
 
-    /// A session started from the composer reaches needs-you (the mock asks for
+    /// A session that another client started reaches needs-you (the mock asks for
     /// permission 5 s in); tapping Allow on ITS inline card sends `flow.approve`:
     /// the mock flips it to working ("pushing"), which the row and a second
     /// observer socket both see — the observer proves the frame reached the
@@ -141,11 +141,7 @@ final class SmoothFlowUITests: XCTestCase {
         let observer = try MockObserver(url: mockURL)
         defer { observer.close() }
         let title = "ui-approve \(Int.random(in: 1000 ... 9999))"
-        waitFor("home.new", timeout: 5).tap()
-        let field = waitFor("sessions.new.field", timeout: 5)
-        field.tap()
-        field.typeText(title)
-        waitFor("sessions.new.send", timeout: 5).tap()
+        observer.send(["channel": "flow", "type": "flow.new", "kind": "claude", "prompt": title])
         // The new row, once it needs us: identifier `sessions.row.<id>.needs_you` and the title inside it.
         let row = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'sessions.row.' AND identifier ENDSWITH '.needs_you'"))
@@ -419,7 +415,7 @@ final class SmoothFlowUITests: XCTestCase {
     }
 
     /// One field finds an agent, a project and a pearl, and opens each.
-    /// A folder has a page, and New starts a session in it.
+    /// A folder has a page, and an agent starts in it.
     func testAFolderOpensAndAnAgentStartsThere() throws {
         scrollTo("home.folders").tap()
         scrollTo("home.folder.smooth").tap()
@@ -441,18 +437,50 @@ final class SmoothFlowUITests: XCTestCase {
         element("folder.page").swipeDown()
         element("folder.page").swipeDown()
         waitFor("folder.start", timeout: 5).tap()
-        XCTAssertTrue(waitFor("sessions.new.folder.smooth", timeout: 5).isSelected)
-        shoot("new-in-folder")
-        let observer = try MockObserver(url: mockURL)
-        defer { observer.close() }
-        let field = waitFor("sessions.new.field", timeout: 5)
-        field.tap()
-        field.typeText("ui-folder")
-        waitFor("sessions.new.send", timeout: 5).tap()
-        XCTAssertTrue(observer.wait(timeout: 10) { frame in
-            let s = frame["session"] as? [String: Any]
-            return s?["title"] as? String == "ui-folder" && s?["worktree"] as? String == "/Users/you/dev/smooai/smooth"
-        }, "it didn't start in the folder")
+        XCTAssertTrue(waitFor("start.folder.smooth", timeout: 5).isSelected)
+        shoot("start-in-folder")
+        waitFor("start.said", timeout: 5).tap()
+        element("start.said").typeText("tidy folder")
+        waitFor("start.go", timeout: 5).tap()
+        // The agent's own page, which says where it is.
+        _ = waitFor("agent.composer.field", timeout: 10)
+        XCTAssertTrue(app.staticTexts["tidy-folder"].firstMatch.waitForExistence(timeout: 5))
+        shoot("started")
+    }
+
+    /// One sentence, a folder that isn't there yet, and a team.
+    func testATeamStartsInANewFolder() throws {
+        waitFor("home.start").tap()
+        waitFor("start.said", timeout: 5).tap()
+        element("start.said").typeText("Build a recipe scaler")
+        waitFor("start.new", timeout: 5).tap()
+        waitForText(containing: "/dev/recipe-scaler", timeout: 5)
+        XCTAssertEqual(element("start.go").label, "Start in recipe-scaler")
+        XCTAssertEqual(app.switches["start.trust"].firstMatch.value as? String, "1", "nothing is in it to distrust")
+        app.swipeUp()
+        shoot("start-new-folder")
+        waitFor("start.change", timeout: 5).tap()
+        let build = waitFor("start.who.build", timeout: 10)
+        XCTAssertTrue(waitUntil(timeout: 3) { build.frame.maxY < self.element("start.go").frame.minY }, "the choices are in sight")
+        shoot("start-choices")
+        build.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { self.element("start.who").label.contains("1 helper") })
+        shoot("start-team")
+        element("start.go").tap()
+        _ = waitFor("project.composer.field", timeout: 10)
+        app.navigationBars.buttons.firstMatch.tap()
+
+        // What the Mac refuses is said on the sheet, and nothing that was typed is lost.
+        waitFor("home.start").tap()
+        waitFor("start.said", timeout: 5).tap()
+        element("start.said").typeText("look")
+        waitFor("start.clone", timeout: 5).tap()
+        waitFor("start.clone.from", timeout: 5).tap()
+        element("start.clone.from").typeText("nonsense")
+        element("start.go").tap()
+        waitForText(containing: "is not a repository", timeout: 10)
+        XCTAssertEqual(element("start.said").value as? String, "look")
+        shoot("start-refused")
     }
 
     func testSearchFindsEverything() throws {
@@ -495,38 +523,19 @@ final class SmoothFlowUITests: XCTestCase {
         waitForText(containing: "On it — \"run the tests\"", timeout: 10)
     }
 
-    /// The composer renders the engine's harness list from `flow.hello` (th-90c53c):
-    /// the fixture's order, the hidden `th-code` skipped, the uninstalled `opencode`
-    /// disabled with the engine's reason, the first installed selected. Picking
-    /// Codex and sending puts `kind: codex` on the wire — the mock's new session,
-    /// seen by an observer socket, carries it.
-    func testComposerHarnessPickerFromHello() throws {
-        _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
+    /// A plain terminal needs no words, and opens on the Mac.
+    func testATerminalStartsInAFolder() throws {
         let observer = try MockObserver(url: mockURL)
         defer { observer.close() }
-        waitFor("home.new", timeout: 5).tap()
-        let claude = waitFor("sessions.new.kind.claude", timeout: 5)
-        let codex = waitFor("sessions.new.kind.codex", timeout: 5)
-        let opencode = waitFor("sessions.new.kind.opencode", timeout: 5)
-        XCTAssertFalse(element("sessions.new.kind.th-code").exists, "a hidden harness is not offered")
-        XCTAssertLessThan(claude.frame.minX, codex.frame.minX, "engine order")
-        XCTAssertLessThan(codex.frame.minX, opencode.frame.minX, "engine order")
-        XCTAssertTrue(claude.isSelected, "the first installed harness is the default")
-        XCTAssertFalse(codex.isSelected)
-        XCTAssertFalse(opencode.isEnabled, "a missing binary cannot be picked")
-        XCTAssertTrue(opencode.label.contains("not found on PATH"), "the engine's reason is surfaced: \(opencode.label)")
-        codex.tap()
-        XCTAssertTrue(waitUntil(timeout: 3) { codex.isSelected && !claude.isSelected }, "tapping a chip selects it")
-        let title = "ui-codex \(Int.random(in: 1000 ... 9999))"
-        let field = waitFor("sessions.new.field", timeout: 5)
-        field.tap()
-        field.typeText(title)
-        waitFor("sessions.new.send", timeout: 5).tap()
-        let seen = observer.wait(timeout: 10) { frame in
-            guard frame["type"] as? String == "flow.session", let session = frame["session"] as? [String: Any] else { return false }
-            return session["title"] as? String == title && session["kind"] as? String == "codex"
-        }
-        XCTAssertTrue(seen, "the mock never created a codex session titled \(title)")
+        waitFor("home.start").tap()
+        waitFor("start.shell", timeout: 5).tap()
+        XCTAssertFalse(element("start.said").exists)
+        waitFor("start.folder.smooth", timeout: 5).tap()
+        element("start.go").tap()
+        XCTAssertTrue(observer.wait(timeout: 10) { frame in
+            let s = frame["session"] as? [String: Any]
+            return s?["kind"] as? String == "shell" && s?["worktree"] as? String == "/Users/you/dev/smooai/smooth"
+        }, "no terminal was opened in the folder")
     }
 
     private func waitUntil(timeout: TimeInterval, _ cond: () -> Bool) -> Bool {

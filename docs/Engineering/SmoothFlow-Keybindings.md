@@ -186,9 +186,10 @@ walks it back by accident.
 
 **⌘N is a plain shell** (SMOODEV-4111). SmoothFlow starts like cmux or
 Ghostty: ⌘N opens a shell in a new tab at once, in the focused pane's current
-directory (else the last directory you opened, else `$HOME`). The agent dialog
-moved to ⌃⌘N — ⌥⌘N is Deny, and ⌘⇧N stays Fan Out. `newShell` is the ⌘N row;
-`newShellInDirectory` (New Shell in Directory…) ships unbound.
+directory (else the last directory you opened, else `$HOME`). ⌃⌘N is Start
+Something New (`newProject`) — ⌥⌘N is Deny, and ⌘⇧N stays Fan Out. `newShell` is the
+⌘N row; `newShellInDirectory` (New Shell in Directory…) and `newSession` (New Agent
+Session…, the dialog with every option) ship unbound.
 
 **⌘⇧ + arrow splits that way, all four directions**, each with a new shell at
 the focused pane's cwd. ⌘D and ⌘⇧D, the old Split Right / Split Down, stay as

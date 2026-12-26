@@ -1,6 +1,8 @@
 {
     "me": "me",
     "harnesses": ["claude", "codex"],
+    "usual": "claude",
+    "new_in": "/Users/you/dev",
     "agents": [
         {
             "name": "ada",

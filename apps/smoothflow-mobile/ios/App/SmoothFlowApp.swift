@@ -61,14 +61,15 @@ struct RootView: View {
                 client: client,
                 notifications: notifications,
                 showConnect: $showConnect,
-                onBigSmooth: openBigSmooth
+                onBigSmooth: openBigSmooth,
+                onStarted: { path.append($0) }
             )
             .navigationDestination(for: HomeRoute.self) { route in
                 switch route {
                 case let .session(id):
                     SessionView(client: client, sessionId: id, onBigSmooth: openBigSmooth)
                 case let .folder(root):
-                    FolderView(client: client, root: root)
+                    FolderView(client: client, root: root) { path.append($0) }
                 case let .project(root, id):
                     ProjectView(board: client.board, root: root, projectId: id, onBigSmooth: openBigSmooth)
                 case let .agent(name, terminal):

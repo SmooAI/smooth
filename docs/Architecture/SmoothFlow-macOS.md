@@ -125,11 +125,17 @@ a day ago are folded into "Ended earlier"; nothing is deleted.
 | Overview (⌘0)                      | every question that waits for you, and the projects in progress           |
 | Pearls (⌥⌘0)                       | every pearl of every project, in 3D                                       |
 | a folder                           | its page: what it is, where things stand, who works there, files, commits |
-| New project…                       | a form for the goal, the folder and who works on it                       |
+| **Start** (⌃⌘N)                    | say what you want; an agent or a team gets going                          |
 
 Agents that join or leave get and lose their pane by themselves. **Closing a pane
 or a tab never ends an agent**; opening the project again brings it back. An agent
 that runs in a window of its own is watched here, and you can write to it or take it over.
+
+**Start** asks one thing: what you want to work on. Where it happens is filled in
+with the folder used last; a new folder or a repository to clone goes in `projects.dir`
+(`~/dev`). Who works on it is one agent of your usual kind, or the team you pick
+under Change…. One agent just starts. Only a team gets a project, with tasks when the
+work splits up. A folder is trusted without asking only if it is made here and empty.
 
 How it is built, in `Sources/Board/`:
 
@@ -668,8 +674,8 @@ focused pane that way with a **new shell**. Both open in the focused pane's
 (`#{pane_current_path}`, via `flow.new`'s `cwd_of`), so a `cd` inside the
 pane carries over and the session's launch worktree is only the fallback.
 With nothing focused, ⌘N uses the last directory you opened (remembered in
-UserDefaults, `lastShellDirectory`), then `$HOME`. The agent dialog is opt-in:
-⌃⌘N, Session ▸ New Agent Session…, or the arrow half of the sidebar's **+**
+UserDefaults, `lastShellDirectory`), then `$HOME`. The dialog with every option of
+an agent session is Session ▸ New Agent Session… or the arrow half of the sidebar's **+**
 split button (which also has New Shell in Directory… and Fan Out…). App
 chords beat Ghostty's own bindings (its ⌘⇧↑/↓ is `jump_to_prompt`): menu key
 equivalents are matched before the surface's `keyDown`, and `keyDown` hands
@@ -679,7 +685,7 @@ any app chord that still reaches it back to the app
 | Keys                  | Action                                                         |
 | --------------------- | -------------------------------------------------------------- |
 | ⌘N                    | new shell, in a new tab, at the focused pane's directory       |
-| ⌃⌘N / ⌘⇧N             | new agent session (the dialog) / fan out                       |
+| ⌃⌘N / ⌘⇧N             | start something new / fan out                                  |
 | ⌘0                    | overview of your projects                                      |
 | ⌥⌘0                   | every pearl, in 3D                                             |
 | ⌘I                    | inbox                                                          |

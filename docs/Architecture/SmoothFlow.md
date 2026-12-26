@@ -564,9 +564,14 @@ produces no line either (the state stays `working`).
 A phone behind the relay has only this socket, so it reads and works the board
 through it. `flow.board {ask, with, seq}` → `flow.board {ref, status, data}`,
 to the asking client only. `ask` is what follows `/api/board/` on HTTP: empty
-for the overview, else `card`, `graph`, `folder`, `file`, `teams`, `send`, `start`, `create`, `rename`,
-`team` or `template`. `with` is that route's query or body, and `status` and
+for the overview, else `card`, `graph`, `folder`, `file`, `teams`, `send`,
+`start`, `begin`, `create`, `rename`, `team` or `template`. `with` is that route's query or body, and `status` and
 `data` are what it answers (`data.error` says why when `status` is not 200).
+
+`begin` starts something new: `said`, one of `root` (a folder), `folder` (the name of a
+new one) or `clone` (`owner/repo`, https or ssh), `trust`, and `on` (one agent, as in
+`th spawn --on`) or `team`. It answers with the `agent`, and for a team also with the
+project's `root` and `id`. A clone may take up to five minutes.
 
 Answers take as long as `th board` does and may overtake each other, so match
 them by `ref`. Everything else on the socket goes on meanwhile. A daemon without

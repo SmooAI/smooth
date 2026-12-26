@@ -32,13 +32,15 @@ final class BoardActions {
     @ObservationIgnored let store: BoardStore
     /// Bring a project or an agent on screen.
     @ObservationIgnored let open: (BoardPlace) -> Void
-    @ObservationIgnored let showNew: () -> Void
+    /// The Start page, in a folder if one is given.
+    @ObservationIgnored let showNew: (String?) -> Void
+    let form = StartForm()
     @ObservationIgnored let showFolder: (String) -> Void
     /// A terminal in a folder.
     @ObservationIgnored let openShell: (String) -> Void
     @ObservationIgnored private var fading: Task<Void, Never>?
 
-    init(store: BoardStore, open: @escaping (BoardPlace) -> Void, showNew: @escaping () -> Void,
+    init(store: BoardStore, open: @escaping (BoardPlace) -> Void, showNew: @escaping (String?) -> Void,
          showFolder: @escaping (String) -> Void = { _ in }, openShell: @escaping (String) -> Void = { _ in }) {
         self.store = store
         self.open = open
@@ -140,11 +142,20 @@ struct NoticeBar: View {
 
 struct PrimaryButton: View {
     let title: String
+    var symbol: String?
+    /// As wide as the place it is in.
+    var isWide = false
     var isEnabled = true
     var action: () -> Void
 
     var body: some View {
-        Button(title, action: action)
+        Button(action: action) {
+            HStack(spacing: Theme.Space.xs) {
+                if let symbol { Image(systemName: symbol).accessibilityHidden(true) }
+                Text(title)
+            }
+            .frame(maxWidth: isWide ? .infinity : nil)
+        }
             .buttonStyle(PresencePrimaryButtonStyle())
             .disabled(!isEnabled)
     }

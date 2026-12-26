@@ -156,19 +156,7 @@ struct FolderFields: View {
             }
             .disabled(isFixed)
 
-            Toggle(isOn: $trust) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Let these agents trust this folder")
-                        .font(Theme.TextStyle.label)
-                        .foregroundStyle(Color(Theme.ink))
-                    Text("They start without asking you first. Files in it, such as hooks and settings, can then run code on this computer. Only for code you trust.")
-                        .font(Theme.TextStyle.caption)
-                        .foregroundStyle(Color(Theme.muted))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .toggleStyle(PresenceCheckboxToggleStyle())
-            .padding(.top, Theme.Space.xxs)
+            TrustToggle(title: "Let these agents trust this folder", about: TrustToggle.warning, isOn: $trust)
         }
     }
 
@@ -184,15 +172,39 @@ struct FolderFields: View {
     }
 }
 
+struct TrustToggle: View {
+    static let warning = "They start without asking you first. Files in it, such as hooks and settings, can then run code on this computer. Only for code you trust."
+
+    let title: String
+    let about: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(Theme.TextStyle.label)
+                    .foregroundStyle(Color(Theme.ink))
+                Text(about)
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.muted))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toggleStyle(PresenceCheckboxToggleStyle())
+        .padding(.top, Theme.Space.xxs)
+    }
+}
+
 struct TemplateGrid: View {
     let teams: Teams
-    let picked: Team
+    let picked: Team?
     let pick: (Team) -> Void
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: Theme.Space.md, alignment: .top)], alignment: .leading, spacing: Theme.Space.md) {
             ForEach(teams.templates) { t in
-                let isOn = t.team.hasSameSeats(as: picked)
+                let isOn = picked.map(t.team.hasSameSeats) ?? false
                 let rosterShape = RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                 Button { pick(t.team) } label: {
                     VStack(alignment: .leading, spacing: Theme.Space.sm) {

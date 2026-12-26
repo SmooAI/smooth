@@ -131,9 +131,11 @@ final class FlowClient {
         guard store.connection == .connected else { throw CancellationError() }
         diffSeq += 1
         let seq = diffSeq
-        // A Mac from before `flow.board` never answers; `th` itself has 30 s.
+        // A Mac from before `flow.board` never answers; `th` itself has 30 s, and
+        // five minutes for a clone.
+        let isClone = if case let .object(o) = with { o["clone"] != nil } else { false }
         let limit = Task { [weak self] in
-            try await Task.sleep(for: .seconds(35))
+            try await Task.sleep(for: .seconds(isClone ? 310 : 35))
             self?.answerBoard(seq, .failure(BoardStore.tooOld))
         }
         defer { limit.cancel() }
@@ -611,6 +613,11 @@ final class FlowClient {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         send(.new(kind: kind ?? store.defaultKind, prompt: trimmed, worktree: folder, project: nil, pearlId: nil, title: nil))
+    }
+
+    /// A plain terminal, in the home folder unless told where.
+    public func newShell(in folder: String? = nil) {
+        send(.new(kind: "shell", prompt: nil, worktree: folder, project: nil, pearlId: nil, title: nil))
     }
 
     /// Terminal input: text plus Enter, as raw PTY bytes.

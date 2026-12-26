@@ -48,6 +48,34 @@ final class BoardStoreTests: XCTestCase {
         XCTAssertEqual(start.1, .object(["root": .string("/r"), "id": .string("x"), "said": .string("go"), "on": .string("claude")]))
     }
 
+    func testWhatAStartSends() async throws {
+        var asked: [(String, JSONValue)] = []
+        let store = BoardStore { what, with in
+            asked.append((what, with))
+            return Data((what.isEmpty ? Self.overview : #"{"root":"/dev/x","agent":"scale-recipes","note":"started"}"#).utf8)
+        }
+        let codex = Seat(role: "lead", on: "codex", model: "gpt-6.3-astra", effort: "high")
+        let answer = await store.begin(Start(said: " go\n", place: .new(" x "), team: Team(lead: codex, helpers: []), trust: true))
+        XCTAssertEqual(try answer.get().agent, "scale-recipes")
+        XCTAssertEqual(asked[0].1, .object(["said": .string("go"), "folder": .string("x"), "on": .string("codex:gpt-6.3-astra@high"), "trust": .bool(true)]))
+        _ = await store.begin(Start(said: "go", place: .clone("a/b")))
+        XCTAssertEqual(asked[2].1, .object(["said": .string("go"), "clone": .string("a/b"), "trust": .bool(false)]))
+        _ = await store.begin(Start(said: "go", place: .folder("/r"), team: Team(lead: codex, helpers: [codex])))
+        guard case let .object(o) = asked[4].1 else { return XCTFail("not an object") }
+        XCTAssertNotNil(o["team"], "more than one is a team")
+        XCTAssertNil(o["on"])
+    }
+
+    func testWhereAStartIs() {
+        XCTAssertEqual(Start.suggestedFolder(for: "Build a recipe scaler that prints PDFs, please"), "recipe-scaler-prints")
+        XCTAssertEqual(Start.suggestedFolder(for: "¿Qué?"), "qu")
+        for from in ["SmooAI/smooth", "https://github.com/SmooAI/smooth.git", "git@github.com:SmooAI/smooth.git/"] {
+            XCTAssertEqual(Start(said: "x", place: .clone(from)).folderName, "smooth", from)
+        }
+        XCTAssertFalse(Start(said: "x", place: .clone(" ")).isReady)
+        XCTAssertFalse(Start(said: " ", place: .folder("/r")).isReady)
+    }
+
     func testASearchFindsProjectsAgentsAndPearls() throws {
         let board = try Board.decode(Data(Self.overview.utf8))
         func hits(_ q: String) -> [String] {

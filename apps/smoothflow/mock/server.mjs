@@ -688,7 +688,7 @@ const server = http.createServer((req, res) => {
     if (url.pathname === '/api/board/folder') return json(200, folderPage);
     if (url.pathname === '/api/board/graph') return json(200, graph);
     if (url.pathname === '/api/board/teams') return json(200, teams);
-    if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/board\/(rename|resume|send|start|create|team|template)$/))) {
+    if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/board\/(rename|resume|send|start|begin|team|template)$/))) {
         let raw = '';
         req.on('data', (chunk) => (raw += chunk));
         req.on('end', () => {
@@ -696,8 +696,8 @@ const server = http.createServer((req, res) => {
             if (m[1] === 'rename') projectTitle = `SMOODEV-1: ${b.name}`;
             if (m[1] === 'send')
                 messages.push({ id: `m${messages.length + 1}`, peer: b.to, is_mine: true, body: b.body, at: 'now', time: new Date().toISOString() });
-            if (m[1] === 'create') projectTitle = b.title;
-            json(200, m[1] === 'create' ? { id: 'th-login1', root: board().repos[0].root } : { note: `${m[1]}: done` });
+            if (m[1] === 'begin') projectTitle = b.said;
+            json(200, m[1] === 'begin' ? { id: 'th-login1', root: board().repos[0].root } : { note: `${m[1]}: done` });
         });
         return;
     }

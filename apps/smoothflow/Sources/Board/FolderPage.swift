@@ -26,6 +26,9 @@ struct FolderPage: View {
                         .accessibilityIdentifier("folder.title")
                     Spacer()
                     Button("Open a terminal here") { actions.openShell(root) }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                        .accessibilityIdentifier("folder.shell")
+                    Button("Start an agent here") { actions.showNew(root) }
                         .buttonStyle(PresencePrimaryButtonStyle())
                         .accessibilityIdentifier("folder.start")
                 }

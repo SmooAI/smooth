@@ -81,7 +81,20 @@ final class BoardUITests: FlowUITestCase {
         element("folder.file.protocol.md").click()
         XCTAssertTrue(waitUntil { self.app.staticTexts.containing(NSPredicate(format: "value CONTAINS 'protocol' OR label CONTAINS 'protocol'")).count > 1 }, dump())
         element("folder.start").click()
-        XCTAssertTrue(waitUntil { !self.app.staticTexts["folder.title"].exists }, dump())
+        XCTAssertTrue(waitUntil { self.app.staticTexts["start.title"].exists }, dump())
+    }
+
+    func testSomethingNewStartsFromOneSentence() {
+        element("board.start").click()
+        XCTAssertTrue(waitUntil { self.app.staticTexts["start.title"].exists }, dump())
+        let go = app.buttons["start.go"].firstMatch
+        XCTAssertFalse(go.isEnabled, dump())
+        let said = app.textViews["start.said"].firstMatch
+        said.click()
+        said.typeText("Build a recipe scaler")
+        XCTAssertTrue(waitUntil { go.isEnabled }, dump())
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: .command)
+        XCTAssertTrue(waitUntil { !self.app.staticTexts["start.title"].exists && self.app.staticTexts["Build a recipe scaler"].exists }, dump())
     }
 
     func testAMessageGoesToTheLeader() {

@@ -117,16 +117,18 @@ final class BoardStore: ObservableObject {
     struct SendBody: Encodable { var root, to, body: String; var about: String? }
     struct StartBody: Encodable { var root, id, said: String; var on: String? }
     struct ResumeBody: Encodable { var agent: String }
-    struct CreateBody: Encodable { var root, title, about: String; var team: Team }
     struct TeamBody: Encodable { var root, id: String; var team: Team }
     struct TemplateBody: Encodable { var root, name: String; var team: Team }
 
     /// What `th` said about it, for the person to read.
-    struct Answer: Decodable { var note, id, root: String? }
+    struct Answer: Decodable { var note, id, root, agent: String? }
 
-    func act(_ what: String, _ body: some Encodable) async -> Result<Answer, Refusal> {
+    /// Something new: an agent on it, or a team on a project of its own.
+    func begin(_ start: Start) async -> Result<Answer, Refusal> { await act("begin", start, patience: start.patience) }
+
+    func act(_ what: String, _ body: some Encodable, patience: TimeInterval = 35) async -> Result<Answer, Refusal> {
         do {
-            let answer = try JSONDecoder().decode(Answer.self, from: await ask(what, body: JSONEncoder().encode(body)))
+            let answer = try JSONDecoder().decode(Answer.self, from: await ask(what, body: JSONEncoder().encode(body), patience: patience))
             await refresh()
             return .success(answer)
         } catch {
@@ -144,10 +146,10 @@ final class BoardStore: ObservableObject {
         error as? Refusal ?? Refusal(text: error is DecodingError ? unreadable : "Smooth is not answering. Try again.")
     }
 
-    private func ask(_ path: String, _ query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
+    private func ask(_ path: String, _ query: [URLQueryItem] = [], body: Data? = nil, patience: TimeInterval = 35) async throws -> Data {
         guard let address = address() else { throw Refusal(text: "Not connected to Smooth.") }
         var req = URLRequest(url: Self.url(address, path, query))
-        req.timeoutInterval = 35
+        req.timeoutInterval = patience
         if let t = address.token { req.setValue(t, forHTTPHeaderField: "X-Smooth-Token") }
         if let body {
             req.httpMethod = "POST"

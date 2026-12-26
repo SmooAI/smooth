@@ -14,6 +14,11 @@ struct BoardSidebar: View {
         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
             sectionTitle("Projects")
 
+            PrimaryButton(title: "Start", symbol: "plus", isWide: true) { app.startNew() }
+                .help("Start something new (\(app.keymap.chord(for: .newProject)?.display ?? "no shortcut"))")
+                .accessibilityIdentifier("board.start")
+                .padding(.bottom, Theme.Space.sm)
+
             row(id: "home", isOn: app.shown == .home) { app.showBoard(.home) } label: {
                 Image(systemName: "house")
                     .font(Theme.TextStyle.caption)
@@ -82,16 +87,6 @@ struct BoardSidebar: View {
                 }
                 .foregroundStyle(Color(Theme.muted))
                 if showsEarlier { ForEach(earlier) { agent($0, note: $0.ago) } }
-            }
-
-            row(id: "new", isOn: app.shown == .new) { app.showBoard(.new) } label: {
-                Image(systemName: "plus")
-                    .font(Theme.TextStyle.caption)
-                    .frame(width: 14)
-                    .foregroundStyle(Color(app.shown == .new ? Theme.ink : Theme.muted))
-                Text("New project…")
-                    .font(Theme.TextStyle.callout.weight(app.shown == .new ? .medium : .regular))
-                    .foregroundStyle(Color(app.shown == .new ? Theme.ink : Theme.muted))
             }
 
             if let problem = store.problem {

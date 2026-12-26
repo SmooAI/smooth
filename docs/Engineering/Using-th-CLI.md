@@ -1996,6 +1996,8 @@ th resume docs                                    # open it in this terminal
   folder can run code. Only a person can do either: inside an agent's session both
   are refused, as is trusting your whole home folder. A path with a space in it
   has to be added by hand, in `~/.smooth/settings.toml`.
+- **Where new folders go.** `th settings set projects.dir ~/work` is where SmoothFlow's
+  Start makes a new folder or clones a repository. Without it, `~/dev`.
 - **One name everywhere.** The agent's name is also the session's name in the
   harness's own list, so `codex resume tests` finds it too. Codex and Antigravity
   only take it in the background: th types `/rename` once their prompt is empty.

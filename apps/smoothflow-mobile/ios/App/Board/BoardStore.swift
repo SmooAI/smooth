@@ -11,7 +11,7 @@ final class BoardStore {
     /// Why something didn't work, in words for the person.
     struct Refusal: Error, Equatable { var text: String }
     /// What `th` said about it.
-    struct Answer: Decodable, Equatable { var note, id, root: String? }
+    struct Answer: Decodable, Equatable { var note, id, root, agent: String? }
     typealias Ask = @MainActor (_ what: String, _ with: JSONValue) async throws -> Data
 
     private(set) var board: Board?
@@ -144,8 +144,19 @@ final class BoardStore {
         return await act("resume", ["agent": .string(agent.name)])
     }
 
-    func create(_ title: String, about: String, in root: String) async -> Result<Answer, Refusal> {
-        await act("create", ["root": .string(root), "title": .string(title), "about": .string(about)])
+    /// Something new: an agent on it, or a team on a project of its own.
+    func begin(_ start: Start) async -> Result<Answer, Refusal> {
+        guard let with = try? JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(start)) else { return .failure(Refusal(text: "Can't send that.")) }
+        return await act("begin", with)
+    }
+
+    /// The models and templates to choose from.
+    func teams(root: String?) async -> Result<Teams, Refusal> {
+        do {
+            return .success(try Teams.decode(await ask("teams", ["root": root.map { .string($0) } ?? .null].json)))
+        } catch {
+            return .failure(Self.refusal(error) ?? Refusal(text: "The connection to your Mac was lost. Try again."))
+        }
     }
 
     func rename(_ project: Project, to name: String) async -> Result<Answer, Refusal> {
