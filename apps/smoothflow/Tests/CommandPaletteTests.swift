@@ -136,4 +136,34 @@ final class SidebarNoteTests: XCTestCase {
         s.attention = nil
         XCTAssertNil(s.sidebarNote, "gone once it stops asking")
     }
+
+    @MainActor
+    func testPearlsJoinWhatWasTyped() {
+        func pearl(_ id: String, _ title: String, _ status: PearlStatus, _ updated: String) -> Pearl {
+            Pearl(id: id, project: "smooth", title: title, status: status, priority: 2, kind: "task", parent: nil, created: "2026-01-01", updated: updated)
+        }
+        let data = SpaceData(pearls: [
+            pearl("th-1", "Unblock the clock", .open, "2026-12-20"),
+            pearl("th-2", "SMOODEV-9: Clock drift", .closed, "2026-12-24"),
+            pearl("th-3", "Clock café", .open, "2026-12-01"),
+            pearl("th-4", "Clock face", .open, "2026-12-02"),
+        ], links: [], projects: [ProjectSpec(name: "smooth", partOf: nil, path: "/s")])
+        let finder = PearlFinder(data)
+        XCTAssertEqual(finder.find("clock").map(\.id), ["th-1", "th-4", "th-3", "th-2"], "unfinished first, then the last to change")
+        XCTAssertEqual(finder.find("cafe CLOCK smooth").map(\.id), ["th-3"])
+        XCTAssertEqual(finder.find("lock").first?.id, "th-1")
+        XCTAssertEqual(finder.find("th-2").map(\.id), ["th-2"])
+        XCTAssertEqual(finder.find("clock", limit: 2).count, 2)
+        XCTAssertEqual(finder.find("  ").count, 0)
+
+        let project = PaletteItem(target: .board(.project(root: "/s", id: "th-4")), title: "Clock face", detail: "Project th-4")
+        let model = CommandPaletteModel(items: [project])
+        model.setQuery("clock")
+        XCTAssertEqual(model.results.map(\.id), [project.id])
+        model.pearls = finder
+        XCTAssertEqual(model.results.map(\.id), [project.id, "pearl.th-1", "pearl.th-3", "pearl.th-2"], "a project is not listed twice")
+        XCTAssertEqual(model.results.last?.title, "Clock drift")
+        model.setQuery("")
+        XCTAssertEqual(model.results.count, 1, "nothing typed: no pearls")
+    }
 }

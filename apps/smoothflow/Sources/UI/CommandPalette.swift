@@ -7,6 +7,7 @@ struct PaletteItem: Identifiable, Equatable {
         case action(FlowAction)
         case session(String)
         case board(BoardPlace)
+        case pearl(PearlsPage.Opened)
     }
 
     let target: Target
@@ -24,6 +25,7 @@ struct PaletteItem: Identifiable, Equatable {
         case let .session(s): "session.\(s)"
         case let .board(.project(root, id)): "board.project.\(root).\(id)"
         case let .board(.agent(name)): "board.agent.\(name)"
+        case let .pearl(p): "pearl.\(p.id)"
         }
     }
 }
@@ -60,6 +62,15 @@ enum CommandPalette {
     static func sessions(_ sessions: [Session]) -> [PaletteItem] {
         sessions.map { s in
             PaletteItem(target: .session(s.id), title: s.tabTitle, detail: [s.project, Theme.stateLabel(s), s.pearlId ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), session: s)
+        }
+    }
+
+    /// Pearls that aren't listed as a project already.
+    static func pearls(_ query: String, in finder: PearlFinder, besides items: [PaletteItem]) -> [PaletteItem] {
+        let listed = Set(items.compactMap { if case let .board(.project(_, id)) = $0.target { id } else { nil } })
+        return finder.find(query).filter { !listed.contains($0.id) }.map { p in
+            PaletteItem(target: .pearl(.init(pearl: p, root: finder.roots[p.project] ?? "")), title: WorkName.of(p.title),
+                        detail: "Pearl \(p.id) · \(p.project) · \(p.status.plainName.lowercased())")
         }
     }
 
@@ -111,6 +122,9 @@ final class CommandPaletteModel: ObservableObject {
     @Published private(set) var results: [PaletteItem]
     @Published private(set) var selected = 0
     private let items: [PaletteItem]
+    private var query = ""
+    /// They come from `th` a moment after the palette opens.
+    var pearls: PearlFinder? { didSet { search() } }
 
     init(items: [PaletteItem]) {
         self.items = items
@@ -118,8 +132,16 @@ final class CommandPaletteModel: ObservableObject {
     }
 
     func setQuery(_ query: String) {
-        results = CommandPalette.filter(items, query: query)
+        self.query = query
         selected = 0
+        search()
+    }
+
+    private func search() {
+        let own = CommandPalette.filter(items, query: query)
+        let chosen = current?.id
+        results = own + (pearls.map { CommandPalette.pearls(query, in: $0, besides: items) } ?? [])
+        if selected > 0, let i = results.firstIndex(where: { $0.id == chosen }) { selected = i }
     }
 
     /// Up and down wrap at the ends.
@@ -264,7 +286,7 @@ final class CommandPaletteController: NSObject, NSTextFieldDelegate, NSWindowDel
         icon.translatesAutoresizingMaskIntoConstraints = false
 
         let field = NSTextField()
-        field.placeholderString = "Search projects, agents, sessions and actions"
+        field.placeholderString = "Search projects, agents, sessions, pearls and actions"
         field.font = .systemFont(ofSize: 15)
         field.textColor = Theme.ink
         field.isBordered = false

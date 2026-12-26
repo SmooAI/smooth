@@ -210,7 +210,7 @@ renames, Esc cancels, and an empty name goes back to the automatic one. The
 name is stored on the row (`flow.rename`) and is pinned, so a shell's live
 name stops replacing it. `renameTab` is the row in the file.
 
-## Find, links and the command palette (SMOODEV-4266)
+## Find, links and search (SMOODEV-4266)
 
 **⌘F finds in the terminal.** ⌘G and ⌘⇧G go to the next and previous match, and
 Return and ⇧Return do the same from the field. Esc closes the bar and gives the
@@ -245,12 +245,13 @@ and Safari. Those four are live only in a browser pane. Elsewhere their menu ite
 are disabled and a terminal does not claim the chord, so the key reaches the
 program in the terminal.
 
-**⌘⇧P is the command palette.** It searches sessions and actions. Its actions come
+**⌘⇧P searches everything**, as does Search at the top of the sidebar: projects,
+agents, sessions, actions and, once something is typed, every pearl. Its actions come
 from `FlowAction`, so a new action appears there by itself and a rebound chord
 shows its new keys. It leaves out diff keys (they only work inside the diff),
 aliases, and Focus Session N, because sessions are listed by name. Each
 whitespace-separated word must match the title or the detail as an in-order
-subsequence. ↑↓ move, Return runs through the same path as the menu item, and Esc
+subsequence; for a pearl each word must be in its title, id or repo. ↑↓ move, Return runs through the same path as the menu item, and Esc
 or clicking elsewhere closes it.
 
 ## Tests
@@ -290,7 +291,7 @@ or clicking elsewhere closes it.
 
 ## Deliberately not in this pass
 
-- **Harnesses in the command palette.** It lists sessions and actions only.
+- **Harnesses in the search.**
 - **A global hotkey** to summon the window from another app.
 - **Chord sequences** (`ctrl+a` then `|`, tmux-style). The file format has room
   for it — the value is a string — but nothing parses a second chord yet.

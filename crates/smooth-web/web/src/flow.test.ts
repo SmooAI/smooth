@@ -230,6 +230,18 @@ test('a finished project stays readable, after the open ones', () => {
     );
 });
 
+test('the most recent project comes first, whichever repo it is in', () => {
+    const p = (id: string, active_at: number, w: Who | null = null) => card(id, { kind: 'project', lane: 'projects', who: w, active_at });
+    const repos = [
+        { root: '/a', project: 'a', more: {}, cards: [p('old', 10, who('ada')), p('new', 30)] },
+        { root: '/b', project: 'b', more: {}, cards: [p('mid', 20)] },
+    ];
+    assert.deepEqual(
+        projects({ me: 'me', harnesses: [], agents: [who('ada')], repos }).map((x) => x.card.id),
+        ['new', 'mid', 'old'],
+    );
+});
+
 test('an agent is shown with its own task, or the project it leads or helps', () => {
     const [lead, build, idle] = [who('lead'), who('build'), who('idle')];
     const o: Overview = {

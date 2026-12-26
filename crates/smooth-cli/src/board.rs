@@ -7,6 +7,7 @@
 //! is on it. Agents stop without closing their pearls, so the mark alone means
 //! little: those go under "Left unfinished".
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -309,6 +310,10 @@ pub struct Card {
     pub waits_for: Vec<String>,
     /// Time since it changed.
     pub ago: String,
+    /// When something last happened here, in Unix seconds. For a project that
+    /// includes its tasks and the agents on it, so front ends can put the most
+    /// recent one first across repos.
+    pub active_at: i64,
     /// Tasks finished and in all, for a project or a team.
     pub done: usize,
     pub total: usize,
@@ -424,6 +429,26 @@ fn newest_first<'a>(live: &HashMap<&'a str, &Entry>) -> Vec<&'a str> {
     names
 }
 
+/// Project id → when an agent on it last said something. To ten minutes, or
+/// projects with busy agents would trade places on every refresh.
+fn crews_last_spoke(cards: &[Card], live: &HashMap<&str, &Entry>, now: DateTime<Utc>) -> HashMap<String, i64> {
+    let mut out = HashMap::new();
+    for c in cards {
+        let Some(project) = (if c.kind == Kind::Project { Some(&c.id) } else { c.project.as_ref() }) else {
+            continue;
+        };
+        for name in c.who.iter().map(|w| &w.name).chain(&c.helpers) {
+            let Some(e) = live.get(name.as_str()).filter(|e| !e.is_closed) else {
+                continue;
+            };
+            let at = (now.timestamp() - e.idle_secs.max(0)) / 600 * 600;
+            let last = out.entry(project.clone()).or_insert(at);
+            *last = at.max(*last);
+        }
+    }
+    out
+}
+
 /// `text` names this pearl: not `th-ab12cd` inside `th-ab12cdef`.
 fn mentions(text: &str, id: &str) -> bool {
     text.match_indices(id)
@@ -437,7 +462,7 @@ fn owners(pearls: &PearlStore, open: &[Pearl], roster: &Roster, agents: &[MailAg
     let live: HashSet<&str> = roster.agents.iter().filter(|a| !a.is_closed).map(|a| a.name.as_str()).collect();
     let by_session: HashMap<&str, &str> = roster.agents.iter().filter_map(|a| Some((a.session.as_deref()?, a.name.as_str()))).collect();
     let mut recent: Vec<&Pearl> = open.iter().filter(|p| p.status == PearlStatus::InProgress).collect();
-    recent.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
+    recent.sort_by_key(|p| Reverse(p.updated_at));
     let checkpointed: HashSet<&str> = recent.iter().take(CHECKPOINTS_READ).map(|p| p.id.as_str()).collect();
 
     let mut out = HashMap::new();
@@ -512,6 +537,7 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
                 helpers: Vec::new(),
                 waits_for: Vec::new(),
                 ago: ago(t.created_at, now),
+                active_at: t.created_at.timestamp(),
                 done: handed.iter().filter(|h| h.result.is_some()).count(),
                 total: handed.len(),
             };
@@ -546,6 +572,7 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
                     helpers: Vec::new(),
                     waits_for: Vec::new(),
                     ago: ago(h.result.as_ref().map_or(h.task.created_at, |r| r.created_at), now),
+                    active_at: h.result.as_ref().map_or(h.task.created_at, |r| r.created_at).timestamp(),
                     done: 0,
                     total: 0,
                 });
@@ -554,7 +581,7 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
     }
 
     let mut open = pearls.list(&PearlQuery::new().with_status(PearlStatus::InProgress).with_limit(0))?;
-    open.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
+    open.sort_by_key(|p| Reverse(p.updated_at));
     open.extend(pearls.list(&PearlQuery::new().with_status(PearlStatus::Open).with_limit(0))?);
     let blocked: HashSet<String> = pearls.blocked()?.into_iter().map(|p| p.id).collect();
     let owners = owners(pearls, &open, roster, &agents, &tasks)?;
@@ -593,6 +620,7 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
                 helpers: pearls.seat_agents(&p.id)?.into_iter().map(|(_, _, agent)| agent).collect(),
                 waits_for: Vec::new(),
                 ago: ago(p.closed_at.filter(|_| is_done).unwrap_or(p.updated_at), now),
+                active_at: tasks.iter().map(|t| t.updated_at).fold(p.updated_at, Ord::max).timestamp(),
                 done: team.map_or(0, |t| t.2) + tasks.iter().filter(|t| t.status == PearlStatus::Closed).count(),
                 total: team.map_or(0, |t| t.3) + tasks.len(),
                 id: p.id,
@@ -627,6 +655,7 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
             led_on: None,
             helpers: Vec::new(),
             ago: ago(p.closed_at.unwrap_or(p.updated_at), now),
+            active_at: p.updated_at.timestamp(),
             done: 0,
             total: 0,
             id: p.id,
@@ -637,9 +666,12 @@ pub fn collect(pearls: &PearlStore, mail: Option<&MailStore>, roster: &Roster, a
             c.lane = Lane::NeedsYou;
         }
     }
-    // Projects somebody is on come before those that lie still.
-    let lies_still = |c: &Card| c.kind == Kind::Project && !c.who.as_ref().is_some_and(|w| w.is_live);
-    cards.sort_by_key(|c| (Lane::ALL.iter().position(|l| *l == c.lane), lies_still(c)));
+    let spoke = crews_last_spoke(&cards, &live, now);
+    for c in cards.iter_mut().filter(|c| c.kind == Kind::Project) {
+        c.active_at = c.active_at.max(spoke.get(&c.id).copied().unwrap_or(0));
+    }
+    let recent_project = |c: &Card| Reverse(if c.kind == Kind::Project { c.active_at } else { 0 });
+    cards.sort_by_key(|c| (Lane::ALL.iter().position(|l| *l == c.lane), recent_project(c)));
     Ok(Board {
         project: pearls
             .project_root()
@@ -1266,6 +1298,24 @@ mod tests {
         assert_eq!((card(&b, &project).done, card(&b, &project).total), (1, 2));
         assert_eq!(card(&b, &tasks[1]).leader.as_deref(), Some("lead"), "its tasks can reach the lead");
 
+        // The most recent first: work on a task counts, and so does its crew.
+        let order = |b: &Board| b.cards.iter().filter(|c| c.kind == Kind::Project).map(|c| c.id.clone()).collect::<Vec<_>>();
+        let mut quiet = roster(false);
+        for a in &mut quiet.agents {
+            a.idle_secs = 7_200;
+        }
+        let later = Utc::now() + Duration::hours(1);
+        let at = |r: &Roster| collect(&pearls, Some(&mail), r, &HashSet::new(), later).unwrap();
+        let old = at(&quiet);
+        assert!(card(&old, &project).active_at >= card(&old, &tasks[0]).active_at);
+        let speaks = at(&roster(true));
+        assert_eq!(order(&speaks), [project.clone(), still.clone()]);
+        assert_eq!(
+            card(&speaks, &project).active_at,
+            later.timestamp() / 600 * 600,
+            "its lead said something just now"
+        );
+
         // A question from the lead brings the project up, unless it went on working.
         mail.set_status("lead", AgentStatus::Waiting, Some("Redis or memory?")).unwrap();
         assert_eq!(lane(&get(true), &project), Lane::Projects);
@@ -1349,6 +1399,7 @@ mod tests {
             helpers: Vec::new(),
             waits_for: vec![],
             ago: String::new(),
+            active_at: 0,
             done: 0,
             total: 0,
         };

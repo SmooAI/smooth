@@ -278,4 +278,15 @@ final class FlowStoreIntegrationTests: XCTestCase {
         XCTAssertEqual(decoded.home, "/home/x")
         XCTAssertNil(try JSONDecoder().decode(DaemonInfo.self, from: Data(#"{"version":"1"}"#.utf8)).home)
     }
+
+    func testTheMostRecentProjectIsOnTopAndBusyOnesHoldStill() {
+        func s(_ id: String, _ project: String, _ at: String, kind: String = "claude") -> Session {
+            Session(id: id, kind: kind, project: project, updatedAt: at)
+        }
+        let groups = FlowStore.recentFirst(FlowStore.grouped([
+            s("1", "old", "2026-12-25T09:00:00Z"), s("sh", "x", "2026-12-25T23:00:00Z", kind: "shell"),
+            s("2", "a", "2026-12-25T20:11:00Z"), s("3", "b", "2026-12-25T20:19:00Z"), s("4", "a", "2026-12-20T00:00:00Z"),
+        ]))
+        XCTAssertEqual(groups.map(\.project), ["a", "b", "old", "shells"])
+    }
 }

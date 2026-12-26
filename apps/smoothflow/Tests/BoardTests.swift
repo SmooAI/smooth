@@ -52,6 +52,20 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(b.home(of: "ivy"), .agent("ivy"))
     }
 
+    func testTheMostRecentProjectComesFirstWhicheverRepoItIsIn() {
+        func at(_ id: String, _ time: Int?, lane: String = "projects", who: Agent? = nil) -> Board.Card {
+            var c = card(id, kind: "project", lane: lane, who: who)
+            c.activeAt = time
+            return c
+        }
+        let ada = agent("ada")
+        let b = Board(agents: [ada], repos: [
+            .init(root: "/a", project: "a", cards: [at("old", 10, who: ada), at("new", 30), at("done", 99, lane: "done")]),
+            .init(root: "/b", project: "b", cards: [at("mid", 20)]),
+        ])
+        XCTAssertEqual(b.projects.map(\.card.id), ["new", "mid", "old", "done"])
+    }
+
     func testProjectsNobodyIsOnStayOutOfTheWay() {
         func names(_ cards: [Board.Card], _ agents: [Agent], opened: BoardPlace? = nil) -> [String] {
             Project.worthListing(Board(agents: agents, repos: [.init(root: "/r", project: "r", cards: cards)]).projects, opened: opened).map(\.card.id)

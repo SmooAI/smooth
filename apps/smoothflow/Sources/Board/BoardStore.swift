@@ -8,6 +8,8 @@ final class BoardStore: ObservableObject {
     /// Why there is no board, in words for a person.
     @Published private(set) var problem: String?
     let stories = Stories()
+    /// The pearl the Pearls page should show next.
+    @Published var asked: PearlsPage.Opened?
 
     /// The daemon to ask, or nil while there is none.
     var address: () -> DaemonAddress.Endpoint? = { nil }

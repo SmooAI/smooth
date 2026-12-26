@@ -23,6 +23,8 @@ export interface Card {
     /** The agents a project's leader has started, with or without a task right now. */
     helpers: string[];
     waits_for: string[];
+    /** When something last happened here, in Unix seconds. */
+    active_at?: number;
     ago: string;
     done: number;
     total: number;
@@ -172,11 +174,11 @@ export function crew(repo: Repo, card: Card, agents: Who[]): Who[] {
     return all.filter((w, i) => all.findIndex((x) => x.name === w.name) === i);
 }
 
-/** Projects somebody is on first. `th` already sorted each repo's own. */
+/** The most recent first, finished ones last. */
 export function projects(o: Overview): Project[] {
     const all = o.repos.flatMap((repo) => repo.cards.filter((c) => c.title && isProject(c)).map((card) => ({ repo, card, crew: crew(repo, card, o.agents) })));
-    const rank = (p: Project) => (isDone(p.card) ? 2 : p.crew.length ? 0 : 1);
-    return all.sort((a, b) => rank(a) - rank(b));
+    const recent = (p: Project) => p.card.active_at ?? 0;
+    return all.sort((a, b) => Number(isDone(a.card)) - Number(isDone(b.card)) || recent(b) - recent(a) || Number(!a.crew.length) - Number(!b.crew.length));
 }
 
 /** Finished projects stay for a week, so their result can be read. */

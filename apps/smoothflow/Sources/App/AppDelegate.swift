@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Before any surface or view asks for a font (th-bcd819).
         TerminalFont.registerBundled()
+        app.search = { [weak self] in self?.showCommandPalette() }
         app.keymap.onChange = { [weak self] in self?.rebuildMenu() }
         // An app chord that reaches a terminal surface is the app's, never
         // Ghostty's (SMOODEV-4111): ⌘⇧↑/↓ split, they do not jump to a prompt.
@@ -347,7 +348,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             case let .action(action): self?.run(action)
             case let .session(id): self?.app.focus(id)
             case let .board(place): self?.app.open(place)
+            case let .pearl(pearl): self?.app.open(pearl)
             }
+        }
+        guard let model = palette.model else { return }
+        Task { [board = app.board] in
+            guard case let .success(data) = await board.graph() else { return }
+            model.pearls = await Task.detached { PearlFinder(data) }.value
         }
     }
 

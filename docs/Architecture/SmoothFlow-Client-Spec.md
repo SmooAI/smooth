@@ -77,7 +77,7 @@ Normative words: **must**, **should**, **may**.
 ```
 
 - **Fleet sidebar.**
-    - Sessions are grouped by project, in first-seen order, with plain shells last under "shells".
+    - Sessions are grouped by project, the project with the most recent `updated_at` first (compared to ten minutes, ties in first-seen order), with plain shells last under "shells".
     - Each row shows a state dot, title, state word and unread badge. Needs-you rows are tinted amber.
     - The footer shows the connection and the counts: working, need you, done, idle.
     - Clicking a row shows its session. **Middle-clicking a row closes that
@@ -224,7 +224,7 @@ Windows Terminal. The fleet-action family (`⌘⌥` on the Mac) is **Ctrl+Alt**.
 | Terminal / Diff / PR / Activity   | ⌘⌥1–4                 | Ctrl+Alt+1–4                                                  |
 | Toggle Sidebar / Pearl Rail       | ⌃⌘S / ⌃⌘P             | Ctrl+Shift+Alt+S / Ctrl+Shift+Alt+P                           |
 | Settings                          | ⌘,                    | Ctrl+,                                                        |
-| Command Palette                   | ⌘⇧P                   | Ctrl+Shift+P                                                  |
+| Search (command palette)          | ⌘⇧P                   | Ctrl+Shift+P                                                  |
 | Find / Next / Previous            | ⌘F / ⌘G / ⌘⇧G         | Ctrl+Shift+F / Ctrl+Shift+G / Ctrl+Shift+Alt+G                |
 
 Every action is also reachable from the menus (desktop) or an explicit control

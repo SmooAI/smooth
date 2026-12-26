@@ -66,8 +66,19 @@ final class FlowStore: ObservableObject {
         return NSHomeDirectory()
     }
 
-    /// Sidebar groups, by project (in first-seen order), plain shells last.
-    var grouped: [(project: String, sessions: [Session])] { Self.grouped(ordered) }
+    /// Sidebar groups, by project (the most recent first), plain shells last.
+    var grouped: [(project: String, sessions: [Session])] { Self.recentFirst(Self.grouped(ordered)) }
+
+    /// To ten minutes ("2026-12-25T20:1"): two busy projects would keep trading places.
+    nonisolated static func recentFirst(_ groups: [(project: String, sessions: [Session])]) -> [(project: String, sessions: [Session])] {
+        let all = groups.enumerated().map { i, g in
+            (i: i, group: g, isShells: g.sessions.allSatisfy { $0.kind == "shell" }, recent: String((g.sessions.map(\.updatedAt).max() ?? "").prefix(15)))
+        }
+        return all.sorted { a, b in
+            if a.isShells != b.isShells { return b.isShells }
+            return a.recent == b.recent ? a.i < b.i : a.recent > b.recent
+        }.map(\.group)
+    }
 
     /// Client Spec §4, pure (the conformance vectors call it). Shells go last,
     /// so one never splits the project groups (th-a14327).

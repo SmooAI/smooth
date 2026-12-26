@@ -167,6 +167,7 @@ struct NewWorkSheet: View {
                     Text(health.reason ?? "\(h.displayName) needs setup on your Mac")
                         .font(FlowTheme.TextStyle.caption.weight(.medium))
                         .foregroundStyle(FlowTheme.amber)
+                        .lineLimit(3)
                     if let fix = health.fix {
                         Text("On your Mac: \(fix)")
                             .font(FlowTheme.mono)

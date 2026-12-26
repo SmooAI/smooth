@@ -24,6 +24,8 @@ struct Board: Decodable, Equatable, Sendable {
         var helpers: [String]
         var waitsFor: [String] = []
         var ago = ""
+        /// When something last happened here, in Unix seconds. An older `th` doesn't say.
+        var activeAt: Int?
         /// Of its tasks.
         var done = 0
         var total = 0
@@ -45,14 +47,14 @@ struct Board: Decodable, Equatable, Sendable {
         return try d.decode(Board.self, from: data)
     }
 
-    /// Projects somebody is on first, finished ones last. `th` already sorted
-    /// each repo's own.
+    /// The most recent first, finished ones last. When `th` doesn't say how
+    /// recent, those somebody is on come first.
     var projects: [Project] {
         let all = repos.flatMap { repo in
             repo.cards.filter { $0.kind == "project" && !$0.title.isEmpty }.map { Project(root: repo.root, repo: repo.project, card: $0, crew: crew(repo, $0)) }
         }
-        let rank = { (p: Project) in p.card.isDone ? 2 : p.crew.isEmpty ? 1 : 0 }
-        return all.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+        let rank = { (i: Int, p: Project) in (p.card.isDone ? 1 : 0, -(p.card.activeAt ?? 0), p.crew.isEmpty ? 1 : 0, i) }
+        return all.enumerated().sorted { rank($0.offset, $0.element) < rank($1.offset, $1.element) }.map(\.element)
     }
 
     /// Everyone running on a project, the leader first.
