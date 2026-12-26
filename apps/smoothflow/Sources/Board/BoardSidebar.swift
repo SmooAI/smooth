@@ -34,6 +34,20 @@ struct BoardSidebar: View {
                 }
             }
 
+            row(id: "search", isOn: false) { app.search() } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(Theme.TextStyle.caption)
+                    .frame(width: 14)
+                    .foregroundStyle(Color(Theme.muted))
+                Text("Search")
+                    .font(Theme.TextStyle.body.weight(.medium))
+                    .foregroundStyle(Color(Theme.ink))
+                Spacer(minLength: Theme.Space.xs)
+                if let chord = app.keymap.chord(for: .commandPalette) {
+                    Text(chord.display).font(Theme.TextStyle.micro).foregroundStyle(Color(Theme.faint))
+                }
+            }
+
             row(id: "pearls", isOn: app.shown == .pearls) { app.showBoard(.pearls) } label: {
                 Image(systemName: "circle.hexagongrid")
                     .font(Theme.TextStyle.caption)

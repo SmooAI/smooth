@@ -267,9 +267,14 @@ public struct FlowListSection: Equatable, Sendable, Identifiable {
         if !pinned.isEmpty {
             out.append(FlowListSection(kind: .needsYou, name: needsYouName, sessions: pinned, needsYou: pinned.count))
         }
-        for group in FlowClientRules.grouped(visible.filter { $0.bucket != .needsYou }) {
-            // `grouped` never puts a shell in a project group, so an all-shell group is "shells".
-            let isShells = group.sessions.allSatisfy { $0.kind == "shell" }
+        // `grouped` never puts a shell in a project group, so an all-shell group is "shells".
+        let groups = FlowClientRules.grouped(visible.filter { $0.bucket != .needsYou }).map { (project: $0.project, sessions: $0.sessions, isShells: $0.sessions.allSatisfy { $0.kind == "shell" }) }
+        // The most recent project first, to ten minutes: two busy ones would keep trading places.
+        let recent = { (all: [FlowSession]) in Int((all.compactMap(\.updatedAt).max()?.timeIntervalSince1970 ?? 0) / 600) }
+        let order = groups.enumerated().map { (i: $0.offset, group: $0.element, recent: recent($0.element.sessions)) }
+            .sorted { ($0.group.isShells ? 1 : 0, -$0.recent, $0.i) < ($1.group.isShells ? 1 : 0, -$1.recent, $1.i) }
+        for (_, group, _) in order {
+            let isShells = group.isShells
             let waiting = pinned.filter { s in
                 isShells ? s.kind == "shell" : (s.kind != "shell" && FlowClientRules.projectName(s) == group.project)
             }.count

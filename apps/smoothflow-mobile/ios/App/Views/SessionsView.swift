@@ -7,6 +7,7 @@ enum HomeRoute: Hashable {
     case agent(name: String)
     case pearl(LoosePearl)
     case pearls
+    case search
 }
 
 /// Home: what needs you first (each answerable in place), then projects, then sessions.
@@ -430,7 +431,18 @@ struct SessionsView: View {
             .accessibilityLabel("Start something new")
             .accessibilityIdentifier("home.new")
 
-            Spacer()
+            NavigationLink(value: HomeRoute.search) {
+                Label("Search", systemImage: "magnifyingglass")
+                    .font(FlowTheme.TextStyle.callout)
+                    .foregroundStyle(FlowTheme.muted)
+                    .padding(.horizontal, FlowTheme.Space.lg)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .background(FlowTheme.surface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(FlowTheme.border, lineWidth: 1))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("home.search")
 
             if let onBigSmooth {
                 BigSmoothDot(action: onBigSmooth)

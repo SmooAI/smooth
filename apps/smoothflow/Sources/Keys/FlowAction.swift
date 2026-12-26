@@ -213,7 +213,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         case .toggleSidebar: return "Toggle Sidebar"
         case .togglePearlRail: return "Toggle Pearl Rail"
         case .settings: return "Settings…"
-        case .commandPalette: return "Command Palette…"
+        case .commandPalette: return "Search…"
         case .find: return "Find…"
         case .findNext: return "Find Next"
         case .findPrevious: return "Find Previous"

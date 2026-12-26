@@ -35,6 +35,11 @@ struct PearlsPage: View {
             }
         }
         .task { await load() }
+        .onChange(of: store.asked, initial: true) { _, asked in
+            guard let asked else { return }
+            opened = asked
+            store.asked = nil
+        }
         .sheet(item: $opened) { PearlSheet(opened: $0, store: store, actions: actions) { opened = nil } }
     }
 

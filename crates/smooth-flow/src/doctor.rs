@@ -508,7 +508,7 @@ fn claude_hooks(m: &Machine) -> Check {
         );
     }
     // The user-scope install is fine; a project-scoped pin can still shadow
-    // it for every session started in that checkout.
+    // it for every session started in that checkout. Those still work.
     let stale = stale_project_pins(&m.home);
     if let Some(first) = stale.first() {
         let list = stale
@@ -518,7 +518,7 @@ fn claude_hooks(m: &Machine) -> Check {
             .join(", ");
         return check(
             "hooks",
-            Level::Fail,
+            Level::Warn,
             format!(
                 "smooth-agent {} is installed for the user, but {} project-scoped pin{} older: {list}. Sessions started there load the old copy",
                 first.user_version,
@@ -1465,7 +1465,7 @@ mod tests {
             "older, existing pins only; the current one and the deleted worktree are skipped"
         );
         let c = claude_hooks(&m);
-        assert_eq!(c.level, Level::Fail);
+        assert_eq!(c.level, Level::Warn);
         assert!(c.detail.contains("2 project-scoped pins are older"), "{c:?}");
         assert!(c.detail.contains("0.31.1") && c.detail.contains("0.41.4"));
         assert_eq!(

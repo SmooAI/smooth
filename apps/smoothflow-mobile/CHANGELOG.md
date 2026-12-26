@@ -1,5 +1,11 @@
 # SmoothFlow for iPhone
 
+## 0.14.0
+
+- Search everything from the bottom of Home: projects, agents, sessions and all your pearls.
+- Projects are listed with the most recent first. The Mac needs the newest SmoothFlow for this.
+- A warning about an agent's setup is short, and older plugin copies in a few projects no longer count as one.
+
 ## 0.13.0
 
 - Task shows the steps an agent keeps for itself, and Docs the Markdown files it writes. The Mac needs the newest SmoothFlow for this.

@@ -73,6 +73,8 @@ struct RootView: View {
                     AgentView(board: client.board, agentName: name, client: client, onBigSmooth: openBigSmooth)
                 case let .pearl(pearl):
                     ProjectView(board: client.board, root: pearl.root, projectId: pearl.id, loose: pearl, onBigSmooth: openBigSmooth)
+                case .search:
+                    SearchView(client: client)
                 case .pearls:
                     PearlsView(board: client.board) { path.append($0) }
                 }

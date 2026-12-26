@@ -19,6 +19,10 @@ Mac's own Tailscale address. There is no account and no server in between.
   itself after a drop. `FlowClient` opens the encrypted channel on each connect.
 - `MacFinder` looks for Macs: Bonjour on the same network, and a UDP packet over the
   tailnet. It accepts only `.ts.net` names that resolve inside the tailnet.
+- Search, at the bottom of Home, looks through projects, agents, sessions and every
+  pearl at once (`SearchView`; the pearl rules are `PearlFinder`, shared with the
+  Mac app). Projects are listed the most recent first, by the `active_at` that
+  `th board` gives each: its last change, its tasks' or its agents' last word.
 - Projects and their agents come over the same socket: `flow.board` asks the Mac what
   its `/api/board` would answer (`BoardStore`).
 - An agent's Task and Docs need nothing from the agent. `th board show <agent>`

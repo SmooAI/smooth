@@ -48,6 +48,22 @@ final class BoardStoreTests: XCTestCase {
         XCTAssertEqual(start.1, .object(["root": .string("/r"), "id": .string("x"), "said": .string("go"), "on": .string("claude")]))
     }
 
+    func testASearchFindsProjectsAgentsAndPearls() throws {
+        let board = try Board.decode(Data(Self.overview.utf8))
+        func hits(_ q: String) -> [String] {
+            let h = SearchHits.of(PearlFinder.words(q), board: board, sessions: [], home: "/h")
+            return h.projects.map(\.card.id) + h.agents.map(\.name)
+        }
+        XCTAssertEqual(hits("LOGIN fast"), ["p"], "words in any order")
+        XCTAssertEqual(hits("bob"), ["p", "bob"], "a project is found by who is on it")
+        XCTAssertEqual(hits("smoodev-1"), ["p"])
+        XCTAssertEqual(hits(""), ["p", "bob"], "everything, before anything is typed")
+        XCTAssertTrue(SearchHits.of(["zzz"], board: board, sessions: [], home: "/h").isEmpty)
+        let pearl = { Pearl(id: $0, project: "r", title: "T", status: .closed, priority: 2, kind: "task", parent: nil, created: "", updated: "") }
+        XCTAssertEqual(HomeRoute.of(pearl: pearl("p"), root: "/r", on: board), .project(root: "/r", id: "p"))
+        XCTAssertEqual(HomeRoute.of(pearl: pearl("x"), root: "/r", on: nil), .pearl(.init(root: "/r", id: "x", title: "T", isFinished: true)))
+    }
+
     func testARefusalIsToldAndALostConnectionKeepsWhatWasKnown() async throws {
         var fails: Error?
         let store = BoardStore { _, _ in

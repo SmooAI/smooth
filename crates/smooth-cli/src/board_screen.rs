@@ -1104,6 +1104,7 @@ mod tests {
             helpers: Vec::new(),
             waits_for: vec![],
             ago: "5m".into(),
+            active_at: 0,
             done: 0,
             total: 0,
         }

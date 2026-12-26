@@ -63,13 +63,8 @@ struct PearlsView: View {
     }
 
     private func show(_ id: String, in space: Space) {
-        switch board.board?.place(ofPearl: id) {
-        case let .project(root, id): return open(.project(root: root, id: id))
-        case let .agent(name): return open(.agent(name: name))
-        case nil: break
-        }
         guard let i = space.layout.indexById[id] else { return }
         let pearl = space.layout.pearls[i].pearl
-        open(.pearl(LoosePearl(root: space.roots[pearl.project] ?? "", id: id, title: pearl.title, isFinished: pearl.status == .closed)))
+        open(.of(pearl: pearl, root: space.roots[pearl.project] ?? "", on: board.board))
     }
 }

@@ -401,6 +401,26 @@ final class SmoothFlowUITests: XCTestCase {
         _ = waitFor("sessions.list")
     }
 
+    /// One field finds an agent, a project and a pearl, and opens each.
+    func testSearchFindsEverything() throws {
+        waitFor("home.search").tap()
+        let field = waitFor("search.field")
+        _ = waitFor("search.project.th-login1", timeout: 5)
+        shoot("search-start")
+        field.typeText("quieter")
+        let pearl = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'search.pearl.'")).firstMatch
+        XCTAssertTrue(pearl.waitForExistence(timeout: 10), "the pearl isn't found")
+        XCTAssertFalse(element("search.project.th-login1").exists)
+        shoot("search-pearl")
+        pearl.tap()
+        _ = waitFor("project.composer.field")
+        app.navigationBars.buttons.firstMatch.tap()
+        waitFor("search.clear").tap()
+        waitFor("search.field").typeText("ivy")
+        waitFor("search.agent.ivy", timeout: 5).tap()
+        _ = waitFor("agent.composer.field")
+    }
+
     private func shoot(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name

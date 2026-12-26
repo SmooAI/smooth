@@ -31,6 +31,9 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     let permissions = Permissions()
     private(set) lazy var client = FlowClient(store: store)
 
+    /// Opens the search over everything; the menus own it.
+    var search: () -> Void = {}
+
     @Published private(set) var handoffs: [String: Handoff] = [:]
     /// Every harness incl. hidden (Settings ▸ Harnesses); the pickers read
     /// `store.harnesses` (visible only) instead.
@@ -357,6 +360,13 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     func open(_ place: BoardPlace) {
         if case let .agent(name) = place { return open(agent: name) }
         mainWindow.center.open(place, only: nil)
+    }
+
+    /// A pearl that was searched for: where it is worked on, else its own sheet.
+    func open(_ pearl: PearlsPage.Opened) {
+        if let place = board.board?.place(ofPearl: pearl.id) { return open(place) }
+        board.asked = pearl
+        showBoard(.pearls)
     }
 
     /// One agent, with the whole tab to itself.
