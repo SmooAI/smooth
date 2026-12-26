@@ -68,9 +68,14 @@ final class MacFinder {
     func ask(_ mac: NearbyMac) {
         guard let url = macs[mac.id] else { return }
         asking?.cancel()
+        // The same for the whole question, so the Mac knows us when we come back.
+        let ticket = UUID().uuidString
         asking = Task {
+            // The person may switch apps to reach the Mac's screen. iOS gives us about half a minute then.
+            let time = UIApplication.shared.beginBackgroundTask()
+            defer { UIApplication.shared.endBackgroundTask(time) }
             do {
-                let link = try await knock(url) { self.state = .confirming(mac: mac, code: $0) }
+                let link = try await askUntilAnswered(url, ticket) { self.state = .confirming(mac: mac, code: $0) }
                 guard !Task.isCancelled else { return }
                 stop()
                 onLink(link)
@@ -89,9 +94,30 @@ final class MacFinder {
         }
     }
 
-    private struct Refusal: Error { var message: String }
+    struct Refusal: Error { var message: String }
 
-    private func knock(_ url: URL, number show: @escaping (String) -> Void) async throws -> PairingLink {
+    /// Once the Mac has shown the number, a lost connection only means this app was
+    /// paused: ask again with the same ticket.
+    private func askUntilAnswered(_ url: URL, _ ticket: String, number show: @escaping (String) -> Void) async throws -> PairingLink {
+        let giveUp = ContinuousClock.now + Self.patience
+        var shown = false
+        while true {
+            do {
+                return try await knock(url, ticket) { shown = true; show($0) }
+            } catch let error where Self.isWorthAskingAgain(error, shown: shown) && !Task.isCancelled && ContinuousClock.now < giveUp {
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// The Mac's own limit (`KNOCK_TTL`).
+    nonisolated private static let patience: Duration = .seconds(300)
+
+    nonisolated static func isWorthAskingAgain(_ error: Error, shown: Bool) -> Bool {
+        shown && !(error is Refusal) && !(error is CancellationError) && !(error is DecodingError)
+    }
+
+    private func knock(_ url: URL, _ ticket: String, number show: @escaping (String) -> Void) async throws -> PairingLink {
         guard let host = url.host(), await Self.isOnTailnet(host) else {
             throw Refusal(message: "Turn on Tailscale on this phone, then try again.")
         }
@@ -102,7 +128,7 @@ final class MacFinder {
         task.resume()
         defer { task.cancel(with: .normalClosure, reason: nil) }
         return try await withTaskCancellationHandler {
-            let ask = ["channel": "flow", "type": "flow.knock", "label": UIDevice.current.name, "platform": "ios"]
+            let ask = ["channel": "flow", "type": "flow.knock", "label": UIDevice.current.name, "platform": "ios", "ticket": ticket]
             try await task.send(.string(String(decoding: JSONEncoder().encode(ask), as: UTF8.self)))
             while true {
                 guard case let .string(text) = try await task.receive() else { continue }

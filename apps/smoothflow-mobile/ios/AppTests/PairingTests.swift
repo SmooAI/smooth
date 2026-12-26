@@ -43,11 +43,78 @@ final class PairingTests: XCTestCase {
         await backing.clear()
         await backing.write("probe")
         let fresh = KeychainPairingBacking(service: "ai.smoo.smoothflow.pairings.tests")
-        guard let back = await fresh.read() else { throw XCTSkip("Keychain unavailable to this (unsigned) test host") }
+        guard let back = try? await fresh.read() else { throw XCTSkip("Keychain unavailable to this (unsigned) test host") }
         XCTAssertEqual(back, "probe")
         await backing.clear()
-        let cleared = await KeychainPairingBacking(service: "ai.smoo.smoothflow.pairings.tests").read()
+        let cleared = try await KeychainPairingBacking(service: "ai.smoo.smoothflow.pairings.tests").read()
         XCTAssertNil(cleared)
+    }
+
+    private actor LockedBacking: PairingBacking {
+        struct Locked: Error {}
+        var saved: String?
+        var locked = true
+        init(_ saved: String?) { self.saved = saved }
+        func unlock() { locked = false }
+        func read() throws -> String? {
+            if locked { throw Locked() }
+            return saved
+        }
+        func write(_ json: String) { saved = json }
+        func clear() { saved = nil }
+    }
+
+    private func paired(address: URL? = URL(string: "https://studio.tail1.ts.net:8447")) -> FlowPairing {
+        var p = FlowPairing(daemonDevice: "daemon-a", daemonLabel: "studio", key: Data(repeating: 1, count: 32), phonePublicKey: Data())
+        p.address = address
+        p.phoneDevice = "phone-old"
+        return p
+    }
+
+    private func client(_ backing: PairingBacking) -> (FlowClient, FlowEnvironment) {
+        let name = "ai.smoo.smoothflow.tests.\(UUID().uuidString)"
+        let env = FlowEnvironment(store: FlowSettingsStore(defaults: UserDefaults(suiteName: name)!))
+        env.settings.useMock = false
+        return (FlowClient(env: env, pairingStore: PairingStore(backing: backing)), env)
+    }
+
+    private func settle(_ done: () -> Bool) async {
+        for _ in 0 ..< 200 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    func testAPhoneThatLostItsSettingsGoesBackToItsMac() async throws {
+        let json = try String(decoding: JSONEncoder().encode([paired()]), as: UTF8.self)
+        let backing = MemoryPairingBacking()
+        await backing.write(json)
+        let (client, env) = client(backing)
+        client.reconnect()
+        await settle { env.settings.tailnetMac != nil }
+        XCTAssertEqual(env.settings.tailnetMac, TailnetMac(device: "daemon-a", address: paired().address!))
+        XCTAssertEqual(env.settings.deviceId, "phone-old", "the Mac knows it by that name")
+    }
+
+    func testALockedPhoneDoesNotForgetItsMac() async throws {
+        let json = try String(decoding: JSONEncoder().encode([paired()]), as: UTF8.self)
+        let backing = LockedBacking(json)
+        let (client, env) = client(backing)
+        client.reconnect()
+        await settle { client.store.connection == .offline(FlowClient.locked) }
+        XCTAssertEqual(client.store.connection, .offline(FlowClient.locked))
+        await backing.unlock()
+        client.reconnect()
+        await settle { env.settings.tailnetMac != nil }
+        XCTAssertEqual(env.settings.tailnetMac?.device, "daemon-a")
+    }
+
+    func testAPairingFromBeforeStillReadsAndAsksForTheCode() async throws {
+        let old = try JSONEncoder().encode([paired(address: nil)])
+        let backing = MemoryPairingBacking()
+        await backing.write(String(decoding: old, as: UTF8.self))
+        let (client, env) = client(backing)
+        client.reconnect()
+        await settle { if case .offline = client.store.connection { true } else { false } }
+        XCTAssertEqual(client.store.connection, .offline("Scan the code on your Mac: Settings, Phones."))
+        XCTAssertNil(env.settings.tailnetMac)
     }
 
     func testDeepLinkRecognisesPairingLinks() {

@@ -81,7 +81,7 @@ final class FlowClient {
             }
             url = mock
         } else {
-            store.connection = .offline("Scan the code on your Mac: Settings, Phones.")
+            pump = Task { [weak self] in await self?.findPairedMac() }
             return
         }
         let socket = MacSocket(url: url)
@@ -95,6 +95,22 @@ final class FlowClient {
                 await handle(event)
             }
         }
+    }
+
+    static let locked = "Unlock this phone, then try again."
+
+    /// The settings name no Mac. If this phone is paired with one all the same, go back to it.
+    private func findPairedMac() async {
+        let known = await pairingStore.read()
+        guard !Task.isCancelled else { return }
+        pairings = known ?? []
+        guard let last = pairings.last(where: { $0.address != nil }), let address = last.address else {
+            store.connection = .offline(known == nil ? Self.locked : "Scan the code on your Mac: Settings, Phones.")
+            return
+        }
+        // The Mac knows this phone by the name it had when they paired.
+        if let name = last.phoneDevice { env.settings.deviceId = name }
+        useTailnet(TailnetMac(device: last.daemonDevice, address: address))
     }
 
     private func teardown() {
@@ -145,6 +161,8 @@ final class FlowClient {
                 } else if await openChannel(for: tailnet.device) {
                     store.connection = .connected
                     send(.hello)
+                } else if await pairingStore.read() == nil {
+                    store.connection = .offline(Self.locked)
                 } else {
                     forgetTailnetMac("This phone isn't paired with that Mac any more. Scan its code again.")
                 }
@@ -408,7 +426,12 @@ final class FlowClient {
     @discardableResult
     private func openChannel(for device: String?) async -> Bool {
         e2e = nil
-        guard let device, let pairing = await pairingStore.pairing(for: device) else { return false }
+        guard let device, var pairing = await pairingStore.pairing(for: device) else { return false }
+        if let tailnet, pairing.address != tailnet.address || pairing.phoneDevice != env.settings.deviceId {
+            pairing.address = tailnet.address
+            pairing.phoneDevice = env.settings.deviceId
+            await pairingStore.upsert(pairing)
+        }
         var channel = FlowE2EChannel(pairing: pairing)
         let open = channel.openFrame()
         e2e = channel

@@ -15,6 +15,9 @@ Mac's own Tailscale address. There is no account and no server in between.
 - **Every frame is encrypted** with that key (`FlowCrypto.swift`, `flow_e2e.rs` on the
   Mac's side). The key is in the phone's Keychain and never leaves the device. The app
   sends nothing readable to a Mac's address, and the Mac turns readable frames away.
+- The Mac's address and the phone's own name are saved with the key as well. If the
+  app's settings are lost, `FlowClient.findPairedMac` goes back to that Mac. A Keychain
+  that can't be read yet (before the first unlock) never counts as "not paired".
 - `MacSocket` is the WebSocket (`/api/flow/phone?device=<phone>`). It dials again by
   itself after a drop. `FlowClient` opens the encrypted channel on each connect.
 - `MacFinder` looks for Macs: Bonjour on the same network, and a UDP packet over the

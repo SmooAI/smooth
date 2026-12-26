@@ -24,6 +24,15 @@ final class MacFinderTests: XCTestCase {
         XCTAssertFalse(isOn)
     }
 
+    func testALostConnectionIsAskedAgainOnceTheNumberWasShown() {
+        let lost = URLError(.networkConnectionLost)
+        XCTAssertTrue(MacFinder.isWorthAskingAgain(lost, shown: true))
+        XCTAssertTrue(MacFinder.isWorthAskingAgain(NSError(domain: NSPOSIXErrorDomain, code: 57), shown: true))
+        XCTAssertFalse(MacFinder.isWorthAskingAgain(lost, shown: false), "never reached the Mac")
+        XCTAssertFalse(MacFinder.isWorthAskingAgain(MacFinder.Refusal(message: "The Mac said no."), shown: true))
+        XCTAssertFalse(MacFinder.isWorthAskingAgain(CancellationError(), shown: true))
+    }
+
     /// Live: a daemon with `tailscale.phones` on, whose phones screen is held open and
     /// whose Allow is clicked by the script that sets SMOOTHFLOW_NEARBY to its name.
     func testFindsAMacAsksAndPairs() async throws {

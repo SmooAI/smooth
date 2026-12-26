@@ -1,5 +1,11 @@
 # SmoothFlow for iPhone
 
+## 0.14.1
+
+- You can switch to another app, such as screen sharing, to click Allow on the Mac. The question no longer goes away. The Mac needs the newest SmoothFlow to wait longer than half a minute.
+- The phone finds its way back to a paired Mac when its settings were lost, and no longer forgets the Mac while it is locked.
+- Connect says why there is no connection.
+
 ## 0.14.0
 
 - Search everything from the bottom of Home: projects, agents, sessions and all your pearls.

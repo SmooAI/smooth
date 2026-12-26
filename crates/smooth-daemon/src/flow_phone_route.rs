@@ -14,7 +14,8 @@
 //!
 //! A phone without a QR may ask instead: `flow.knock {label, platform}`, see
 //! `flow_nearby`. The answers are `flow.knock {number}`, then `flow.knock {url}`
-//! with the pairing link, or a `flow.error`, and the socket closes either way.
+//! with the pairing link, or a `flow.error`, and the socket closes either way. With
+//! a `ticket` in it, a phone whose connection dropped asks again and is remembered.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -108,11 +109,24 @@ struct Knocking {
     label: String,
     #[serde(default)]
     platform: String,
+    ticket: Option<String>,
+}
+
+/// How a waiting phone left: `true` when it said goodbye, `false` when it just went
+/// quiet, as iOS makes it when the person switches to another app.
+async fn left(socket: &mut WebSocket) -> bool {
+    loop {
+        match socket.recv().await {
+            Some(Ok(Message::Close(_))) => return true,
+            Some(Ok(_)) => {}
+            None | Some(Err(_)) => return false,
+        }
+    }
 }
 
 /// A phone asks to pair: show it the number, wait for the click, hand it the link.
 async fn knock(socket: &mut WebSocket, who: &Knocking, pairing: &PairingState, nearby: &Nearby) {
-    let (shown, mut answer) = match nearby.knock(&who.label, &who.platform) {
+    let (shown, mut answer) = match nearby.knock(&who.label, &who.platform, who.ticket.as_deref()) {
         Ok(asking) => asking,
         Err(why) => {
             let _ = socket.send(Message::Text(flow_e2e::error_frame("knock_closed", why).into())).await;
@@ -125,8 +139,12 @@ async fn knock(socket: &mut WebSocket, who: &Knocking, pairing: &PairingState, n
     }
     let decided = tokio::select! {
         d = answer.wait_for(|a| *a != Answer::Waiting) => d.map_or(Answer::Refused, |a| *a),
-        // Gone, or saying something it shouldn't: dropping `answer` takes the question off the screen.
-        _ = next_frame(socket) => return,
+        gone = left(socket) => {
+            if gone {
+                nearby.withdraw(&shown.id);
+            }
+            return;
+        }
         () = tokio::time::sleep(KNOCK_TTL) => Answer::Waiting,
     };
     let reply = match decided {
@@ -147,7 +165,7 @@ async fn phone_session(mut socket: WebSocket, device: String, pairing: Arc<Pairi
         return;
     }
     if let Err(refusal) = admit(&pairing, &device, &first) {
-        tracing::debug!(%device, "flow phone: turned away");
+        tracing::info!(%device, %refusal, "flow phone: turned away");
         let _ = socket.send(Message::Text(refusal.into())).await;
         let _ = socket.send(Message::Close(None)).await;
         return;
@@ -352,6 +370,28 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         panic!("still asking");
+    }
+
+    /// The person switches to another app to click Allow, and iOS cuts the connection.
+    #[tokio::test]
+    async fn a_phone_cut_off_while_asking_comes_back_for_the_answer() {
+        const KNOCK: &str = r#"{"channel":"flow","type":"flow.knock","label":"iPhone","platform":"ios","ticket":"3f6b1c9e-ticket-of-one-phone"}"#;
+        let st = Arc::new(state());
+        st.set_direct("https://studio.tail1234.ts.net".into());
+        let nearby = Arc::new(Nearby::new(st.clone()));
+        let base = serve_with(st.clone(), nearby.clone()).await;
+        nearby.look();
+        let mut p = dial(&base, PHONE_DEVICE).await;
+        say(&mut p, KNOCK).await;
+        let number = hear(&mut p).await.unwrap()["number"].clone();
+        drop(p);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let shown = nearby.look().unwrap();
+        assert!(nearby.answer(&shown.id, true));
+        let mut p = dial(&base, PHONE_DEVICE).await;
+        say(&mut p, KNOCK).await;
+        assert_eq!(hear(&mut p).await.unwrap()["number"], number);
+        assert!(hear(&mut p).await.unwrap()["url"].as_str().unwrap().starts_with("smoothflow://pair?"));
     }
 
     #[tokio::test]
