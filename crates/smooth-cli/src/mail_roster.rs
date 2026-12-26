@@ -324,7 +324,7 @@ fn entry(a: MailAgent, session: Option<String>, said: Session, dirs: &Dirs, now:
 }
 
 /// A plain sentence: no markdown marks, no line breaks, cut at a word.
-fn one_line(s: &str, max: usize) -> String {
+pub fn one_line(s: &str, max: usize) -> String {
     let flat = s
         .split_whitespace()
         .filter(|w| !w.chars().all(|c| "#*-`>|=".contains(c)))

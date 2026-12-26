@@ -256,6 +256,16 @@ pub const REGISTRY: &[SettingDef] = &[
         apply: Apply::RestartBigSmooth,
     },
     SettingDef {
+        key: "projects.dir",
+        kind: Kind::String,
+        default: None,
+        default_note: "unset: ~/dev",
+        env: "SMOOTH_PROJECTS_DIR",
+        description: "Where SmoothFlow makes new folders and clones repositories when you start something new",
+        component: "th",
+        apply: Apply::Immediate,
+    },
+    SettingDef {
         key: "relay.enabled",
         kind: Kind::Bool,
         default: Some("true"),

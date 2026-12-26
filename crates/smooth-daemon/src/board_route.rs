@@ -36,6 +36,8 @@ use tokio::sync::Mutex;
 const FRESH: Duration = Duration::from_millis(2500);
 const FOLDER_FRESH: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// For a clone. `th` gives up a little earlier and says why.
+const CLONE_TIMEOUT: Duration = Duration::from_secs(300);
 
 type Failure = (StatusCode, Json<Value>);
 
@@ -108,6 +110,10 @@ impl BoardState {
     }
 
     async fn run(&self, dir: Option<&str>, args: &[&str]) -> Result<Value, Failure> {
+        self.run_for(TIMEOUT, dir, args).await
+    }
+
+    async fn run_for(&self, limit: Duration, dir: Option<&str>, args: &[&str]) -> Result<Value, Failure> {
         let Some((bin, first)) = self.argv.as_deref().and_then(<[OsString]>::split_first) else {
             return Err(failure(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -130,11 +136,11 @@ impl BoardState {
         if let Some(dir) = dir {
             cmd.current_dir(Path::new(dir));
         }
-        let out = match tokio::time::timeout(TIMEOUT, cmd.output()).await {
+        let out = match tokio::time::timeout(limit, cmd.output()).await {
             Err(_) => {
                 return Err(failure(
                     StatusCode::GATEWAY_TIMEOUT,
-                    &format!("th board took over {}s; the machine may be swamped.", TIMEOUT.as_secs()),
+                    &format!("th board took over {}s; the machine may be swamped.", limit.as_secs()),
                 ))
             }
             Ok(Err(e)) => return Err(failure(StatusCode::BAD_GATEWAY, &format!("could not run th: {e}"))),
@@ -173,6 +179,7 @@ pub fn board_router(state: BoardState) -> Router {
         .route("/api/board/file", get(file))
         .route("/api/board/send", post(send))
         .route("/api/board/start", post(start))
+        .route("/api/board/begin", post(begin))
         .route("/api/board/create", post(create))
         .route("/api/board/rename", post(rename))
         .route("/api/board/resume", post(resume))
@@ -207,6 +214,7 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
             "teams" => teams(st, Query(read(with)?)).await,
             "send" => send(st, Json(read(with)?)).await,
             "start" => start(st, Json(read(with)?)).await,
+            "begin" => begin(st, Json(read(with)?)).await,
             "create" => create(st, Json(read(with)?)).await,
             "rename" => rename(st, Json(read(with)?)).await,
             "resume" => resume(st, Json(read(with)?)).await,
@@ -321,6 +329,49 @@ async fn start(State(st): State<BoardState>, Json(b): Json<StartBody>) -> Result
     args.extend(on.as_deref());
     args.extend(["--", &b.id, &b.said]);
     st.act(&b.root, &args).await
+}
+
+/// Something new, from what the person wrote. Where: a folder there is, one to
+/// make, or a repository to clone.
+#[derive(Deserialize)]
+struct BeginBody {
+    said: String,
+    #[serde(default)]
+    root: Option<String>,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    clone: Option<String>,
+    /// Who works on it: one agent, or a team. Left out: the usual one.
+    #[serde(default)]
+    on: Option<String>,
+    #[serde(default)]
+    team: Option<Value>,
+    #[serde(default)]
+    trust: bool,
+}
+
+async fn begin(State(st): State<BoardState>, Json(b): Json<BeginBody>) -> Result<Json<Value>, Failure> {
+    let flag = |name: &str, v: Option<String>| v.map(|v| format!("--{name}={v}"));
+    let limit = if b.clone.is_some() { CLONE_TIMEOUT } else { TIMEOUT };
+    let dir = match (&b.root, &b.folder, &b.clone) {
+        (Some(root), None, None) => Some(BoardState::folder(root)?),
+        (None, Some(_), None) | (None, None, Some(_)) => None,
+        _ => return Err(failure(StatusCode::BAD_REQUEST, "Choose one place to work in.")),
+    };
+    let flags = [
+        flag("folder", b.folder),
+        flag("clone", b.clone),
+        flag("on", b.on),
+        flag("team", b.team.map(|t| t.to_string())),
+        b.trust.then(|| "--trust".to_string()),
+    ];
+    let mut args = vec!["begin"];
+    args.extend(flags.iter().flatten().map(String::as_str));
+    args.extend(["--", &b.said]);
+    let made = st.run_for(limit, dir.as_deref(), &args).await?;
+    *st.overview.lock().await = None;
+    Ok(Json(made))
 }
 
 #[derive(Deserialize)]
@@ -616,6 +667,7 @@ mod tests {
             ("GET", "/api/board/terminal?agent=bob"),
             ("POST", "/api/board/send"),
             ("POST", "/api/board/start"),
+            ("POST", "/api/board/begin"),
             ("POST", "/api/board/create"),
             ("POST", "/api/board/rename"),
             ("POST", "/api/board/resume"),
@@ -680,6 +732,17 @@ mod tests {
                 "create --about= --team={lead:1} -- T",
             ),
             ("create", json!({ "root": root, "title": "T" }), "create --about= -- T"),
+            (
+                "begin",
+                json!({ "said": "-x y", "root": root, "team": team, "trust": true }),
+                "begin --team={lead:1} --trust -- -x y",
+            ),
+            (
+                "begin",
+                json!({ "said": "x", "folder": "-n", "on": "codex" }),
+                "begin --folder=-n --on=codex -- x",
+            ),
+            ("begin", json!({ "said": "x", "clone": "a/b" }), "begin --clone=a/b -- x"),
             ("rename", json!({ "root": root, "id": "th-1", "name": "-x y" }), "rename -- th-1 -x y"),
             ("resume", json!({ "agent": "-ada" }), "resume -- -ada"),
             ("team", json!({ "root": root, "id": "th-1", "team": team }), "team -- th-1 {lead:1}"),
@@ -688,6 +751,22 @@ mod tests {
         ] {
             let (status, said) = ask(app(root), "POST", &format!("/api/board/{path}"), "tok", body).await;
             assert_eq!((status, said["args"].as_str()), (StatusCode::OK, Some(want)), "{said}");
+        }
+    }
+
+    #[tokio::test]
+    async fn something_new_needs_one_place() {
+        for body in [
+            json!({ "said": "x" }),
+            json!({ "said": "x", "folder": "a", "clone": "b/c" }),
+            json!({ "said": "x", "root": "/", "folder": "a" }),
+            json!({ "said": "x", "root": "/no/such/folder" }),
+        ] {
+            assert_eq!(
+                ask(app("/r"), "POST", "/api/board/begin", "tok", body.clone()).await.0,
+                StatusCode::BAD_REQUEST,
+                "{body}"
+            );
         }
     }
 
