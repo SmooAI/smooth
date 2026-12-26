@@ -1,5 +1,31 @@
 # @smooai/smooth
 
+## 0.107.0
+
+### Minor Changes
+
+- 46cef7e: SmoothFlow shows what an agent wrote down without being told to: its own list of steps under Task, and the Markdown files it wrote under Docs. This also works for an agent that is on no pearl.
+
+  Agents are asked, once, to put real work on a pearl. Before, Claude Code was only asked for a name, and Codex, Antigravity and agents started by `th` heard nothing about pearls.
+
+- 8a8123c: `th live on` makes `claude`, `codex`, `opencode` and `agy` that you type yourself open to your other devices. Each runs in a terminal of its own, so SmoothFlow can show the session and type in it, and closing the window doesn't end it. It is off until you turn it on, and `th live off` undoes it.
+
+  Codex agents started with `th spawn` now get their name even when Codex runs in its shared server, and a Claude Code agent keeps its name after `/clear`.
+
+- f8ede64: SmoothFlow for Mac and iPhone shows all your pearls in 3D (Pearls in the sidebar, or ⌥⌘0): every project is a sphere of its pearls around you, with the links between them. Fly through it, search, and open a pearl to go to its agent or start one.
+- f3fd970: SmoothFlow on the Mac and iPhone: search projects, agents, sessions and pearls from one field, and see the most recent project first. `th board --json` says when each project last had activity (`active_at`). Older plugin copies pinned in some projects no longer mark Claude Code as needing setup.
+- 8a8123c: `th resume` and SmoothFlow now open agents that run in another window. You see what is said and done, can write to the agent, and can take it over: it closes there and goes on here in the same conversation. Codex and OpenCode sessions in their shared server open as one more window.
+
+  A session that is open on two devices now takes the size of the one you type on.
+
+### Patch Changes
+
+- 8a8123c: Agents that ended long ago no longer count as open in `th msg`, `th board` and SmoothFlow. Codex sessions stayed on the list for days after their window was closed, and some old agents for months.
+- 9688ce7: An agent that runs in another window has a plain **Continue here** button, which also fits a phone and is easier to tap.
+- 9a0d693: Agents that were already running before th kept track of their sessions open again, in SmoothFlow and with `th resume`. Before, they said that they weren't running. One started from the Claude app can be watched and written to, but not taken over, because that app would start it again.
+
+  SmoothFlow for Mac: with many tabs open, their titles stay readable and the tabs scroll.
+
 ## 0.106.0
 
 ### Minor Changes
