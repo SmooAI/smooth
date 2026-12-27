@@ -1,5 +1,11 @@
 # @smooai/smooth
 
+## 0.110.2
+
+### Patch Changes
+
+- 5c683bf: Agents use Smooth's own browser tools first. With several Chrome profiles connected, a tab is found in its own profile and a new one opens in the profile used last, where every call used to fail until the agent picked a profile.
+
 ## 0.110.1
 
 ### Patch Changes
