@@ -1410,6 +1410,20 @@ impl ServerHandler for SmoothMcp {
                  LOCAL — free, no sign-in. `pearls_ready` / `pearls_create` track work in the pearl \
                  store of the workspace this server was launched in. `remember` / `recall` keep local notes. \
                  `settings_list` shows Smooth's machine settings (read-only; change one with `th settings set`).\n\n\
+                 CHROME — free, local. To open, read or use a web page, prefer the `browse_*` tools to any other browser \
+                 tool: they work in the user's own Chrome, signed in, and the user can see what you do. Start with \
+                 `browse_open`, read with `browse_snapshot`, act by ref. Close the tabs you opened. `bookmarks_*` read and change the user's real Chrome bookmarks through the Smooth \
+                 extension (`th chrome install` sets it up). Writes default to the account-synced folders so Chrome Sync carries \
+                 them to the user's other devices; `local: true` uses the unsynced ones. Address things by path \
+                 (\"Bookmarks bar/Work\") or id. Prefer `bookmarks_upsert` (idempotent) over `bookmarks_add`. Every change is \
+                 committed to a git history (`bookmarks_history`, `bookmarks_restore`). `bookmarks_remove`, folder moves and \
+                 `bookmarks_restore` return a dry run unless confirm=true — show it and confirm only with the user's say-so. \
+                 `browse_*` drive tabs only after the user enables browsing in the extension popup; they act in the user's \
+                 signed-in browser, so don't submit forms, buy, send or delete anything without explicit approval. \
+                 `browse_groups` lists every tab group (Claude in Chrome's too) and closes or ungroups them by id, title or \
+                 idle time; close/ungroup dry-run unless confirm=true. \
+                 `trusted: true`, x/y clicks, `browse_eval`, `browse_console`, `browse_network`, `browse_dialog` and \
+                 `browse_upload` also need the popup's \"Trusted input\" switch (chrome.debugger).\n\n\
                  YOUR BUSINESS — requires Sign in with Smoo (tell the user to run `smoo auth login`). \
                  `ask_business` talks to Smooth Operator, the agent that runs on the user's live Smoo org: \
                  ask about revenue and the pipeline, search the CRM, and draft — or, with the user's explicit \
@@ -1446,18 +1460,6 @@ impl ServerHandler for SmoothMcp {
                  reports mailbox providers send about the org's own domains; `email_signature_status` shows who gets the managed \
                  signature. No reports is a setup problem (a wrong or missing `rua=`), never a clean domain — say so.\n\n\
                  SMOOTHFLOW — free, local, no sign-in. The `flow_*` tools drive SmoothFlow, the fleet of coding                  agents (Claude Code, Codex, OpenCode, Antigravity, th code, shells) running on this machine. `flow_list` is                  the fleet; `flow_repos` finds a directory by name; `flow_new` starts an agent there (optionally with a                  prompt and a pearl); `flow_prompt_wait` sends a prompt and waits for the turn, `flow_send` does not wait;                  `flow_snapshot` shows the agent's screen. `flow_approve` answers an agent's permission request — ONLY                  with the user's explicit consent: show them what the agent wants to run and let them decide. `flow_kill`,                  `flow_close` and `flow_fanout_pick` end or merge work; confirm with the user first.\n\n\
-                 CHROME — free, local. `bookmarks_*` read and change the user's real Chrome bookmarks through the Smooth \
-                 extension (`th chrome install` sets it up). Writes default to the account-synced folders so Chrome Sync carries \
-                 them to the user's other devices; `local: true` uses the unsynced ones. Address things by path \
-                 (\"Bookmarks bar/Work\") or id. Prefer `bookmarks_upsert` (idempotent) over `bookmarks_add`. Every change is \
-                 committed to a git history (`bookmarks_history`, `bookmarks_restore`). `bookmarks_remove`, folder moves and \
-                 `bookmarks_restore` return a dry run unless confirm=true — show it and confirm only with the user's say-so. \
-                 `browse_*` drive tabs only after the user enables browsing in the extension popup; they act in the user's \
-                 signed-in browser, so don't submit forms, buy, send or delete anything without explicit approval. \
-                 `browse_groups` lists every tab group (Claude in Chrome's too) and closes or ungroups them by id, title or \
-                 idle time; close/ungroup dry-run unless confirm=true. \
-                 `trusted: true`, x/y clicks, `browse_eval`, `browse_console`, `browse_network`, `browse_dialog` and \
-                 `browse_upload` also need the popup's \"Trusted input\" switch (chrome.debugger).\n\n\
                  When an org tool reports the user isn't signed in, tell them to run `smoo auth login` — don't retry blindly."
                     .to_string(),
             )
@@ -1626,6 +1628,10 @@ mod tests {
         assert!(health.contains("came back empty"), "service_health must name its trigger: {health}");
         // Cost must never be summarizable as free.
         assert!(desc("observability_llm_cost_breakdown").contains("never be reported as free"));
+
+        // Harnesses cut long instructions off at the end, which once hid the browser.
+        let chrome = instructions.find("prefer the `browse_*` tools").expect("the browser is mentioned");
+        assert!(chrome < 1000, "at {chrome}");
 
         // Instructions surface the sign-in path for org tools.
         assert!(instructions.contains("smoo auth login"), "instructions should name the sign-in command");
