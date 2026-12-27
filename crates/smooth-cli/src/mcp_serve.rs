@@ -65,6 +65,9 @@ impl SmoothMcp {
         let router = Self::tool_router() + Self::flow_tool_router();
         #[cfg(unix)]
         let router = router + Self::chrome_tool_router();
+        // SmoothFlow, which does the work, is a Mac app.
+        #[cfg(target_os = "macos")]
+        let router = router + Self::computer_tool_router();
         router
     }
 
@@ -1877,6 +1880,13 @@ mod tests {
             .iter()
             .map(|t| serde_json::json!({ "name": t.name, "description": t.description.as_deref().unwrap_or("").trim() }))
             .collect();
+
+        // `computer_*` is only served on a Mac.
+        if !cfg!(target_os = "macos") {
+            if let Some(listed) = manifest["tools"].as_array_mut() {
+                listed.retain(|t| !t["name"].as_str().unwrap_or("").starts_with("computer_"));
+            }
+        }
 
         if std::env::var_os("SMOOTH_MCPB_BLESS").is_some() {
             manifest["tools"] = serde_json::Value::Array(expected);

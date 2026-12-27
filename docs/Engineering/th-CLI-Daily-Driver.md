@@ -118,6 +118,11 @@ th pkg install <source> [--harness all|claude-code,codex,opencode,cursor] / list
 # Adding a key: smooth_policy::settings::REGISTRY + settings::raw("key").
 th settings list [--json] / show <key> / set <key> <value> / unset <key> / explain <key> / path
 
+# Computer — this Mac's apps, through SmoothFlow (macOS only). Reads windows as
+# text; you are asked per app. Spec: docs/Engineering/Computer-Use.md
+th computer status / apps / open <app> / snapshot <app> [--find text]
+th computer click <app> <ref> / type <app> <text> --ref <ref> / key / scroll / menu <app> File "New Note" / screenshot <app>
+
 # Chrome — bookmarks (account-synced included, via chrome.bookmarks) and
 # opt-in tab control through the Smooth extension + native host (SMOODEV-3887).
 # Writes default to the SYNCED folders; --local for the unsynced ones. Every

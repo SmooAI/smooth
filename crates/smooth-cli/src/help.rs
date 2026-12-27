@@ -116,6 +116,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("audit", "tool-usage audit logs"),
             ("tailscale", "tailnet devices Smooth can see"),
             ("chrome", "Chrome bookmarks (synced) and opt-in tab control via the Smooth extension"),
+            ("computer", "use this Mac's apps through SmoothFlow, in the background"),
         ],
     ),
 ];
@@ -123,10 +124,12 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
 /// Curated rows whose command only exists on some platforms (gated with `cfg`
 /// in `main.rs`): `chrome` talks to its native host over a Unix socket.
 const UNIX_ONLY: &[&str] = &["chrome"];
+/// `computer` works through SmoothFlow, a Mac app.
+const MAC_ONLY: &[&str] = &["computer"];
 
 /// Whether a curated row names a command this build actually has.
 fn available(name: &str) -> bool {
-    cfg!(unix) || !UNIX_ONLY.contains(&name)
+    (cfg!(unix) || !UNIX_ONLY.contains(&name)) && (cfg!(target_os = "macos") || !MAC_ONLY.contains(&name))
 }
 
 /// Curated examples for the `ai` explainer, keyed by the space-joined
@@ -414,6 +417,7 @@ mod tests {
     fn unix_only_rows_follow_the_build() {
         assert!(available("pearls"));
         assert_eq!(available("chrome"), cfg!(unix));
+        assert_eq!(available("computer"), cfg!(target_os = "macos"));
     }
 
     /// The curated help and the real clap tree may never drift: every visible

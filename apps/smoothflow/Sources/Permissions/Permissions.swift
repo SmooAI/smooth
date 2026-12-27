@@ -1,10 +1,11 @@
 import AppKit
+import ApplicationServices
 import EventKit
 import Foundation
 import UserNotifications
 
 enum PermissionKind: String, CaseIterable, Identifiable {
-    case notifications, calendar, reminders, automation, fullDiskAccess
+    case notifications, calendar, reminders, automation, useApps, seeScreen, fullDiskAccess
     var id: String { rawValue }
 
     var title: String {
@@ -13,11 +14,23 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .calendar: "Calendar"
         case .reminders: "Reminders"
         case .automation: "Messages"
+        case .useApps: "Use Mac apps"
+        case .seeScreen: "See the screen"
         case .fullDiskAccess: "Full Disk Access"
         }
     }
 
     var isOptional: Bool { self != .notifications }
+
+    /// "skip this if your agents don't use …"
+    var whatIsUsed: String {
+        switch self {
+        case .useApps: "your apps"
+        case .seeScreen: "pictures of your apps"
+        case .fullDiskAccess: "protected files"
+        default: title
+        }
+    }
 
     var why: String {
         switch self {
@@ -25,6 +38,8 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .calendar: "Let agents check your schedule and book time for you."
         case .reminders: "Let agents read your reminders and add follow-ups."
         case .automation: "Let agents read and send texts through the Messages app."
+        case .useApps: "Let agents read, click and type in apps you choose. You are asked about each app first."
+        case .seeScreen: "Let agents take a picture of an app you allowed, for what can't be read as text."
         case .fullDiskAccess: "Let agents read Mail, Safari, and other protected folders on this Mac."
         }
     }
@@ -35,7 +50,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .calendar: "Allow Calendar"
         case .reminders: "Allow Reminders"
         case .automation: "Allow Messages"
-        case .fullDiskAccess: "Open System Settings"
+        case .useApps, .seeScreen, .fullDiskAccess: "Open System Settings"
         }
     }
 
@@ -47,6 +62,18 @@ enum PermissionKind: String, CaseIterable, Identifiable {
                 "Click Open System Settings below.",
                 "Click + and choose SmoothFlow, or switch it on if it is already listed.",
                 "Come back here — this step finishes on its own.",
+            ]
+        case .useApps:
+            [
+                "Click Open System Settings below.",
+                "Switch SmoothFlow on under Accessibility.",
+                "Come back here — this step finishes on its own.",
+            ]
+        case .seeScreen:
+            [
+                "Click Open System Settings below.",
+                "Switch SmoothFlow on under Screen & System Audio Recording.",
+                "macOS may ask to reopen SmoothFlow. The agents keep running.",
             ]
         default:
             []
@@ -62,6 +89,8 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .reminders: anchor = "com.apple.preference.security?Privacy_Reminders"
         case .fullDiskAccess: anchor = "com.apple.preference.security?Privacy_AllFiles"
         case .automation: anchor = "com.apple.preference.security?Privacy_Automation"
+        case .useApps: anchor = "com.apple.preference.security?Privacy_Accessibility"
+        case .seeScreen: anchor = "com.apple.preference.security?Privacy_ScreenCapture"
         }
         return URL(string: "x-apple.systempreferences:\(anchor)")!
     }
@@ -101,6 +130,9 @@ final class Permissions: ObservableObject {
         status[.calendar] = Self.map(EKEventStore.authorizationStatus(for: .event))
         status[.reminders] = Self.map(EKEventStore.authorizationStatus(for: .reminder))
         status[.fullDiskAccess] = Self.fullDiskAccessProbe()
+        // Neither says whether it was ever asked.
+        status[.useApps] = AXIsProcessTrusted() ? .granted : .notDetermined
+        status[.seeScreen] = CGPreflightScreenCaptureAccess() ? .granted : .notDetermined
         status[.automation] = Self.automationProbe(bundleId: "com.apple.MobileSMS")
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             let s: PermissionStatus = switch settings.authorizationStatus {
@@ -133,6 +165,14 @@ final class Permissions: ObservableObject {
                     self.refresh()
                 }
             }
+        case .useApps:
+            // Puts SmoothFlow in the list, so that there is a switch to turn on.
+            // macOS asks once; after that only its settings help.
+            _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            openSettings(kind)
+        case .seeScreen:
+            CGRequestScreenCaptureAccess()
+            openSettings(kind)
         case .fullDiskAccess:
             // No API to prompt. Open the pane; `refresh()` re-probes on activate.
             NSWorkspace.shared.open(kind.settingsURL)

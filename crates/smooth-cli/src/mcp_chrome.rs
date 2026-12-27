@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::chrome;
 use crate::mcp_serve::SmoothMcp;
 
-async fn blocking(f: impl FnOnce() -> anyhow::Result<String> + Send + 'static) -> Result<String, ErrorData> {
+pub async fn blocking(f: impl FnOnce() -> anyhow::Result<String> + Send + 'static) -> Result<String, ErrorData> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?

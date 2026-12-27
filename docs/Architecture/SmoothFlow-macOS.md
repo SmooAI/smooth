@@ -737,6 +737,12 @@ the first output on screen.
 
 ![fan-out](assets/smoothflow/fanout.png)
 
+## Agents in this Mac's apps (SMOODEV-4323)
+
+`Sources/Computer` reads and uses other apps for `th computer` and the
+`computer_*` tools, asks you per app and shows a Stop button. See
+[Computer use](../Engineering/Computer-Use.md).
+
 ## Icon
 
 `Resources/SmoothFlow.icns` (wired by `CFBundleIconFile`; the disc is 824 of
