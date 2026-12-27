@@ -47,6 +47,8 @@ final class TerminalSurfaceView: UIView, UIKeyInput {
     var onGrid: ((Int, Int) -> Void)?
     /// The first `flow.output` reached the VT parser: the snapshot fallback can go.
     var onLive: (() -> Void)?
+    /// Where a tap starts typing, when that isn't the terminal itself.
+    weak var writer: UIView?
     /// The Ctrl latch changed (the accessory bar shows it).
     var onCtrlLatch: ((Bool) -> Void)?
 
@@ -409,6 +411,20 @@ final class TerminalSurfaceView: UIView, UIKeyInput {
         queue.async { text.withCString { ghostty_surface_text(surface.raw, $0, UInt(text.utf8.count)) } }
     }
 
+    /// Text written elsewhere, then Return. Nothing written is just Return.
+    func write(_ text: String) {
+        ctrlLatched = false
+        guard let surface, !text.isEmpty else { return send(TerminalKeyEncoder.encode(.enter)) }
+        queue.async {
+            text.withCString { ghostty_surface_text(surface.raw, $0, UInt(text.utf8.count)) }
+            // The text leaves through io_write. Programs take a Return that comes
+            // together with it for a line break in what was pasted.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.send(TerminalKeyEncoder.encode(.enter))
+            }
+        }
+    }
+
     override func paste(_ sender: Any?) {
         if let text = UIPasteboard.general.string { pasteText(text) }
     }
@@ -497,10 +513,12 @@ final class TerminalSurfaceView: UIView, UIKeyInput {
                 _ = ghostty_surface_mouse_button(surface.raw, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
                 _ = ghostty_surface_mouse_button(surface.raw, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, GHOSTTY_MODS_NONE)
             }
-            if !isFirstResponder { _ = becomeFirstResponder() }
+            let typing = writer ?? self
+            if !typing.isFirstResponder { _ = typing.becomeFirstResponder() }
             return
         }
-        if isFirstResponder { _ = resignFirstResponder() } else { _ = becomeFirstResponder() }
+        let typing = writer ?? self
+        if typing.isFirstResponder { _ = typing.resignFirstResponder() } else { _ = typing.becomeFirstResponder() }
     }
 
     /// A drag scrolls like a trackpad: libghostty scrolls its scrollback, or —

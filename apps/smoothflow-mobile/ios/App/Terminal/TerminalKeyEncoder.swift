@@ -130,7 +130,7 @@ enum TerminalKeyEncoder {
 /// "phones have no shortcut layer, so every action must have a visible
 /// equivalent"). `ctrl` is a latch, applied to the next typed character.
 enum TerminalAccessoryKey: String, CaseIterable, Identifiable, Sendable {
-    case escape, tab, ctrl, up, down, left, right, ctrlC
+    case escape, ctrlC, tab, ctrl, up, down, left, right
 
     var id: String { rawValue }
 

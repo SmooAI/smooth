@@ -6,6 +6,12 @@ import UIKit
 @MainActor
 final class TerminalHandle {
     weak var view: TerminalSurfaceView?
+    /// The writing line, while it is shown: typing goes there instead.
+    weak var writer: UIView? {
+        didSet { view?.writer = writer }
+    }
+
+    func write(_ text: String) { view?.write(text) }
 
     func press(_ key: TerminalAccessoryKey) { view?.press(key) }
 
@@ -15,7 +21,8 @@ final class TerminalHandle {
 
     func toggleKeyboard() {
         guard let view else { return }
-        if view.isFirstResponder { _ = view.resignFirstResponder() } else { _ = view.becomeFirstResponder() }
+        let typing = writer ?? view
+        if typing.isFirstResponder { _ = typing.resignFirstResponder() } else { _ = typing.becomeFirstResponder() }
     }
 }
 
@@ -66,6 +73,7 @@ struct LiveTerminalView: UIViewRepresentable {
         view.onCtrlLatch = onCtrlLatch
         view.snapshotText = snapshot
         handle.view = view
+        view.writer = handle.writer
         return view
     }
 

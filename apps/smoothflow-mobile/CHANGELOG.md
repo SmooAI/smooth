@@ -1,5 +1,10 @@
 # SmoothFlow for iPhone
 
+## 0.20.0
+
+- Write to an agent's terminal with autocorrect, suggestions and dictation, in a line below it. The text is sent when you press Send.
+- The Aa key switches between this line and typing straight into the terminal. In plain shells it starts off.
+
 ## 0.19.0
 
 - An agent that another agent started is shown with it, on the same project or as a line below it, and no longer as a project of its own.

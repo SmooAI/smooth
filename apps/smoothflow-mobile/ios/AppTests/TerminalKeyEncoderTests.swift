@@ -81,7 +81,7 @@ final class TerminalKeyEncoderTests: XCTestCase {
     }
 
     func testAccessoryBar() {
-        XCTAssertEqual(TerminalAccessoryKey.allCases.map(\.rawValue), ["escape", "tab", "ctrl", "up", "down", "left", "right", "ctrlC"])
+        XCTAssertEqual(TerminalAccessoryKey.allCases.map(\.rawValue), ["escape", "ctrlC", "tab", "ctrl", "up", "down", "left", "right"])
         XCTAssertEqual(TerminalAccessoryKey.ctrlC.bytes.map(bytes), [0x03])
         XCTAssertEqual(TerminalAccessoryKey.escape.bytes.map(bytes), [0x1B])
         XCTAssertEqual(TerminalAccessoryKey.tab.bytes.map(bytes), [0x09])
