@@ -46,20 +46,25 @@ struct ComputerPolicy: Equatable {
         "org.alacritty": terminal, "com.github.wez.wezterm": terminal,
         "com.google.Chrome": browser, "com.apple.Safari": browser, "org.mozilla.firefox": browser,
         "com.microsoft.edgemac": browser, "com.brave.Browser": browser, "company.thebrowser.Browser": browser,
+        "com.microsoft.VSCode": terminal, "com.todesktop.230313mzl4w4u92": terminal, "dev.zed.Zed": terminal,
+        "com.apple.ScriptEditor2": script, "com.apple.Automator": script, "com.apple.shortcuts": script,
+        "com.anthropic.claudefordesktop": agents, "com.openai.codex": agents, "com.openai.chat": agents, "com.google.antigravity": agents,
     ]
-    private static let terminal = "it is a terminal: run commands with your own shell tool"
+    private static let terminal = "it can run commands: use your own shell tool"
     private static let browser = "it is a browser: use the browse_* tools for web pages"
+    private static let script = "it can run commands: use your own shell tool"
+    private static let agents = "it asks your user about its own agents, and only they answer"
     /// Asked about every hour, whatever was answered before.
     static let sensitive: Set<String> = [
         "com.apple.mail", "com.apple.MobileSMS", "com.apple.systempreferences", "com.apple.FaceTime", "com.apple.AppStore", "com.apple.Wallet",
         "com.tinyspeck.slackmacgap", "com.microsoft.Outlook", "com.microsoft.teams2", "net.whatsapp.WhatsApp", "ru.keepcoder.Telegram",
-        "org.whispersystems.signal-desktop", "com.hnc.Discord", "com.readdle.smartemail-Mac", "com.intuit.QuickBooks", "com.quicken.Quicken",
+        "org.whispersystems.signal-desktop", "com.hnc.Discord", "com.readdle.smartemail-Mac", "com.intuit.QuickBooks", "com.quicken.Quicken", "com.apple.ScreenSharing",
     ]
 
     func access(agent: String, bundleId: String, isActing: Bool, own: String?, now: Date) -> Access {
-        // Also SmoothFlow's own test and scratch builds.
-        if bundleId == own || bundleId.hasPrefix("ai.smoo.smoothflow") {
-            return .refused("SmoothFlow is where your user answers for you")
+        // Big Smooth too, and test builds.
+        if bundleId == own || bundleId.hasPrefix("ai.smoo.smoothflow") || bundleId.hasPrefix("ai.smoo.bigsmooth") {
+            return .refused("it is where your user answers agents")
         }
         if let why = Self.never[bundleId] { return .refused(why) }
         if isActing, let why = Self.lookOnly[bundleId] { return .refused(why) }

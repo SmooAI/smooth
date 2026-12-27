@@ -19,9 +19,9 @@ mod begin;
 #[cfg(unix)]
 mod chrome;
 mod ci_queue;
+mod claude;
 #[cfg(target_os = "macos")]
 mod computer;
-mod claude;
 mod config;
 mod daemon_health;
 mod daemon_launcher;

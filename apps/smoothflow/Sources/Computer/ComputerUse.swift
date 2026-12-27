@@ -85,6 +85,9 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
             break
         }
         let app = try ComputerEngine.find(text(p, "app"), in: ComputerEngine.running())
+        // Before the person is asked for something that can't work yet.
+        guard method == "screenshot" || AXIsProcessTrusted() else { throw ComputerError(ComputerEngine.needsAccess) }
+        guard method != "screenshot" || CGPreflightScreenCaptureAccess() else { throw ComputerError(ComputerEngine.needsScreen) }
         try allow(agent, app: app.name, bundleId: app.bundleId, isActing: Self.acting.contains(method))
         return try run(stopsBefore, agent, app.name) { [engine] in
             let ref = p["ref"] as? String

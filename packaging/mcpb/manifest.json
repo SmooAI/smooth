@@ -174,6 +174,42 @@
             "description": "Wait until any of the given texts appears on the page (after a slow search, save or login)."
         },
         {
+            "name": "computer_apps",
+            "description": "The Mac apps that are open and which of them agents may use. The user is asked the first time you use an app."
+        },
+        {
+            "name": "computer_click",
+            "description": "Click in a Mac app by ref, without moving the user's pointer or bringing the app to the front. x/y from computer_screenshot is the fallback for what has no ref. Returns a fresh snapshot: check that it did what you wanted."
+        },
+        {
+            "name": "computer_key",
+            "description": "Press a key or shortcut in a Mac app: Return, Escape, Down, cmd+s. For a command in the menu bar, computer_menu is more reliable."
+        },
+        {
+            "name": "computer_menu",
+            "description": "Choose from a Mac app's menu bar by title, or list a menu's items by naming only the menu."
+        },
+        {
+            "name": "computer_open",
+            "description": "Start a Mac app in the background: it doesn't come to the front."
+        },
+        {
+            "name": "computer_screenshot",
+            "description": "A picture of a Mac app's window, saved as a file for you to read. Only for what computer_snapshot can't show, such as a drawing or a map."
+        },
+        {
+            "name": "computer_scroll",
+            "description": "Scroll a Mac app's window, or the list a ref is in, and return a fresh snapshot."
+        },
+        {
+            "name": "computer_snapshot",
+            "description": "Read a Mac app's windows as text: buttons, fields, rows and their values, with a ref for each one you can act on. Start here, not with a picture."
+        },
+        {
+            "name": "computer_type",
+            "description": "Fill a field in a Mac app by ref (replaces what is in it; add=true adds), or type where its cursor is. Never passwords."
+        },
+        {
             "name": "email_check_domain",
             "description": "Grade a domain's email authentication: MX, SPF (including the 10-DNS-lookup limit that silently breaks SPF), DKIM, DMARC, blocklists (Spamhaus and others), MTA-STS and BIMI. Each check comes back PASS/WARN/FAIL/INFO with the record found and what to change. Works on ANY domain — yours, a vendor's, a prospect's. Use for \"why is our mail going to spam\" or \"is this domain set up right\". Needs Sign in with Smoo (`smoo auth login`)."
         },

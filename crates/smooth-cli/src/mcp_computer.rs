@@ -112,10 +112,7 @@ impl SmoothMcp {
         blocking(|| computer::ask("apps", &json!({}))).await
     }
 
-    #[tool(
-        name = "computer_open",
-        description = "Start a Mac app in the background: it doesn't come to the front."
-    )]
+    #[tool(name = "computer_open", description = "Start a Mac app in the background: it doesn't come to the front.")]
     pub async fn computer_open(&self, params: Parameters<AppArgs>) -> Result<String, ErrorData> {
         blocking(move || computer::ask("open", &json!({"app": params.0.app}))).await
     }

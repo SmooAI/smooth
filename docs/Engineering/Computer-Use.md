@@ -14,13 +14,13 @@ th computer … / MCP computer_*  ──►  ~/.smooth/computer/app.sock  ──
                                      same user only, no TCP            then accessibility
 ```
 
-| Piece     | Where                                                   | Notes                                                                                |
-| --------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Commands  | `crates/smooth-cli/src/computer.rs`, `mcp_computer.rs`  | macOS builds only. An act returns a fresh snapshot.                                  |
-| Socket    | `apps/smoothflow/Sources/Computer/ComputerServer.swift` | One JSON object per line: `{method, agent, params}` → `{result}` or `{error}`.       |
-| Rules     | `ComputerPolicy.swift`                                  | Pure. Which app, which agent, until when.                                            |
-| Questions | `ComputerUse.swift`, `ComputerPanel.swift`              | The panel at the top right: the question, or who is using what, with Stop.           |
-| Engine    | `ComputerEngine.swift`, `ComputerOutline.swift`         | Reads windows as an outline; presses, fills, scrolls and chooses menus.              |
+| Piece     | Where                                                   | Notes                                                                          |
+| --------- | ------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Commands  | `crates/smooth-cli/src/computer.rs`, `mcp_computer.rs`  | macOS builds only. An act returns a fresh snapshot.                            |
+| Socket    | `apps/smoothflow/Sources/Computer/ComputerServer.swift` | One JSON object per line: `{method, agent, params}` → `{result}` or `{error}`. |
+| Rules     | `ComputerPolicy.swift`                                  | Pure. Which app, which agent, until when.                                      |
+| Questions | `ComputerUse.swift`, `ComputerPanel.swift`              | The panel at the top right: the question, or who is using what, with Stop.     |
+| Engine    | `ComputerEngine.swift`, `ComputerOutline.swift`         | Reads windows as an outline; presses, fills, scrolls and chooses menus.        |
 
 ## Setting it up
 
@@ -36,12 +36,12 @@ A click prefers the element's own press action. Only when it has none is a mouse
 
 ## What is allowed
 
-| Apps                                              | Rule                                                                               |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Any app                                           | You are asked: an hour for this agent, always for every agent, or no.              |
-| Mail, Messages, Slack, System Settings, App Store | Asked again every hour. "Always" is not offered.                                   |
-| Terminals and browsers                            | Reading only. Agents have a shell tool, and `browse_*` for pages.                  |
-| SmoothFlow, password managers, macOS's own prompts | Never. An agent must not answer for you.                                           |
+| Apps                                                           | Rule                                                                                                  |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Any app                                                        | You are asked: an hour for this agent, always for every agent, or no.                                 |
+| Mail, Messages, Slack, System Settings, App Store and the like | Asked again every hour. "Always" is not offered.                                                      |
+| Terminals, script and code editors, browsers, other agent apps | Reading only. Agents have a shell tool and `browse_*`, and must not answer another agent's questions. |
+| SmoothFlow, Big Smooth, password managers, macOS's own prompts | Never. An agent must not answer for you.                                                              |
 
 - **No** holds for an hour, so an agent can't ask until you give in.
 - The agent waits 45 seconds. The question stays for ten minutes, so you can answer later and the agent's next try goes through.

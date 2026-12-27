@@ -49,13 +49,13 @@ final class ComputerTests: XCTestCase {
 
     func testSomeAppsAreNeverForAgentsWhateverWasSaved() {
         var p = ComputerPolicy()
-        for id in ["ai.smoo.smoothflow", "ai.smoo.smoothflow.scratch", "com.apple.keychainaccess", "com.1password.1password", "com.apple.SecurityAgent"] {
+        for id in ["ai.smoo.smoothflow", "ai.smoo.smoothflow.scratch", "ai.smoo.bigsmooth", "com.apple.keychainaccess", "com.1password.1password", "com.apple.SecurityAgent"] {
             p.always.insert(id)
             p.answer(.once, agent: "ivy", bundleId: id, now: t0)
             XCTAssertTrue(isRefused(access(p, id)), id)
             XCTAssertTrue(isRefused(access(p, id, isActing: false)), id)
         }
-        for id in ["com.apple.Terminal", "com.mitchellh.ghostty", "com.google.Chrome"] {
+        for id in ["com.apple.Terminal", "com.mitchellh.ghostty", "com.google.Chrome", "com.anthropic.claudefordesktop", "com.apple.ScriptEditor2"] {
             p.always.insert(id)
             XCTAssertTrue(isRefused(access(p, id)), id)
             XCTAssertEqual(access(p, id, isActing: false), .allowed, "looking is fine")
