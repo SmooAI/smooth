@@ -63,6 +63,13 @@ Mac's own Tailscale address. There is no account and no server in between.
   agent's own screen, or **Watching** for one that runs in another window on the Mac.
   What is typed there goes to it as a message, and a tap on **Continue here** moves
   its session into a terminal of our own (`crates/smooth-cli/src/watch.rs`).
+- Below a live terminal is a line to write in (`TerminalWriter`), an iOS text field with
+  autocorrect, suggestions and dictation. Return or the button sends the text as one
+  paste and then Return. The terminal itself takes single keys, which can't be corrected
+  afterwards. While the line is shown, a tap on the terminal types there. The key bar,
+  Ctrl with a letter, and backspace in an empty line still go to the terminal. **Aa** turns
+  the line on and off. It starts on for agents and off for shells, and the phone
+  remembers both.
 
 ### A folder's page
 

@@ -300,6 +300,16 @@ struct LiveTerminalTab: View {
     @State private var live = false
     @State private var ctrlLatched = false
     @State private var handle = TerminalHandle()
+    @State private var written = ""
+    @AppStorage private var writes: Bool
+
+    /// Agents are written to in sentences. In a shell a corrected command is a wrong one.
+    init(client: FlowClient, sessionId: String) {
+        self.client = client
+        self.sessionId = sessionId
+        let isShell = client.store.session(sessionId)?.kind == "shell"
+        _writes = AppStorage(wrappedValue: !isShell, isShell ? "terminal.writes.shell" : "terminal.writes.agent")
+    }
 
     /// Said when nothing is drawn for a while.
     @State private var silence: String?
@@ -331,6 +341,7 @@ struct LiveTerminalTab: View {
             .padding(.horizontal, FlowTheme.Space.lg)
             .padding(.top, FlowTheme.Space.sm)
             keyBar
+            if writes { writer }
         }
         .padding(.bottom, FlowTheme.Space.sm)
         .task {
@@ -347,9 +358,63 @@ struct LiveTerminalTab: View {
         }
     }
 
+    private var writer: some View {
+        HStack(alignment: .bottom, spacing: FlowTheme.Space.sm) {
+            TerminalWriter(text: $written, handle: handle, send: sendWritten)
+                .overlay(alignment: .topLeading) {
+                    if written.isEmpty {
+                        Text("Write, then send")
+                            .font(.subheadline)
+                            .foregroundStyle(FlowTheme.muted)
+                            .padding(.leading, 13)
+                            .padding(.top, 11)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .background(FlowTheme.fieldGround, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous).strokeBorder(FlowTheme.borderStrong, lineWidth: 1))
+            Button(action: sendWritten) {
+                Image(systemName: written.isEmpty ? "return" : "arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(written.isEmpty ? FlowTheme.ink : .white)
+                    .frame(width: FlowTheme.touchTarget, height: FlowTheme.touchTarget)
+                    .background(written.isEmpty ? FlowTheme.surfaceElevated : FlowTheme.coral, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(!live)
+            .accessibilityLabel(written.isEmpty ? "Return" : "Send")
+            .accessibilityIdentifier("session.terminal.writer.send")
+        }
+        .padding(.horizontal, FlowTheme.Space.lg)
+    }
+
+    private func sendWritten() {
+        // Until the terminal is connected nothing would arrive.
+        guard live else { return }
+        handle.write(written)
+        written = ""
+    }
+
+    private var writesKey: some View {
+        Button { writes.toggle() } label: {
+            Text("Aa")
+                .font(FlowTheme.TextStyle.label)
+                .foregroundStyle(writes ? FlowTheme.ground : FlowTheme.ink)
+                .frame(width: FlowTheme.touchTarget, height: FlowTheme.touchTarget)
+                .background(writes ? FlowTheme.ink : FlowTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.sm, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.sm, style: .continuous).strokeBorder(writes ? FlowTheme.ink : FlowTheme.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Write with autocorrect")
+        .accessibilityValue(writes ? "on" : "off")
+        .accessibilityIdentifier("session.terminal.writes")
+    }
+
     private var keyBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: FlowTheme.Space.xs) {
+                writesKey
                 ForEach(TerminalAccessoryKey.allCases) { key in
                     let active = key == .ctrl && ctrlLatched
                     Button { handle.press(key) } label: {

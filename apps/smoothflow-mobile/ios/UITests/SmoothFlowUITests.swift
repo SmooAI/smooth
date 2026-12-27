@@ -359,6 +359,36 @@ final class SmoothFlowUITests: XCTestCase {
         waitFor("session.terminal.key.ctrlC", timeout: 5).tap()
         let ctrlC = Data([0x03]).base64EncodedString()
         XCTAssertTrue(observer.wait(timeout: 10) { $0["id"] as? String == "agent:ivy" && $0["data_b64"] as? String == ctrlC }, "the key never arrived")
+        // An agent is written to with autocorrect, which corrects before anything is sent.
+        let line = waitFor("session.terminal.writer", timeout: 5)
+        line.tap()
+        // Text put in by a test isn't corrected, taps on the keys are.
+        for key in ["T", "e", "h", "space"] {
+            XCTAssertTrue(app.keys[key].firstMatch.waitForExistence(timeout: 5), "no \(key) on the keyboard")
+            app.keys[key].firstMatch.tap()
+        }
+        XCTAssertTrue(waitUntil(timeout: 5) { (line.value as? String)?.lowercased() == "the " }, "not corrected: \(line.value ?? "nothing")")
+        line.typeText("plan ")
+        shoot("start-writer")
+        waitFor("session.terminal.writer.send", timeout: 5).tap()
+        XCTAssertTrue(observer.wait(timeout: 10) { frame in
+            guard frame["id"] as? String == "agent:ivy", let b64 = frame["data_b64"] as? String, let data = Data(base64Encoded: b64) else { return false }
+            return String(decoding: data, as: UTF8.self).contains(" plan ")
+        }, "what was written never arrived")
+        XCTAssertTrue(observer.wait(timeout: 10) { $0["id"] as? String == "agent:ivy" && $0["data_b64"] as? String == Data([0x0D]).base64EncodedString() }, "nor did Return")
+        // Return right after a typo: it is corrected first, then sent.
+        for key in ["T", "e", "h"] {
+            XCTAssertTrue(app.keys[key].firstMatch.waitForExistence(timeout: 5), "no \(key) on the keyboard")
+            app.keys[key].firstMatch.tap()
+        }
+        app.keyboards.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(observer.wait(timeout: 10) { frame in
+            guard frame["id"] as? String == "agent:ivy", let b64 = frame["data_b64"] as? String, let data = Data(base64Encoded: b64) else { return false }
+            return String(decoding: data, as: UTF8.self).contains("The")
+        }, "Return sent it uncorrected")
+        waitFor("session.terminal.writes", timeout: 5).tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !line.exists })
+        waitFor("session.terminal.writes", timeout: 5).tap()
         waitFor("agent.tab.chat", timeout: 5).tap()
         _ = waitFor("agent.composer.field", timeout: 5)
     }

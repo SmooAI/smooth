@@ -1,5 +1,6 @@
 @testable import SmoothFlow
 import UIKit
+import SwiftUI
 import XCTest
 
 /// libghostty on iOS, in-process (th-a33f6a): the runtime starts, a MANUAL-IO
@@ -95,6 +96,21 @@ final class TerminalSurfaceTests: XCTestCase {
         XCTAssertEqual(Array(input.suffix(1)), [0x04], "the ctrl latch applies to the next character")
         XCTAssertFalse(view.ctrlLatched, "and then releases")
 
+        // Written text goes as one paste, and Return after it.
+        input.removeAll()
+        view.write("fix the login")
+        try await eventually("the text and Return") { input.last == 0x0D }
+        XCTAssertEqual(String(decoding: input, as: UTF8.self), "fix the login\r")
+        view.feed(Data("\u{1B}[?2004h".utf8))
+        try await Task.sleep(for: .milliseconds(200))
+        input.removeAll()
+        view.write("two\nlines")
+        try await eventually("the pasted text and Return") { input.last == 0x0D && input.count > 9 }
+        XCTAssertEqual(String(decoding: input, as: UTF8.self), "\u{1B}[200~two\nlines\u{1B}[201~\r", "a program that knows pastes gets one")
+        input.removeAll()
+        view.write("")
+        XCTAssertEqual(Array(input), [0x0D])
+
         // Resizing the view re-measures the grid.
         let before = grids.count
         view.frame = CGRect(x: 0, y: 0, width: 250, height: 400)
@@ -103,6 +119,35 @@ final class TerminalSurfaceTests: XCTestCase {
 
         // Let a few display-link frames run through render_now.
         try await Task.sleep(for: .milliseconds(300))
+    }
+
+    func testTheWritingLineKeepsReturnCtrlAndBackspaceForTheTerminal() {
+        let terminal = TerminalSurfaceView(sessionId: "w1")
+        defer { terminal.dismantle() }
+        var input = Data()
+        terminal.onInput = { input.append($0) }
+        let handle = TerminalHandle()
+        handle.view = terminal
+        var text = "", sent: [String] = []
+        let line = TerminalWriter(text: Binding(get: { text }, set: { text = $0 }), handle: handle) { sent.append(text); text = "" }
+        let coordinator = line.makeCoordinator()
+        let field = WriterTextView()
+        field.onEmptyDelete = { terminal.deleteBackward() }
+        func types(_ s: String) -> Bool { coordinator.textView(field, shouldChangeTextIn: NSRange(location: 0, length: 0), replacementText: s) }
+
+        XCTAssertTrue(types("a"))
+        field.text = "the plan"
+        XCTAssertFalse(types("\n"))
+        XCTAssertEqual(sent, ["the plan"])
+        terminal.press(.ctrl)
+        XCTAssertFalse(types("r"))
+        XCTAssertEqual(Array(input), [0x12])
+        field.text = ""
+        field.deleteBackward()
+        XCTAssertEqual(Array(input), [0x12, 0x7F])
+        field.text = "ab"
+        field.deleteBackward()
+        XCTAssertEqual(input.count, 2, "there is text to delete here")
     }
 
     private func eventually(_ what: String, timeout: TimeInterval = 10, _ cond: @MainActor () -> Bool) async throws {
