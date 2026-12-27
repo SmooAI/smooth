@@ -34,6 +34,8 @@ th chrome bm … / MCP bookmarks_* ──┐
 
 The extension's service worker connects to the host when it starts, on `onStartup` and on `onInstalled`. While that native port is open, Chrome keeps the worker alive. On disconnect it reconnects with exponential backoff, capped at 60s.
 
+Agents hear of the browser in the MCP server's instructions (`mcp_serve.rs`), near the top: harnesses cut long instructions off at the end.
+
 ## Synced vs local
 
 Chrome 134+ can return **two of each permanent folder** from `getTree()`, a local one and an account one. They are told apart only by `folderType` (`bookmarks-bar` / `other` / `mobile` / `managed`) and `syncing`. Never use the folder ID or title.
@@ -154,7 +156,7 @@ th chrome bm upsert --path "Bookmarks bar/Brokerage Test" --title "Brokerage Tes
 
 Folder paths match titles exactly, then fall back to a single case-insensitive match, so `brokerage test` reuses `Brokerage Test` rather than creating a second folder. The up-front `alarms` permission (no install warning) wakes the worker each minute, so it reconnects after a host crash or a `th` upgrade.
 
-After upgrading `th`, run `th chrome install` again and reload the extension. Several profiles can be connected at once; pick one with `--instance <pid>` (from `th chrome status`).
+After upgrading `th`, run `th chrome install` again and reload the extension. Several profiles can be connected at once. `browse_*` finds the right one by itself: a tab's own profile, and for a new tab the profile used last (`client.rs`, `connect_for`). An extension before 0.3.0 doesn't report when a tab was used, so the profile with the most tabs gets it. Bookmarks and tab groups still ask, because a wrong guess would change the wrong ones: pick with `--instance <pid>` (from `th chrome status`).
 
 Managed (Workspace) profiles can block unpacked extensions through `ExtensionInstallBlocklist` or `DeveloperToolsAvailability`, and native hosts through `NativeMessagingBlocklist`. Check `chrome://policy` if loading or connecting fails.
 
