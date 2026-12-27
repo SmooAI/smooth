@@ -47,6 +47,18 @@
             "ago": "2m",
             "summary": "",
             "has_terminal": false
+        },
+        {
+            "name": "uma",
+            "harness": "claude",
+            "is_live": true,
+            "is_working": false,
+            "needs_you": false,
+            "question": null,
+            "ago": "2m",
+            "summary": "Two layouts drawn, one to go",
+            "has_terminal": false,
+            "started_by": "ivy"
         }
     ],
     "closed": [

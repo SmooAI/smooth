@@ -89,7 +89,7 @@ final class FolderTests: XCTestCase {
         b.closed = [closed("max", 1), closed("ada", 1), closed("row", 1, session: "s1"), closed("sam", 3, root: "/only"), closed("home", 4, root: nil)]
         XCTAssertEqual(b.work(shown: ["s1"], now: now).map(\.id), ["agent max", "agent ada", "agent sam", "agent home"],
                        "by time, not twice, and in place of the folder's own line")
-        XCTAssertEqual(b.work(shown: ["s1"], now: now).first, .agent(closed("max", 1), folder: "r"))
+        XCTAssertEqual(b.work(shown: ["s1"], now: now).first, .agent(closed("max", 1), folder: "r", helpers: []))
         XCTAssertEqual(b.known("max")?.doing, "closed 1h ago")
         XCTAssertNil(b.agent("max"), "it does not run")
         XCTAssertEqual(b.known("ada")?.isLive, true, "a running one comes before a closed one of that name")

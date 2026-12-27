@@ -60,8 +60,15 @@ struct Board: Decodable, Equatable, Sendable {
     /// The most recent first, finished ones last. When `th` doesn't say how
     /// recent, those somebody is on come first.
     var projects: [Project] {
-        let all = repos.flatMap { repo in
+        let teams = repos.flatMap { repo in
             repo.cards.filter { $0.kind == "project" && !$0.title.isEmpty }.map { Project(root: repo.root, repo: repo.project, card: $0, crew: crew(repo, $0)) }
+        }
+        let taken = Set(teams.flatMap { $0.crew.map(\.name) })
+        // Helpers are on the project of whoever started them, unless they have one.
+        let all = teams.map { p in
+            var p = p
+            p.crew += agents.started(by: p.crew, except: taken)
+            return p
         }
         let rank = { (i: Int, p: Project) in (p.card.isDone ? 1 : 0, -(p.card.activeAt ?? 0), p.crew.isEmpty ? 1 : 0, i) }
         return all.enumerated().sorted { rank($0.offset, $0.element) < rank($1.offset, $1.element) }.map(\.element)
@@ -108,6 +115,8 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable {
     /// The repo it works in, and its harness's own session. An older `th` doesn't say.
     var root: String? = nil
     var session: String? = nil
+    /// The agent that started it, if one did.
+    var startedBy: String? = nil
     /// When it last said something, in Unix seconds.
     var activeAt: Int? = nil
 
@@ -203,14 +212,14 @@ struct Folder: Equatable, Identifiable, Sendable {
 }
 
 /// One line of the list of projects: a project with its team, an agent that works
-/// on something of its own, or a folder worked in lately that has neither.
+/// on something of its own with the helpers it started, or a folder worked in lately that has neither.
 enum Work: Equatable, Identifiable, Sendable {
-    case project(Project), agent(Agent, folder: String?), folder(Folder)
+    case project(Project), agent(Agent, folder: String?, helpers: [Agent]), folder(Folder)
 
     var id: String {
         switch self {
         case let .project(p): "project \(p.root) \(p.card.id)"
-        case let .agent(a, _): "agent \(a.name)"
+        case let .agent(a, _, _): "agent \(a.name)"
         case let .folder(f): "folder \(f.root)"
         }
     }
@@ -221,16 +230,24 @@ extension Board {
     /// folder is a label on it, never an order.
     func work(shown: Set<String> = [], opened: BoardPlace? = nil, now: Date = .now) -> [Work] {
         var all: [(at: Int, work: Work)] = []
+        var single: [(at: Int, who: Agent, folder: String?)] = []
         let stopped = closedAgents(shown: shown).prefix(Self.closedListed)
         for f in folders(shown: shown) {
             let goals = f.listedGoals(now: now, opened: opened)
             all += goals.map { ($0.card.activeAt ?? 0, .project($0)) }
-            all += f.agents.map { ($0.activeAt ?? f.activeAt, .agent($0, folder: f.name)) }
+            single += f.agents.map { ($0.activeAt ?? f.activeAt, $0, f.name) }
             let isListed = !goals.isEmpty || !f.agents.isEmpty || stopped.contains { $0.root == f.root }
             if !isListed, f.isRecent(now: now) { all.append((f.activeAt, .folder(f))) }
         }
-        all += homeless(shown: shown).map { ($0.activeAt ?? 0, .agent($0, folder: nil)) }
-        all += stopped.map { a in (a.activeAt ?? 0, .agent(a, folder: repos.first { $0.root == a.root }?.project)) }
+        single += homeless(shown: shown).map { ($0.activeAt ?? 0, $0, nil) }
+        single += stopped.map { a in (a.activeAt ?? 0, a, repos.first { $0.root == a.root }?.project) }
+        // A helper is a line below the agent that started it, and moves it up when it speaks.
+        let everyone = single.map(\.who)
+        let groups = Dictionary(grouping: single) { everyone.top(of: $0.who) }
+        all += single.compactMap { s in
+            guard let group = groups[s.who.name] else { return nil }
+            return (group.map(\.at).max() ?? s.at, .agent(s.who, folder: s.folder, helpers: group.map(\.who).filter { $0.name != s.who.name }))
+        }
         return all.enumerated().sorted { (-$0.element.at, $0.offset) < (-$1.element.at, $1.offset) }.map(\.element.work)
     }
 

@@ -67,7 +67,9 @@ struct BoardSidebar: View {
             ForEach(store.board?.work(shown: shownSessions, opened: opened) ?? []) { item in
                 switch item {
                 case let .project(p): project(p)
-                case let .agent(a, folder): agent(a, note: folder ?? a.ago)
+                case let .agent(a, folder, helpers):
+                    agent(a, note: folder ?? a.ago)
+                    if !helpers.isEmpty { below { ForEach(helpers) { h in agent(h, note: h.ago) } } }
                 case let .folder(f): folder(f)
                 }
             }
@@ -152,9 +154,13 @@ struct BoardSidebar: View {
         }
 
         if !p.crew.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(p.crew) { a in agent(a, note: a.name == p.lead ? "leads" : a.ago) }
-            }
+            below { ForEach(p.crew) { a in agent(a, note: a.name == p.lead ? "leads" : a.ago) } }
+        }
+    }
+
+    /// Who belongs to the row above.
+    private func below(@ViewBuilder _ rows: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 2, content: rows)
             .padding(.leading, Theme.Space.md)
             .overlay(alignment: .leading) {
                 Rectangle()
@@ -163,7 +169,6 @@ struct BoardSidebar: View {
                     .padding(.leading, Theme.Space.md - 1)
                     .padding(.vertical, Theme.Space.xxs)
             }
-        }
     }
 
     private var opened: BoardPlace? {
