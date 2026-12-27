@@ -61,6 +61,7 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: Theme.Space.lg) {
                             pageHeader("Permissions", subtitle: "Allow SmoothFlow to notify you and give agents optional access to Mac apps.")
                             PermissionsPane(permissions: permissions)
+                            ComputerAllowedList(link: permissions.helper)
                         }
                         .padding(Theme.Space.xl)
                     }
@@ -797,7 +798,7 @@ struct PermissionsPane: View {
                         .font(Theme.TextStyle.sectionHeader)
                         .tracking(0.7)
                         .foregroundStyle(Color(Theme.faint))
-                    Text("Only needed if you ask an agent to work with Calendar, Reminders, Messages, or protected files.")
+                    Text("Only needed if you ask an agent to work with your apps, Calendar, Reminders, Messages, or protected files.")
                         .font(Theme.TextStyle.caption)
                         .foregroundStyle(Color(Theme.muted))
                         .fixedSize(horizontal: false, vertical: true)
@@ -941,7 +942,7 @@ struct OnboardingView: View {
                     .foregroundStyle(Color(Theme.muted))
                     .fixedSize(horizontal: false, vertical: true)
                 if current.isOptional {
-                    Text("Optional — skip this if your agents don't use \(current == .fullDiskAccess ? "protected files" : current.title).")
+                    Text("Optional — skip this if your agents don't use \(current.whatIsUsed).")
                         .font(Theme.TextStyle.caption)
                         .foregroundStyle(Color(Theme.faint))
                         .fixedSize(horizontal: false, vertical: true)

@@ -118,6 +118,8 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         UNUserNotificationCenter.current().delegate = self
         AttentionNotifier.registerCategories()
         permissions.refresh()
+        // A UI test must not take the socket of the app the person has open.
+        if ProcessInfo.processInfo.environment["SMOOTHFLOW_UI_TEST"] != "1" { permissions.helper.start() }
 
         client.onEffects = { [weak self] effects in self?.handle(effects) }
         store.$focusedId.removeDuplicates().sink { [weak self] id in
@@ -186,6 +188,7 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         guard started, !didShutdown else { return }
         didShutdown = true
         mainWindow?.center.saveLayout()
+        permissions.helper.end()
         board.stop()
         keepTerminals(of: [])
         client.disconnect()

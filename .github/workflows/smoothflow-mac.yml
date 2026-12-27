@@ -65,11 +65,11 @@ jobs:
                   set -o pipefail
                   time xcodebuild -project SmoothFlow.xcodeproj -scheme SmoothFlow -configuration Debug \
                       -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY=- \
-                      -only-testing:SmoothFlowTests test 2>&1 \
+                      -only-testing:SmoothFlowTests -only-testing:SmoothFlowGuardTests test 2>&1 \
                       | grep -E "error:|warning: .*Swift|Test Case.*(failed|passed)|Executed|BUILD|TEST" || true
                   xcodebuild -project SmoothFlow.xcodeproj -scheme SmoothFlow -configuration Debug \
                       -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY=- \
-                      -only-testing:SmoothFlowTests test -quiet
+                      -only-testing:SmoothFlowTests -only-testing:SmoothFlowGuardTests test -quiet
 
             - name: UI tests (mock server + real engine)
               working-directory: apps/smoothflow

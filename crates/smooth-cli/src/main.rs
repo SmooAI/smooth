@@ -20,6 +20,8 @@ mod begin;
 mod chrome;
 mod ci_queue;
 mod claude;
+#[cfg(target_os = "macos")]
+mod computer;
 mod config;
 mod daemon_health;
 mod daemon_launcher;
@@ -63,6 +65,8 @@ mod mail_picker;
 mod mail_roster;
 #[cfg(unix)]
 mod mcp_chrome;
+#[cfg(target_os = "macos")]
+mod mcp_computer;
 mod mcp_flow;
 mod mcp_install;
 mod mcp_serve;
@@ -662,6 +666,12 @@ enum Commands {
     Chrome {
         #[command(subcommand)]
         cmd: chrome::ChromeCommands,
+    },
+    /// Use this Mac's apps through SmoothFlow, in the background and with your say per app
+    #[cfg(target_os = "macos")]
+    Computer {
+        #[command(subcommand)]
+        cmd: computer::ComputerCommands,
     },
     /// MCP server management (Playwright, GitHub, etc.)
     Mcp {
@@ -2400,6 +2410,8 @@ async fn run_main() -> Result<()> {
         // `serve` is async (runs the MCP server); the rest are sync config ops.
         #[cfg(unix)]
         Some(Commands::Chrome { cmd }) => chrome::dispatch(cmd),
+        #[cfg(target_os = "macos")]
+        Some(Commands::Computer { cmd }) => computer::dispatch(cmd),
         Some(Commands::Mcp { cmd: McpCommands::Serve }) => mcp_serve::serve_stdio().await,
         Some(Commands::Mcp { cmd }) => cmd_mcp(cmd),
         Some(Commands::Plugin { cmd }) => cmd_plugin(cmd),

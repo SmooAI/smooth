@@ -70,6 +70,15 @@ if [[ -d "$SPARKLE" ]]; then
 else
     echo "error: Sparkle.framework not embedded" >&2; exit 1
 fi
+# SmoothFlow Guard holds the permissions agents must not get. An entitlement that lets
+# others put code into it would give them away, so it is signed with none.
+GUARD="$APP/Contents/Helpers/SmoothFlow Guard.app"
+[[ -d "$GUARD" ]] || { echo "error: SmoothFlow Guard not embedded" >&2; exit 1; }
+sign "$GUARD"
+GUARD_ENT="$(codesign -d --entitlements - "$GUARD" 2>/dev/null || true)"
+GUARD_SIG="$(codesign -dv "$GUARD" 2>&1 || true)"
+[[ "$GUARD_ENT" != *"[Key]"* ]] || { echo "error: SmoothFlow Guard has entitlements" >&2; exit 1; }
+[[ "$GUARD_SIG" == *"runtime)"* ]] || { echo "error: SmoothFlow Guard lacks the hardened runtime" >&2; exit 1; }
 sign --entitlements entitlements.plist "$APP"
 codesign --verify --strict --deep "$APP"
 codesign -d --entitlements - "$APP" 2>/dev/null | grep -q personal-information.calendars || { echo "error: entitlements missing from signed app" >&2; exit 1; }
