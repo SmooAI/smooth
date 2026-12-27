@@ -3,6 +3,7 @@ import SwiftUI
 
 private enum SettingsPage: String, CaseIterable, Identifiable {
     case permissions = "Permissions"
+    case vault = "Vault"
     case attention = "Attention"
     case harnesses = "Harnesses"
     case terminal = "Terminal"
@@ -15,6 +16,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .permissions: "lock.shield"
+        case .vault: "key"
         case .attention: "bell"
         case .harnesses: "cpu"
         case .terminal: "terminal"
@@ -25,7 +27,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
     }
 }
 
-/// ⌘, — Resizable warm sidebar settings: Permissions, Attention, Harnesses,
+/// ⌘, — Resizable warm sidebar settings: Permissions, Vault, Attention, Harnesses,
 /// Terminal, Keyboard, Phones, Daemon.
 struct SettingsView: View {
     @ObservedObject var app: AppController
@@ -67,6 +69,22 @@ struct SettingsView: View {
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("settings.pane.permissions")
+                case .vault:
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                            pageHeader("Vault", subtitle: "Logins your agents can use without seeing the password. You say yes with Touch ID.")
+                            Button("Open the vault") { Task { await permissions.helper.openVault() } }
+                                .buttonStyle(PresencePrimaryButtonStyle())
+                                .accessibilityIdentifier("settings.vault.open")
+                            Text("The vault opens in SmoothFlow Guard, a small separate app, so that agents can't reach it through SmoothFlow.")
+                                .font(Theme.TextStyle.callout)
+                                .foregroundStyle(Color(Theme.muted))
+                        }
+                        .padding(Theme.Space.xl)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("settings.pane.vault")
                 case .attention:
                     attention
                         .accessibilityElement(children: .contain)

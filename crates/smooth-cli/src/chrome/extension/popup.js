@@ -65,6 +65,9 @@ async function render() {
     $('browsingState').textContent = browsing ? 'On' : 'Off';
     $('browsing').onchange = (e) => toggle(BROWSING, e.target.checked);
 
+    $('vaultCard').hidden = !browsing;
+    if (browsing) $('vaultCode').textContent = await SmoothVault.pairingCode(await SmoothVault.publicKey());
+
     // Trusted input builds on browsing; it can always be turned off.
     const canTrust = browsing || trusted;
     $('trusted').disabled = !canTrust;

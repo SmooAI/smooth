@@ -1,0 +1,8 @@
+format = 1
+vault_id = "24e3fd24-e981-4b16-a63d-8c1bf5233422"
+wrapped_key = "U1ZMVAEWgfsooFfv63eNFn3UPUReGr7NGW2Dv5Nun9ssvc7L4wsAvcARKhKSFLemDiUfCWTMLA1aqaYOD75h+c9tjSW1WNmYQ/Om3vw="
+check = "U1ZMVAHDZPKOg90cYSvDfRIPUkQBm22ghlP5QZOwu2afp8YaarGz9DOJrAhfUalfRURzLt5K2WqL"
+
+[kdf]
+algorithm = "hkdf-sha256"
+salt = "foNI8fKPtbVsD525H6p2Dw=="

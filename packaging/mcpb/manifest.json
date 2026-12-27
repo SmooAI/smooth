@@ -170,6 +170,10 @@
             "description": "Attach local files to a file input, as if picked in the file chooser. Only upload files the user asked you to. Needs trusted input."
         },
         {
+            "name": "browse_vault_fill",
+            "description": "Sign in with a login from the user's vault: fills the username, password or 6-digit code the page asks for, after the user approves with Touch ID. You never see the secret, and never need to: don't ask the user for a password. It only fills: press the page's sign-in button yourself, then use it again if the next page asks for the password or a code. Use it before browse_eval on a site, because a page where browse_eval ran gets no login."
+        },
+        {
             "name": "browse_wait_for",
             "description": "Wait until any of the given texts appears on the page (after a slow search, save or login)."
         },
@@ -368,6 +372,10 @@
         {
             "name": "settings_list",
             "description": "List Smooth's machine settings (~/.smooth/settings.toml): every key's effective value, its source (env/file/default), default, legacy SMOOTH_* env var, description, and whether a change needs a Big Smooth restart. Read-only; change one with `th settings set <key> <value>`."
+        },
+        {
+            "name": "vault_list",
+            "description": "The logins the user's vault has for one site: their names and usernames, never a secret."
         }
     ],
     "compatibility": {

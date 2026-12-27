@@ -21,6 +21,8 @@ use crate::error::{Result, VaultError};
 /// Leading bytes of every encrypted blob: format tag plus version.
 const MAGIC: &[u8; 5] = b"SVLT\x01";
 const NONCE_LEN: usize = 24;
+/// Characters in a recovery code, five bits each, without the dashes.
+const RECOVERY_CODE_CHARS: usize = 32;
 /// Bytes of salt for the passphrase KDF.
 pub const SALT_LEN: usize = 16;
 
@@ -138,6 +140,41 @@ impl KdfParams {
     }
 }
 
+/// Derive the key-encryption key from a recovery code (ADR-020).
+///
+/// The code is 160 random bits, so guessing it is hopeless and no slow hash is needed.
+/// `SmoothFlow Guard` writes vaults like this; `GuardTests/VaultTests.swift`
+/// and `tests/guard_format.rs` hold the two sides to the same bytes.
+///
+/// # Errors
+/// [`VaultError::WrongPassphrase`] when it isn't shaped like a recovery code.
+pub fn derive_from_recovery_code(code: &str, salt: &[u8]) -> Result<VaultKey> {
+    let code = normalise_recovery_code(code).ok_or(VaultError::WrongPassphrase)?;
+    let mut out = Zeroizing::new([0_u8; 32]);
+    hkdf::Hkdf::<sha2::Sha256>::new(Some(salt), code.as_bytes())
+        .expand(b"smooth-vault/v1/recovery", out.as_mut())
+        .map_err(|e| VaultError::Kdf(e.to_string()))?;
+    Ok(VaultKey(out))
+}
+
+/// Crockford base32 as a person copies it: any case, spaces and dashes, and the
+/// letters that look like digits. `None` unless 32 characters are left.
+fn normalise_recovery_code(code: &str) -> Option<Zeroizing<String>> {
+    let mut out = Zeroizing::new(String::with_capacity(RECOVERY_CODE_CHARS));
+    for c in code.chars().filter(|c| !c.is_whitespace() && *c != '-') {
+        let c = match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        };
+        if !(c.is_ascii_digit() || c.is_ascii_uppercase()) || c == 'U' || out.len() == RECOVERY_CODE_CHARS {
+            return None;
+        }
+        out.push(c);
+    }
+    (out.len() == RECOVERY_CODE_CHARS).then_some(out)
+}
+
 /// Fresh random salt for [`derive`].
 #[must_use]
 pub fn new_salt() -> [u8; SALT_LEN] {
@@ -163,6 +200,25 @@ pub fn derive(passphrase: &str, salt: &[u8], params: KdfParams) -> Result<VaultK
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "unwrap/expect are the idiom for test assertions")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recovery_code_reads_the_same_however_it_was_copied() {
+        let plain = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+        let want = *derive_from_recovery_code(plain, b"salt").unwrap().expose_bytes();
+        for copied in ["0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ", " oi23 4567 89ab cdef ghjk mnpq rstv wxyz\n"] {
+            assert_eq!(derive_from_recovery_code(copied, b"salt").unwrap().expose_bytes(), &want);
+        }
+        assert_ne!(derive_from_recovery_code(plain, b"pepper").unwrap().expose_bytes(), &want);
+        for wrong in [
+            "",
+            "0123",
+            "0123456789ABCDEFGHJKMNPQRSTVWXYU",
+            "0123456789ABCDEFGHJKMNPQRSTVWXYZ0",
+            "0123456789ABCDEFGHJKMNPQRSTVWXYé",
+        ] {
+            assert!(matches!(derive_from_recovery_code(wrong, b"salt"), Err(VaultError::WrongPassphrase)), "{wrong}");
+        }
+    }
 
     #[test]
     fn seal_then_open_round_trips() {

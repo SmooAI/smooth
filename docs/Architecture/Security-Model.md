@@ -23,7 +23,7 @@ The daemon binds `127.0.0.1`. If the user turns on `tailscale.serve` (off by def
 
 ## Credential vault (ADR-015)
 
-`th vault` stores logins, authenticator seeds, cards and addresses so an agent can use them without reading them. Full design: [ADR-015](../Decisions/ADR-015-smooth-vault.md).
+`th vault` stores logins, authenticator seeds, cards and addresses so an agent can use them without reading them. Full design: [ADR-015](../Decisions/ADR-015-smooth-vault.md), and [ADR-020](../Decisions/ADR-020-vault-in-smoothflow-guard.md) for how agents use it: SmoothFlow Guard holds the key behind Touch ID and seals each login for the browser extension, so neither the daemon nor `th` ever has it. Guide: [Vault](../Engineering/Vault.md).
 
 - **Guarantee:** no command, tool or API returns a stored secret. The model-visible view of an item is its title, sites, username and a card's last four digits.
 - **Entry:** a secret is typed at a masked prompt or piped on stdin. No flag accepts one, so none reaches argv or shell history.

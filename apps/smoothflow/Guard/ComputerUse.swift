@@ -37,11 +37,17 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
     /// Shorter than a harness waits for a tool, so that the agent hears why.
     var patience: TimeInterval = 45
 
-    init(now: @escaping @Sendable () -> Date = { Date() }) { self.now = now }
+    private let vault: VaultKeeper?
+
+    init(vault: VaultKeeper? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.vault = vault
+        self.now = now
+    }
 
     func start() {
         let s = ComputerServer { [weak self] method, agent, params in
             guard let self else { throw ComputerError("SmoothFlow Guard is closing") }
+            if let vault = self.vault, method.hasPrefix("vault.") { return try vault.handle(method, agent: agent, params) }
             return try self.handle(method, agent: agent, params)
         }
         do { try s.start(); server = s } catch { NSLog("computer use is off: \(error)") }

@@ -80,6 +80,12 @@ final class GuardLink: ObservableObject {
         await refresh()
     }
 
+    /// The vault's window is the Guard's: nothing of it passes through here.
+    func openVault() async {
+        NSApp.yieldActivation(toApplicationWithBundleIdentifier: "ai.smoo.smoothflow.guard")
+        _ = await ask("vault.open")
+    }
+
     private func ask(_ method: String, _ params: [String: Any] = [:]) async -> [String: Any]? {
         guard let line = try? JSONSerialization.data(withJSONObject: ["method": method, "agent": "SmoothFlow", "params": params]) else { return nil }
         return await withCheckedContinuation { done in

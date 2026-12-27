@@ -27,6 +27,8 @@ chacha20poly1305 = "0.10"
 argon2 = "0.5"
 # RFC 6238 one-time codes.
 hmac = "0.12"
+# The recovery code's key (ADR-020): a random code needs no slow hash.
+hkdf = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
 zeroize = "1"

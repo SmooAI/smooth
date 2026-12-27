@@ -121,6 +121,10 @@ The builders live in `extension/cdp.js` (pure functions, no `chrome.*`). `node s
 | —                                                             | `browse_groups`                                                              |
 | `resize_window`, `gif_creator`, `upload_image`, `shortcuts_*` | Not done                                                                     |
 
+## Signing in from the vault
+
+`browse_vault_fill` signs in with a login the agent never sees ([[Vault]]). It changes what the other tools may do in that tab: answers have the login blotted out, and `browse_screenshot`, key combinations and `browse_eval` are refused while they could show it. `browse_eval` in turn closes a site to the vault until all of its tabs were closed. `node scripts/chrome-vault-smoke.mjs` loads the real extension in headless Chrome and tries to get a password out; **a new tool that reads a page belongs in it**.
+
 ## Popup
 
 The toolbar popup (`popup.html`/`popup.js`) uses Presence, Smooth's design language: a warm ground, the ringed `th` mark, and coral for "on".
