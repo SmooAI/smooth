@@ -1,5 +1,17 @@
 # @smooai/smooth
 
+## 0.111.0
+
+### Minor Changes
+
+- ae349d2: Agents can use Mac apps through SmoothFlow, in the background. `th computer` and the `computer_*` tools read an app's windows as text, click, type, scroll and choose menus without taking your pointer or focus. You are asked about each app, and a Stop button shows while an agent is at work. The permission belongs to a small separate app, SmoothFlow Guard, so agents don't inherit it. Needs the next SmoothFlow for Mac.
+- 006c416: Agents can sign in with a login they never see. Keep logins in the vault in SmoothFlow (Settings, Vault); when an agent reaches a sign-in page it uses `browse_vault_fill`, you say yes with Touch ID, and the browser extension fills in the username, password or 6-digit code. The agent is only told what was filled: the page is sealed against snapshots, screenshots, copying and `browse_eval`. Run `th chrome install` and reload the extension. Needs the next SmoothFlow for Mac.
+- c6c640b: Approve an agent's sign-in from your iPhone with Face ID. Connect the phone once in the vault's window on the Mac (scan the code, then touch the sensor); after that the question comes to both, and the first answer counts. The daemon only carries it: the question is signed by SmoothFlow Guard and the answer is a key from the phone's security chip. Needs the next SmoothFlow for Mac and iPhone.
+
+### Patch Changes
+
+- 97deb9b: The SmoothFlow release tries again when macOS is briefly too busy to pack the disk image.
+
 ## 0.110.2
 
 ### Patch Changes
