@@ -337,4 +337,175 @@ final class VaultTests: XCTestCase {
     func testThePairingCodeIsTheExtensionsToo() {
         XCTAssertEqual(VaultCrypto.pairingCode(for: Data(repeating: 7, count: 65)), "8EMD-5M80")
     }
+
+    // MARK: yes from the phone
+
+    /// What the phone app does, with a key in memory where it has the chip and a face.
+    private struct Pretend {
+        var id = "phone-0123456789", key = P256.KeyAgreement.PrivateKey(), link: PhoneApproval.Link
+        var hello: PhoneApproval.Hello { .init(link: link, phone: id, name: "Ada's iPhone", key: key.publicKey.x963Representation) }
+
+        func sealed(_ q: PhoneApproval.Question, _ s: PhoneApproval.Signed, choice: String? = nil) throws -> PhoneApproval.Sealed {
+            let face = try key.sharedSecretFromKeyAgreement(with: .init(x963Representation: q.half))
+            return try PhoneApproval.seal(.init(choice: choice ?? q.choices[0].id, key: PhoneApproval.wrapping(face, phone: id)), to: q, question: s.question)
+        }
+    }
+
+    private func json(_ v: some Encodable) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(v)) }
+
+    private func code() throws -> PhoneApproval.Link {
+        try keeper.showCode()
+        let shown = expectation(for: NSPredicate { [keeper] _, _ in if case .shown = keeper.joining { true } else { false } }, evaluatedWith: nil)
+        wait(for: [shown], timeout: 5)
+        guard case let .shown(l) = keeper.joining else { throw VaultError("no code") }
+        return try PhoneApproval.Link(l.url)
+    }
+
+    private func say(_ h: PhoneApproval.Hello) throws { _ = try keeper.handle("vault.phone.hello", agent: "x", ["hello": json(h)]) }
+
+    private func connectPhone() throws -> Pretend {
+        let p = try Pretend(link: code())
+        try say(p.hello)
+        try keeper.join(p.hello, p.link)
+        return p
+    }
+
+    private func asked(_ p: Pretend, seen: String? = nil) throws -> PhoneApproval.Asked {
+        var with: [String: Any] = ["phone": p.id]
+        with["seen"] = seen
+        return try JSONDecoder().decode(PhoneApproval.Asked.self, from: JSONSerialization.data(withJSONObject: keeper.handle("vault.phone.questions", agent: "x", with)))
+    }
+
+    private func yes(_ p: Pretend, _ q: PhoneApproval.Question, _ s: PhoneApproval.Signed, _ sealed: PhoneApproval.Sealed? = nil) throws {
+        _ = try keeper.handle("vault.phone.yes", agent: "x", ["phone": p.id, "question": q.id, "signed": s.question.base64EncodedString(), "sealed": json(sealed ?? p.sealed(q, s))])
+    }
+
+    /// A vault, a browser, a phone, and ivy waiting for an answer.
+    private func waiting() throws -> (Pretend, PhoneApproval.Question, PhoneApproval.Signed) {
+        keeper.phonePatience = 0.05
+        _ = try keeper.create()
+        try add("Shop", "ada", "hunter2-not-real")
+        try pair()
+        let p = try connectPhone()
+        XCTAssertTrue(said { _ = try fill() }.contains("hasn't answered"))
+        let a = try asked(p)
+        XCTAssertTrue(a.connected)
+        let s = try XCTUnwrap(a.questions.first)
+        return try (p, s.opened(mac: p.link.mac, phone: p.id), s)
+    }
+
+    func testAPhoneSaysYesWithoutAFinger() throws {
+        let (p, q, s) = try waiting()
+        XCTAssertEqual([q.agent, q.site, q.choices[0].username], ["ivy", "shop.example.test", "ada"])
+        XCTAssertFalse(String(decoding: s.question, as: UTF8.self).contains("hunter2"))
+        let touched = finger.asked.count
+        try yes(p, q, s)
+        XCTAssertEqual(try fill()["password"], "hunter2-not-real")
+        XCTAssertEqual(finger.asked.count, touched)
+        XCTAssertTrue(said { _ = try fill(agent: "other") }.contains("hasn't answered"), "for ivy only")
+        keeper.refresh()
+        let seen = expectation(for: NSPredicate { [keeper] _, _ in keeper.uses.first?.by == "Ada's iPhone" }, evaluatedWith: nil)
+        wait(for: [seen], timeout: 5)
+    }
+
+    func testAYesCountsOnceAndOnlyForWhatWasShown() throws {
+        let (p, q, s) = try waiting()
+        let good = try p.sealed(q, s)
+        // Somebody in the middle, without the face.
+        XCTAssertThrowsError(try yes(p, q, s, PhoneApproval.seal(.init(choice: q.choices[0].id, key: VaultCrypto.random(32)), to: q, question: s.question)))
+        // The question shown was another one.
+        var other = q
+        other.site = "bank.example.test"
+        let fake = try PhoneApproval.Signed(other, by: .init())
+        XCTAssertThrowsError(try yes(p, other, fake, p.sealed(other, fake)))
+        XCTAssertThrowsError(try fake.opened(mac: p.link.mac, phone: p.id), "and the phone doesn't take it")
+        XCTAssertThrowsError(try s.opened(mac: p.link.mac, phone: "phone-somebody-else"))
+        XCTAssertThrowsError(try yes(p, q, s, p.sealed(q, s, choice: "another-login")))
+        XCTAssertTrue(said { _ = try fill() }.contains("hasn't answered"))
+        try yes(p, q, s, good)
+        XCTAssertThrowsError(try yes(p, q, s, good))
+
+        // The next question: what the face gave last time opens nothing.
+        keeper.lockUp()
+        XCTAssertTrue(said { _ = try fill() }.contains("hasn't answered"))
+        let s2 = try asked(p).questions[0], q2 = try s2.opened(mac: p.link.mac, phone: p.id)
+        XCTAssertNotEqual(q2.half, q.half)
+        let old = try PhoneApproval.wrapping(p.key.sharedSecretFromKeyAgreement(with: .init(x963Representation: q.half)), phone: p.id)
+        XCTAssertThrowsError(try yes(p, q2, s2, PhoneApproval.seal(.init(choice: q2.choices[0].id, key: old), to: q2, question: s2.question)))
+        XCTAssertThrowsError(try yes(p, q2, s2, good))
+        try yes(p, q2, s2)
+        XCTAssertNoThrow(try fill())
+    }
+
+    func testOnlyThePhoneThatSawTheCodeAndTheFingerGetIn() throws {
+        keeper.phonePatience = 0.05
+        _ = try keeper.create()
+        let real = try code()
+        var guessed = real
+        guessed.secret = VaultCrypto.random(32)
+        XCTAssertThrowsError(try say(Pretend(link: guessed).hello))
+        // One key exchanged for another on the way.
+        let p = Pretend(link: real)
+        var h = p.hello
+        h.key = P256.KeyAgreement.PrivateKey().publicKey.x963Representation
+        XCTAssertThrowsError(try say(h))
+        XCTAssertFalse(try asked(p).connected)
+
+        try say(p.hello)
+        XCTAssertFalse(try asked(p).connected, "not before the finger")
+        XCTAssertThrowsError(try say(Pretend(link: real).hello), "a code is good for one phone")
+        finger.isYes = false
+        XCTAssertThrowsError(try keeper.join(p.hello, real))
+        XCTAssertFalse(try asked(p).connected)
+        finger.isYes = true
+        try keeper.join(p.hello, real)
+        XCTAssertTrue(try asked(p).connected)
+
+        let late = try code()
+        time += VaultKeeper.codeLasts + 1
+        XCTAssertThrowsError(try say(Pretend(link: late).hello))
+    }
+
+    func testNoFromThePhoneNeedsThePhone() throws {
+        let (p, q, _) = try waiting()
+        func no(_ proof: Data) throws { _ = try keeper.handle("vault.phone.no", agent: "x", ["phone": p.id, "question": q.id, "proof": proof.base64EncodedString()]) }
+        XCTAssertThrowsError(try no(VaultCrypto.random(32)))
+        XCTAssertThrowsError(try no(PhoneApproval.no("another", PhoneApproval.lasting(p.link.secret))))
+        try no(PhoneApproval.no(q.id, PhoneApproval.lasting(p.link.secret)))
+        XCTAssertTrue(said { _ = try fill() }.contains("said no"))
+        XCTAssertTrue(try asked(p).questions.isEmpty)
+    }
+
+    func testADisconnectedPhoneOpensNothing() throws {
+        let (p, q, s) = try waiting()
+        try keeper.disconnect(VaultPhones(drawer: box).all[0])
+        XCTAssertFalse(try asked(p).connected)
+        XCTAssertThrowsError(try yes(p, q, s))
+        XCTAssertTrue(said { _ = try fill() }.contains("hasn't answered"))
+    }
+
+    func testAPhoneHearsOfAQuestionWhileItWaits() throws {
+        let (p, q, s) = try waiting()
+        try yes(p, q, s)
+        let quiet = try asked(p)
+        XCTAssertTrue(quiet.questions.isEmpty)
+        keeper.phonePatience = 10
+        let heard = expectation(description: "heard")
+        DispatchQueue.global().async {
+            let a = try? self.asked(p, seen: quiet.seen)
+            XCTAssertEqual(a?.questions.count, 1)
+            heard.fulfill()
+        }
+        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertTrue(said { _ = try fill(agent: "bob") }.contains("hasn't answered"))
+        wait(for: [heard], timeout: 5)
+    }
+
+    func testTheCodeSurvivesBeingACode() throws {
+        let link = PhoneApproval.Link(mac: P256.Signing.PrivateKey().publicKey.x963Representation, secret: VaultCrypto.random(32), name: "Ada's Mac & co")
+        XCTAssertEqual(try PhoneApproval.Link(link.url + "\n"), link)
+        for bad in ["smoothflow://pair?v=1", "smoothflow://approvals?v=2", "smoothflow://approvals?v=1&k=AAAA&s=AAAA", ""] { XCTAssertThrowsError(try PhoneApproval.Link(bad)) }
+        XCTAssertEqual(PhoneApproval.shownName("  a\u{202E}b\nc ", "Phone"), "abc")
+        XCTAssertEqual(PhoneApproval.shownName("\u{200B}", "Phone"), "Phone")
+    }
 }

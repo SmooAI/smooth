@@ -214,6 +214,10 @@ struct PairSheet: View {
     }
 
     private func pair(_ text: String) {
+        if PhoneApproval.Link.looksLike(text) {
+            do { env.pendingApprovalLink = try PhoneApproval.Link(text) } catch { client.pairingMessage = error.localizedDescription }
+            return
+        }
         do {
             let link = try PairingLink.parse(text)
             guard handled != link || !client.isPairing else { return }

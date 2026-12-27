@@ -11,6 +11,7 @@ on:
             # The pearls in 3D, which both apps build.
             - 'apps/smoothflow/Sources/PearlSpace/**'
             - 'apps/smoothflow/Sources/Shared/**'
+            - 'apps/smoothflow/Guard/Shared/**'
             - 'crates/smooth-daemon/tests/fixtures/flow-e2e-v1.json'
             - 'spec/vectors/**'
             - '.github/workflows/smoothflow-ios.yml'

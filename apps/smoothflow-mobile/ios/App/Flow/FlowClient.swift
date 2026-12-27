@@ -21,6 +21,11 @@ final class FlowClient {
         guard let self else { throw CancellationError() }
         return try await askBoard(what, with)
     })
+    /// Sign-ins on the Mac that wait for this phone's yes.
+    @ObservationIgnored private(set) lazy var approvals = Approvals(ask: { [weak self] with in
+        guard let self else { throw CancellationError() }
+        return try await askBoard("vault", .object(with))
+    })
     private let env: FlowEnvironment
     private let pairingStore: PairingStore
     private var socket: MacSocket?

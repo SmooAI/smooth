@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 /// The vault for the person: make it, add and change logins, see who used what. It lives
@@ -35,6 +36,7 @@ final class VaultWindow: NSObject, NSWindowDelegate {
         window?.contentView = nil
         window = nil
         keeper.connecting = nil
+        keeper.hideCode()
     }
 
     /// Without a menu, ⌘V does nothing in a field.
@@ -55,6 +57,22 @@ final class VaultWindow: NSObject, NSWindowDelegate {
         }
         return bar
     }
+}
+
+/// A sheet is a window of its own, which other programs could take a picture of.
+private struct Unseen: NSViewRepresentable {
+    final class Look: NSView {
+        override func viewWillMove(toWindow w: NSWindow?) {
+            w?.sharingType = .none
+            super.viewWillMove(toWindow: w)
+        }
+    }
+    func makeNSView(context _: Context) -> Look { Look() }
+    func updateNSView(_: Look, context _: Context) {}
+}
+
+extension View {
+    func unseenByOthers() -> some View { background(Unseen()) }
 }
 
 struct VaultView: View {
@@ -88,10 +106,13 @@ struct VaultView: View {
         .background(Color(Theme.ground))
         .disabled(isBusy)
         .sheet(item: $editing) { l in
-            VaultLoginForm(login: l) { changed in try keeper.save(changed) }
+            VaultLoginForm(login: l) { changed in try keeper.save(changed) }.unseenByOthers()
         }
         .sheet(isPresented: Binding(get: { keeper.connecting != nil && keeper.state == .ready }, set: { if !$0 { keeper.connecting = nil } })) {
-            ConnectBrowserView(keeper: keeper)
+            ConnectBrowserView(keeper: keeper).unseenByOthers()
+        }
+        .sheet(isPresented: Binding(get: { keeper.joining != nil && keeper.state == .ready }, set: { if !$0 { keeper.hideCode() } })) {
+            ConnectPhoneView(keeper: keeper).unseenByOthers()
         }
         .confirmationDialog("Delete \(removing?.title ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { s in
             Button("Delete", role: .destructive) { work { try keeper.remove(s) } }
@@ -167,10 +188,22 @@ struct VaultView: View {
                 }
             }
         }
+        section("Approve from your phone") {
+            ForEach(keeper.phones) { p in
+                line("\(p.name), since \(p.since.formatted(date: .abbreviated, time: .omitted))", nil) {
+                    Button("Disconnect") { work { try keeper.disconnect(p) } }.buttonStyle(PresenceSecondaryButtonStyle()).controlSize(.small)
+                }
+            }
+            if keeper.phones.isEmpty {
+                Text("When you are away from the Mac, say yes with Face ID in SmoothFlow on your iPhone.").font(Theme.TextStyle.body).foregroundStyle(Color(Theme.muted))
+            }
+            Button("Connect a phone") { work { try keeper.showCode() } }.buttonStyle(PresenceSecondaryButtonStyle())
+                .accessibilityIdentifier("vault.phone.add")
+        }
         if !keeper.uses.isEmpty {
             section("Last used") {
                 ForEach(keeper.uses.prefix(30)) { u in
-                    line("\(u.agent) signed in to \(VaultOrigin.shown(u.origin))", "\(u.title): \(u.what.joined(separator: ", "))") {
+                    line("\(u.agent) signed in to \(VaultOrigin.shown(u.origin))", "\(u.title): \(u.what.joined(separator: ", "))\(u.by.map { ". Approved on \($0)" } ?? "")") {
                         Text(u.at.formatted(date: .abbreviated, time: .shortened)).font(Theme.TextStyle.caption).foregroundStyle(Color(Theme.muted))
                     }
                 }
@@ -305,6 +338,72 @@ private struct ConnectBrowserView: View {
             do { try keeper.connect(key, code: typed, name: "Chrome"); why = nil } catch { why = error.localizedDescription }
             await MainActor.run { isBusy = false; problem = why }
         }
+    }
+}
+
+private struct ConnectPhoneView: View {
+    @ObservedObject var keeper: VaultKeeper
+    @State private var problem: String?
+    @State private var isBusy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            Text("Connect a phone").font(Theme.TextStyle.sectionTitle).foregroundStyle(Color(Theme.ink))
+            switch keeper.joining {
+            case let .shown(link):
+                Text("Scan this with your iPhone's camera. It opens SmoothFlow, which has to be paired with this Mac already.")
+                    .fixedSize(horizontal: false, vertical: true)
+                if let code = Self.picture(of: link.url) {
+                    // Black on white in dark mode too: some cameras need it.
+                    Image(nsImage: code).interpolation(.none).resizable().frame(width: 240, height: 240)
+                        .padding(Theme.Space.md)
+                        .background(.white, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel("Code for your phone")
+                }
+                Text("Good for one phone, for five minutes.").font(Theme.TextStyle.caption)
+            case let .answered(h, link):
+                Text("\(h.name) scanned the code. With Face ID it will then be able to approve every sign-in, like your finger here.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(isBusy ? "Touch the sensor…" : "Allow with Touch ID") {
+                    isBusy = true
+                    problem = nil
+                    Task.detached {
+                        let why: String?
+                        do { try keeper.join(h, link); why = nil } catch { why = error.localizedDescription }
+                        await MainActor.run { isBusy = false; problem = why }
+                    }
+                }
+                .buttonStyle(PresencePrimaryButtonStyle()).disabled(isBusy)
+                .accessibilityIdentifier("vault.phone.allow")
+            case let .done(name):
+                Text("\(name) can approve sign-ins now.")
+            case nil:
+                EmptyView()
+            }
+            if let problem { Text(problem).foregroundStyle(Color(Theme.danger)).fixedSize(horizontal: false, vertical: true) }
+            HStack {
+                Spacer()
+                if case .done = keeper.joining {
+                    Button("Done") { keeper.hideCode() }.buttonStyle(PresencePrimaryButtonStyle())
+                } else {
+                    Button("Cancel") { keeper.hideCode() }.buttonStyle(PresenceSecondaryButtonStyle())
+                }
+            }
+        }
+        .font(Theme.TextStyle.body)
+        .foregroundStyle(Color(Theme.muted))
+        .padding(Theme.Space.xl)
+        .frame(width: 420)
+        .background(Color(Theme.ground))
+    }
+
+    static func picture(of text: String) -> NSImage? {
+        let f = CIFilter.qrCodeGenerator()
+        f.message = Data(text.utf8)
+        f.correctionLevel = "M"
+        guard let out = f.outputImage, let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
+        return NSImage(cgImage: cg, size: out.extent.size)
     }
 }
 

@@ -81,6 +81,8 @@ final class FlowEnvironment {
     var pendingSessionId: String?
     /// A pairing link (`smoothflow://pair?…`, from the Camera app) waiting for the Pair screen.
     var pendingPairingLink: PairingLink?
+    /// The code from the vault's window on the Mac (`smoothflow://approvals?…`).
+    var pendingApprovalLink: PhoneApproval.Link?
 
     init(store: FlowSettingsStore = .forProcess()) {
         self.store = store

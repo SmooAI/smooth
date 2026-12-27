@@ -4,7 +4,8 @@ import Foundation
 
 /// The vault as this app runs it: the person's side (make it, add a login) and the agents'
 /// side (ask that a login is filled into a page). An agent never gets a password. It gets
-/// a parcel only the browser's extension can open, after the person's finger said yes.
+/// a parcel only the browser's extension can open, after the person's finger said yes, or
+/// their face on a phone they connected.
 ///
 /// One yes lets that agent use that login on that site for an hour. Until then only that
 /// login is in memory; the vault key itself is dropped as soon as it was used.
@@ -31,6 +32,24 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
         var origin: String
         var what: [String]
         var at: Date
+        /// The phone that said yes; nil is this Mac.
+        var by: String?
+    }
+
+    private typealias Grant = (until: Date, login: VaultLogin, by: String?)
+    private struct Asked {
+        var q: Question
+        var at: Date
+        /// For a phone's answer to this question and no other.
+        let answer = P256.KeyAgreement.PrivateKey()
+    }
+
+    /// A code on the screen, waiting for a phone.
+    enum Joining: Equatable {
+        case shown(PhoneApproval.Link)
+        /// This one answered; the finger is next.
+        case answered(PhoneApproval.Hello, PhoneApproval.Link)
+        case done(String)
     }
 
     struct Browser: Codable, Equatable, Identifiable {
@@ -48,6 +67,8 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
     @Published private(set) var logins: [VaultSummary] = []
     @Published private(set) var uses: [Use] = []
     @Published private(set) var browsers: [Browser] = []
+    @Published private(set) var phones: [VaultPhones.Phone] = []
+    @Published private(set) var joining: Joining?
     /// Set when an agent's request needs the window: a site to add, or a browser to connect.
     @Published var connecting: Data?
 
@@ -55,20 +76,28 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
     private let drawer: any VaultDrawer
     private let finger: any VaultFinger
     private let lock: VaultLock
+    private let phoneBook: VaultPhones
+    /// One phone at a time: its key is sealed anew after every use.
+    private let phoneTurn = NSLock()
     private let now: @Sendable () -> Date
     /// Guards what is below; signalled by an answer.
     private let gate = NSCondition()
-    private var questions: [(q: Question, at: Date)] = []
-    private var grants: [String: (until: Date, login: VaultLogin)] = [:]
+    private var questions: [Asked] = []
+    private var grants: [String: Grant] = [:]
+    /// The code on the screen, until a phone used it.
+    private var link: (link: PhoneApproval.Link, until: Date)?
     private var refused: [String: Date] = [:]
     /// Shorter than a harness waits for a tool, so that the agent hears why.
     var patience: TimeInterval = 45
+    /// How long a phone waits for something new before it asks again.
+    var phonePatience: TimeInterval = 20
     var openWindow: @MainActor () -> Void = {}
 
     static let grantLasts: TimeInterval = 60 * 60
     static let refusalLasts: TimeInterval = 10 * 60
     private static let questionLasts: TimeInterval = 10 * 60
     private static let usesKept = 500
+    static let codeLasts: TimeInterval = 5 * 60
     static let defaultFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".smooth/vault")
 
     init(folder: URL = VaultKeeper.defaultFolder, drawer: any VaultDrawer = KeychainDrawer(), finger: any VaultFinger = TouchID(), now: @escaping @Sendable () -> Date = { Date() }) {
@@ -77,6 +106,7 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
         self.finger = finger
         self.now = now
         lock = VaultLock(drawer: drawer, finger: finger)
+        phoneBook = VaultPhones(drawer: drawer)
     }
 
     // MARK: what this app remembers
@@ -90,12 +120,13 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
     func refresh() {
         let id = try? files.meta().id
         let state: State = id.map { lock.has($0) ? .ready : .locked } ?? .none
-        let logins = state == .ready ? index(id!) : [], uses = kept("uses", [Use].self) ?? [], browsers = pairs
+        let logins = state == .ready ? index(id!) : [], uses = kept("uses", [Use].self) ?? [], browsers = pairs, phones = phoneBook.all
         DispatchQueue.main.async {
             self.state = state
             self.logins = logins
             self.uses = uses
             self.browsers = browsers
+            self.phones = phones
         }
     }
 
@@ -173,16 +204,134 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
         refresh()
     }
 
-    private func forget(_ which: ((until: Date, login: VaultLogin)) -> Bool) {
+    private func forget(_ which: (Grant) -> Bool) {
         gate.withLock { grants = grants.filter { !which($0.value) } }
     }
 
     /// The Mac was locked or put to sleep: every agent asks again.
     func lockUp() { forget { _ in true } }
 
+    // MARK: phones
+
+    /// Shows a code for one phone.
+    func showCode() throws {
+        let link = try PhoneApproval.Link(mac: phoneBook.identity().publicKey.x963Representation, secret: VaultCrypto.random(32),
+                                          name: PhoneApproval.shownName(Host.current().localizedName ?? "", "your Mac"))
+        gate.withLock { self.link = (link, now() + Self.codeLasts) }
+        DispatchQueue.main.async { self.joining = .shown(link) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.codeLasts) { [weak self] in
+            if self?.joining == .shown(link) { self?.hideCode() }
+        }
+    }
+
+    func hideCode() {
+        gate.withLock { link = nil }
+        DispatchQueue.main.async { self.joining = nil }
+    }
+
+    /// The finger that lets the phone in. The person sees its name first.
+    func join(_ h: PhoneApproval.Hello, _ link: PhoneApproval.Link) throws {
+        guard h.isRight(for: link) else { throw VaultError("that phone didn't scan the code") }
+        let key = try unlock("let \(h.name) approve sign-ins with Face ID")
+        try phoneTurn.withLock { try phoneBook.add(h, secret: link.secret, vaultKey: key, vault: files.meta().id, now: now()) }
+        gate.withLock { gate.broadcast() }
+        DispatchQueue.main.async { self.joining = .done(h.name) }
+        refresh()
+    }
+
+    func disconnect(_ p: VaultPhones.Phone) throws {
+        try phoneTurn.withLock { try phoneBook.remove(p.id) }
+        gate.withLock { gate.broadcast() }
+        refresh()
+    }
+
+    /// All of this comes through the daemon, where agents can speak too. What counts is
+    /// proven: by the code's secret, by the phone's key, or it says nothing new.
+    private func phone(_ method: String, _ p: ComputerServer.Params) throws -> Any {
+        func read<T: Decodable>(_: T.Type, _ v: Any?) throws -> T {
+            guard let v, let d = try? JSONSerialization.data(withJSONObject: v), let t = try? JSONDecoder().decode(T.self, from: d) else {
+                throw VaultError("SmoothFlow on the phone and on the Mac don't fit together: update both")
+            }
+            return t
+        }
+        switch method {
+        case "vault.phone.hello":
+            var h = try read(PhoneApproval.Hello.self, p["hello"])
+            let shown = gate.withLock { () -> PhoneApproval.Link? in
+                guard let l = link, l.until > now(), h.isRight(for: l.link) else { return nil }
+                link = nil
+                return l.link
+            }
+            guard let shown else { throw VaultError("that code isn't on your Mac's screen any more: show a new one") }
+            guard 8 ... 80 ~= h.phone.count, (try? P256.KeyAgreement.PublicKey(x963Representation: h.key)) != nil else { throw VaultError("that phone can't be used") }
+            // The proof covers the name it sent; what the person reads is cleaned.
+            let name = PhoneApproval.shownName(h.name, "Phone")
+            if name != h.name { h = PhoneApproval.Hello(link: shown, phone: h.phone, name: name, key: h.key) }
+            DispatchQueue.main.async { [h] in self.joining = .answered(h, shown) }
+            return ["ok": true]
+        case "vault.phone.questions":
+            return try JSONSerialization.jsonObject(with: JSONEncoder().encode(phoneQuestions(p["phone"] as? String ?? "", seen: p["seen"] as? String)))
+        case "vault.phone.yes":
+            let sealed = try read(PhoneApproval.Sealed.self, p["sealed"])
+            try phoneYes(p["phone"] as? String ?? "", p["question"] as? String ?? "", signed: (p["signed"] as? String).flatMap { Data(base64Encoded: $0) } ?? Data(), sealed)
+            return ["ok": true]
+        case "vault.phone.no":
+            let id = p["question"] as? String ?? "", mac = (p["proof"] as? String).flatMap { Data(base64Encoded: $0) } ?? Data()
+            guard let who = phoneBook[p["phone"] as? String ?? ""], PhoneApproval.isNo(mac, id, who.no) else { throw VaultError("this phone isn't connected to the vault") }
+            if let a = gate.withLock({ questions.first { $0.q.id.uuidString == id } }) { refuse(a.q) }
+            return ["ok": true]
+        default:
+            throw VaultError("unknown request \(method): is SmoothFlow up to date?")
+        }
+    }
+
+    /// Waits until there is something this phone hasn't `seen`.
+    private func phoneQuestions(_ id: String, seen: String?) throws -> PhoneApproval.Asked {
+        let until = Date() + phonePatience
+        gate.lock()
+        defer { gate.unlock() }
+        while true {
+            let who = phoneBook[id]
+            questions.removeAll { now().timeIntervalSince($0.at) > Self.questionLasts }
+            let open = who == nil ? [] : questions.filter { if case .fill = $0.q.kind { true } else { false } }
+            let state = ([who.map { $0.half.base64EncodedString() } ?? "-"] + open.map(\.q.id.uuidString)).joined(separator: " ")
+            let token = Data(SHA256.hash(data: Data(state.utf8))).prefix(12).base64EncodedString()
+            if token != seen || !gate.wait(until: until) {
+                guard let who else { return .init(connected: false, questions: [], seen: token) }
+                let key = try phoneBook.identity()
+                return try .init(connected: true, questions: open.map { try .init(Self.forPhone($0, who), by: key) }, seen: token)
+            }
+        }
+    }
+
+    private static func forPhone(_ a: Asked, _ who: VaultPhones.Phone) -> PhoneApproval.Question {
+        guard case let .fill(logins) = a.q.kind else { preconditionFailure("only logins go to a phone") }
+        return .init(id: a.q.id.uuidString, phone: who.id, agent: a.q.agent, site: VaultOrigin.shown(a.q.origin), around: a.q.around.map(VaultOrigin.shown),
+                     choices: logins.map { .init(id: $0.id, title: $0.title, username: $0.username) },
+                     until: Int((a.at + questionLasts).timeIntervalSince1970), half: who.half, answerTo: a.answer.publicKey.x963Representation)
+    }
+
+    /// `signed` is the question as the phone saw it. It is bound into the seal, and has to be
+    /// what this Mac asks now: same agent, site and logins.
+    private func phoneYes(_ id: String, _ question: String, signed: Data, _ sealed: PhoneApproval.Sealed) throws {
+        phoneTurn.lock()
+        defer { phoneTurn.unlock() }
+        guard let who = phoneBook[id] else { throw VaultError("this phone isn't connected to the vault") }
+        guard let a = gate.withLock({ questions.first { $0.q.id.uuidString == question && now().timeIntervalSince($0.at) <= Self.questionLasts } }), case let .fill(offered) = a.q.kind else {
+            throw VaultError("that was already answered, or nobody waits for it any more")
+        }
+        guard let seen = try? JSONDecoder().decode(PhoneApproval.Question.self, from: signed), seen == Self.forPhone(a, who),
+              let yes = try? PhoneApproval.open(sealed, with: a.answer, question: signed) else {
+            throw VaultError("the question changed meanwhile: look at it again")
+        }
+        guard let s = offered.first(where: { $0.id == yes.choice }) else { throw VaultError("that login is not for this site") }
+        try allow(a.q, s, key: phoneBook.open(id, with: yes.key, vault: files.meta().id), by: who.name)
+    }
+
     // MARK: the agents' side
 
     func handle(_ method: String, agent: String, _ p: ComputerServer.Params) throws -> Any {
+        if method.hasPrefix("vault.phone.") { return try phone(method, p) }
         switch method {
         case "vault.open":
             DispatchQueue.main.async { self.openWindow() }
@@ -222,11 +371,12 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
 
         let until = Date() + patience
         try ask(Question(agent: agent, origin: origin, around: around, kind: .browser(key)), until: until) { self.pairs.contains { $0.key == key } ? true : nil }
-        let login = try ask(Question(agent: agent, origin: origin, around: around, kind: .fill(fitting)), until: until) {
+        let grant = try ask(Question(agent: agent, origin: origin, around: around, kind: .fill(fitting)), until: until) {
             fitting.lazy.compactMap { s in
-                self.grants[Self.grantKey(agent, s.id, origin)].flatMap { $0.until > self.now() ? $0.login : nil }
+                self.grants[Self.grantKey(agent, s.id, origin)].flatMap { $0.until > self.now() ? $0 : nil }
             }.first
         }
+        let login = grant.login
 
         var parcel: [String: Any] = ["ticket": ticket, "origin": origin]
         // The browser compares it: an agent could have left it out of the question.
@@ -241,7 +391,7 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
         let what = ["username", "password", "code"].filter { parcel[$0] != nil }
         // First written down, then handed over.
         try gate.withLock {
-            try keep("uses", ([Use(agent: agent, title: login.title, origin: origin, what: what, at: now())] + (kept("uses", [Use].self) ?? [])).prefix(Self.usesKept).map { $0 })
+            try keep("uses", ([Use(agent: agent, title: login.title, origin: origin, what: what, at: now(), by: grant.by)] + (kept("uses", [Use].self) ?? [])).prefix(Self.usesKept).map { $0 })
         }
         refresh()
         return try ["login": login.title, "parcel": VaultCrypto.seal(JSONSerialization.data(withJSONObject: parcel), for: key)] as [String: Any]
@@ -263,7 +413,11 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
             if let a = answer() { return a }
             if let r = refused[Self.refusalKey(q)], r > now() { throw VaultError("your user said no. Don't go on with this; ask them what they want.") }
             questions.removeAll { now().timeIntervalSince($0.at) > Self.questionLasts }
-            if !questions.contains(where: { $0.q.agent == q.agent && $0.q.origin == q.origin && $0.q.kind == q.kind }) { questions.append((q, now())) }
+            if !questions.contains(where: { $0.q.agent == q.agent && $0.q.origin == q.origin && $0.q.kind == q.kind }) {
+                questions.append(Asked(q: q, at: now()))
+                // Phones wait for one.
+                gate.broadcast()
+            }
             showQuestion()
             guard gate.wait(until: until) else {
                 throw VaultError("your user hasn't answered yet. The question stays on their screen: tell them, then try again.")
@@ -290,11 +444,15 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
     func approve(_ q: Question, _ s: VaultSummary) throws {
         guard case let .fill(offered) = q.kind, offered.contains(s), s.origins.contains(q.origin) else { throw VaultError("that login is not for this site") }
         let key = try unlock("sign \(q.agent) in to \(VaultOrigin.shown(q.origin))\(s.username.isEmpty ? "" : " as \(s.username)")")
+        try allow(q, s, key: key, by: nil)
+    }
+
+    private func allow(_ q: Question, _ s: VaultSummary, key: SymmetricKey, by: String?) throws {
         // The file decides, not the list from before.
         guard let login = try files.login(s.id, key: key), login.origins.contains(q.origin) else { throw VaultError("that login is not for this site any more") }
         gate.withLock {
             grants = grants.filter { $0.value.until > now() }
-            grants[Self.grantKey(q.agent, login.id, q.origin)] = (now() + Self.grantLasts, login)
+            grants[Self.grantKey(q.agent, login.id, q.origin)] = (now() + Self.grantLasts, login, by)
             questions.removeAll { $0.q.id == q.id }
             gate.broadcast()
         }

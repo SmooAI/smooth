@@ -27,6 +27,9 @@ targets:
               group: Shared
             - path: ../../smoothflow/Sources/Shared
               group: Shared
+            # What the phone and SmoothFlow Guard say to each other (SMOODEV-4325).
+            - path: ../../smoothflow/Guard/Shared
+              group: Shared
         dependencies:
             - sdk: Metal.framework
             - sdk: QuartzCore.framework
