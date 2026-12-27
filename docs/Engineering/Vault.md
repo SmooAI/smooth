@@ -22,6 +22,12 @@ You see "ada-agent wants to sign in to github.com" and touch the sensor. The age
 
 A yes lasts an hour, for that agent, that login and that site. Locking the Mac ends it.
 
+## From the phone
+
+In the vault's window: **Connect a phone**, scan the code with the iPhone's camera, tap **Connect** there, then touch the sensor on the Mac. The phone has to be paired with the Mac already (Settings, Phones).
+
+From then on the question also comes up in SmoothFlow on the phone while it is open, and Face ID answers it. The first answer counts, on either side. **Disconnect** in the vault's window ends it, and so does **Turn off** in Connect on the phone. Changing the faces on the phone does too: connect it again. Why it is safe to pass through the daemon: [[../Decisions/ADR-021-vault-yes-from-the-phone]].
+
 ## What the agent can't do then
 
 - See the password in a snapshot, page text, the console, network addresses, tab titles or an error: it reads `••••`.
@@ -32,6 +38,7 @@ A yes lasts an hour, for that agent, that login and that site. Locking the Mac e
 ## Developing
 
 - Swift: `apps/smoothflow/Guard/Vault/`, tests in `apps/smoothflow/GuardTests/VaultTests.swift` with a pretend finger and Keychain.
+- Phone: `apps/smoothflow-mobile/ios/App/Approvals/`. The protocol is `apps/smoothflow/Guard/Shared/PhoneApproval.swift`, in both apps; the mock has its own (`mock/board/vault.mjs`). The daemon only carries it (`vault` in `board_route.rs`).
 - Extension: `vault.js` (key, sealed boxes, what is sealed) and `vaultLook`/`vaultFill`/`needEval` in `background.js`. `node scripts/chrome-vault-smoke.mjs` loads the real extension in headless Chrome and tries to get the password out. A new way to read a page needs a line there.
 - `scripts/chrome-vault-parcel.json` and `crates/smooth-vault/tests/fixtures/` hold made-up logins with their keys, on purpose.
 
@@ -40,3 +47,4 @@ A yes lasts an hour, for that agent, that login and that site. Locking the Mac e
 - [[Chrome-Extension]]
 - [[Computer-Use]]
 - [[../Decisions/ADR-015-smooth-vault]]
+- [[../Decisions/ADR-021-vault-yes-from-the-phone]]

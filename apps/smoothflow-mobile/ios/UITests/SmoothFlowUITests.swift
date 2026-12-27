@@ -80,6 +80,70 @@ final class SmoothFlowUITests: XCTestCase {
 
     // MARK: - tests
 
+    /// The code on the Mac, then an agent that wants a login: yes, no and later. The mock
+    /// opens what the phone sealed with its own code (mock/board/vault.mjs).
+    func testApprovingASignInFromThePhone() throws {
+        _ = waitFor("sessions.list")
+        let mac = try MockObserver(url: mockURL)
+        defer { mac.close() }
+        func vault(_ with: [String: Any] = [:]) {
+            mac.send(["channel": "flow", "type": "flow.mock.vault"].merging(with) { $1 })
+        }
+        var link = ""
+        vault()
+        XCTAssertTrue(mac.wait(timeout: 10) { m in
+            guard m["type"] as? String == "flow.mock.vault.ok", let l = m["link"] as? String else { return false }
+            link = l
+            return true
+        })
+        app.open(URL(string: link)!)
+        waitFor("approvals.connect").tap()
+        waitForText(containing: "You can approve from here now")
+        keepShot("approvals-on")
+        waitFor("approvals.done").tap()
+
+        vault(["agent": "ivy", "choices": [["id": "l1", "title": "GitHub", "username": "ada@example.test"], ["id": "l2", "title": "GitHub, work", "username": "ada@work.example.test"]]])
+        waitForText(containing: "ivy wants to sign in to github.com")
+        keepShot("approvals-question")
+        app.buttons.containing(NSPredicate(format: "label CONTAINS 'work.example'")).firstMatch.tap()
+        waitFor("signin.yes").tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("signin.yes").exists })
+
+        vault(["agent": "bob"])
+        waitForText(containing: "bob wants to sign in to github.com")
+        let title = waitFor("signin.title").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        title.press(forDuration: 0.05, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 400)))
+        let later = waitFor("signin.later")
+        XCTAssertTrue(waitUntil(timeout: 5) { later.isHittable })
+        keepShot("approvals-later")
+        later.tap()
+        waitFor("signin.no").tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("signin.no").exists })
+
+        // While another sheet is open, it waits for that to close.
+        waitFor("home.start").tap()
+        let said = waitFor("start.said")
+        vault(["agent": "eve"])
+        XCTAssertTrue(mac.wait(timeout: 10) { $0["type"] as? String == "flow.mock.vault.ok" })
+        XCTAssertFalse(waitUntil(timeout: 2) { self.element("signin.no").isHittable })
+        XCTAssertTrue(said.exists)
+        app.navigationBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        waitForText(containing: "eve wants to sign in to github.com")
+        waitFor("signin.no").tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("signin.no").exists })
+
+        vault()
+        XCTAssertTrue(mac.wait(timeout: 10) { $0["type"] as? String == "flow.mock.vault.ok" && ($0["log"] as? [String]) == ["yes l2", "no", "no"] })
+    }
+
+    private func keepShot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// The fixture fleet (mock/server.mjs seedSessions) renders with each row's
     /// state in its identifier, needs-you pinned first, and the limit/usage rows
     /// carry their subtitles. Rows below the fold are lazy (not in the tree), so

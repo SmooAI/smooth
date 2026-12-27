@@ -28,6 +28,7 @@ struct ConnectSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: FlowTheme.Space.lg) {
                     macSection
+                    ApprovalsCard(approvals: client.approvals)
                     if let notifications {
                         notificationsSection(notifications)
                     }

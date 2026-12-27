@@ -326,3 +326,27 @@ test('flow.board: the projects, one card, and a question that gets its answer', 
         await server.close();
     }
 });
+
+test('flow.board vault: only the scanned code gets in, and nobody answers for the phone', async () => {
+    const server = createMockFlowServer({ port: 0, host: '127.0.0.1', quiet: true });
+    await server.listening;
+    const c = await connect(server.port());
+    let seq = 0;
+    const ask = async (w) => {
+        c.send({ type: 'flow.board', ask: 'vault', with: w, seq: ++seq });
+        return c.next((m) => m.type === 'flow.board' && m.ref === seq);
+    };
+    try {
+        c.send({ type: 'flow.mock.vault', agent: 'ivy' });
+        const { link } = await c.next((m) => m.type === 'flow.mock.vault.ok');
+        assert.match(link, /^smoothflow:\/\/approvals\?v=1&k=/);
+        const first = await ask({ do: 'questions', phone: 'p' });
+        assert.deepEqual([first.data.connected, first.data.questions], [false, []]);
+        const key = Buffer.alloc(65).toString('base64');
+        assert.equal((await ask({ do: 'hello', hello: { phone: 'p', name: 'x', key, proof: key } })).status, 400);
+        assert.equal((await ask({ do: 'yes', phone: 'p', question: 'q' })).status, 400);
+    } finally {
+        c.ws.close();
+        await server.close();
+    }
+});

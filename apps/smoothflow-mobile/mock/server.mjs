@@ -49,6 +49,7 @@ import { WebSocketServer } from 'ws';
 
 import { begin, teams } from './board/begin.mjs';
 import { fileAnswer, folder } from './board/folder.mjs';
+import { Vault } from './board/vault.mjs';
 import { BASES, MockDiffState, reviewMessage } from './diff-fixture.mjs';
 import { DaemonSession, createDaemonPairing, errorFrame, unb64 } from './flow-e2e.mjs';
 
@@ -283,13 +284,14 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
     const sessions = new Map();
     const events = new Map();
     const screens = new Map();
-    let board, card;
+    let board, card, vault;
     // th-26f5b9: one diff world per session, made on first ask.
     const diffs = new Map();
     // Bumped by flow.mock.reset; a timer from an older generation does nothing.
     let generation = 0;
     const seed = () => {
         [board, card] = ['board', 'card'].map((f) => JSON.parse(readFileSync(new URL(`./board/${f}.json`, import.meta.url), 'utf8')));
+        vault = new Vault();
         sessions.clear();
         for (const s of seedSessions()) sessions.set(s.id, s);
         events.clear();
@@ -479,6 +481,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             const say = (status, data) => ws.send(frame('flow.board', { ref: m.seq ?? null, status, data }));
             const w = m.with ?? {};
             if (!m.ask) return say(200, board);
+            if (m.ask === 'vault') return Promise.resolve(vault.answer(w)).then((a) => say(...a));
             // An agent by itself: what it wrote down while it worked.
             if (m.ask === 'card' && [...board.agents, ...board.closed].some((a) => a.name === w.id))
                 return say(200, {
@@ -563,6 +566,12 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             seed();
             for (const c of wss.clients) if (c.readyState === 1) handlers['flow.hello'](c);
             ws.send(frame('flow.mock.reset.ok', {}));
+        },
+        // TEST HOOK: an agent wants a login (`agent`, `choices`), if one is named; the reply
+        // has the code's link and what the phone answered so far.
+        'flow.mock.vault': (ws, m) => {
+            if (m.agent) vault.ask(m.agent, m.choices);
+            ws.send(frame('flow.mock.vault.ok', { link: vault.link, log: vault.log, phone: vault.phone?.name ?? null }));
         },
         'flow.mock.emit': (ws, m) => {
             const f = m.frame;

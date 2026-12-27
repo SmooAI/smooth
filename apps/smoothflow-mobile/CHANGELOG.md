@@ -1,5 +1,11 @@
 # SmoothFlow for iPhone
 
+## 0.21.0
+
+- Approve sign-ins with Face ID: when an agent on your Mac needs one of your logins, the question comes to this phone too, while SmoothFlow is open. The first answer counts, here or on the Mac.
+- To set it up, open the vault on your Mac (Settings, Vault), choose Connect a phone and scan the code.
+- Needs the next SmoothFlow and Smooth on the Mac.
+
 ## 0.20.0
 
 - Write to an agent's terminal with autocorrect, suggestions and dictation, in a line below it. The text is sent when you press Send.

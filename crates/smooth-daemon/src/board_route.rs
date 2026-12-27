@@ -48,6 +48,8 @@ pub struct BoardState {
     token: Option<Arc<str>>,
     /// The pearls themselves, for the graph.
     db: Arc<Path>,
+    /// Where SmoothFlow Guard listens on a Mac.
+    guard: Arc<Path>,
     overview: Arc<Mutex<Option<(Instant, Value)>>>,
     folders: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
 }
@@ -65,6 +67,7 @@ impl BoardState {
             argv,
             token: token.map(Into::into),
             db: smooth_pearls::default_db_path().into(),
+            guard: dirs_next::home_dir().unwrap_or_default().join(".smooth/computer/app.sock").into(),
             overview: Arc::default(),
             folders: Arc::default(),
         }
@@ -220,6 +223,7 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
             "resume" => resume(st, Json(read(with)?)).await,
             "team" => team(st, Json(read(with)?)).await,
             "template" => template(st, Json(read(with)?)).await,
+            "vault" => vault(&st.guard, with).await,
             _ => Err(failure(StatusCode::NOT_FOUND, "This Mac can't do that yet. Update Smooth on it.")),
         }
     };
@@ -227,6 +231,40 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
         Ok(Json(v)) => (StatusCode::OK, v),
         Err((status, Json(v))) => (status, v),
     }
+}
+
+/// A phone and SmoothFlow Guard, about sign-ins (SMOODEV-4325). Carried and not read:
+/// they sign and seal it between themselves. Only what a phone says goes through here.
+#[cfg(unix)]
+async fn vault(guard: &Path, with: Value) -> Result<Json<Value>, Failure> {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+    let what = with["do"].as_str().unwrap_or_default();
+    if !["hello", "questions", "yes", "no"].contains(&what) {
+        return Err(failure(StatusCode::NOT_FOUND, "This Mac can't do that yet. Update Smooth on it."));
+    }
+    let shut = || failure(StatusCode::SERVICE_UNAVAILABLE, "SmoothFlow isn't open on your Mac, or needs an update there.");
+    let line = json!({"method": format!("vault.phone.{what}"), "agent": "phone", "params": with});
+    let ask = async {
+        let mut stream = tokio::net::UnixStream::connect(guard).await?;
+        stream.write_all(format!("{line}\n").as_bytes()).await?;
+        let mut said = String::new();
+        tokio::io::BufReader::new(stream).read_line(&mut said).await?;
+        Ok::<_, std::io::Error>(said)
+    };
+    let Ok(Ok(said)) = tokio::time::timeout(TIMEOUT, ask).await else {
+        return Err(shut());
+    };
+    let answer: Value = serde_json::from_str(&said).map_err(|_| shut())?;
+    if let Some(why) = answer["error"]["message"].as_str() {
+        return Err(failure(StatusCode::BAD_REQUEST, why));
+    }
+    Ok(Json(answer["result"].clone()))
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unused_async, reason = "the same call as on a Mac")]
+async fn vault(_: &Path, _: Value) -> Result<Json<Value>, Failure> {
+    Err(failure(StatusCode::NOT_FOUND, "Only a Mac has the vault for now."))
 }
 
 async fn gate(State(st): State<BoardState>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, req: Request, next: Next) -> Response {
@@ -837,6 +875,44 @@ mod tests {
         while !(seen.contains("hello bob") && seen.contains("17 91") | seen.contains("30 100")) {
             let msg = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.expect(&seen).unwrap().unwrap();
             seen.push_str(&String::from_utf8_lossy(&msg.into_data()));
+        }
+    }
+
+    /// SMOODEV-4325: the daemon carries what a phone and SmoothFlow Guard say, and nothing else.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_phone_reaches_the_vault_only_as_a_phone() {
+        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = state(tmp.path().to_str().unwrap());
+        st.guard = tmp.path().join("app.sock").into();
+        let (status, v) = answer(st.clone(), "vault", json!({"do": "questions"})).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{v}");
+
+        let listener = tokio::net::UnixListener::bind(&st.guard).unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = listener.accept().await {
+                let (r, mut w) = c.split();
+                let mut line = String::new();
+                tokio::io::BufReader::new(r).read_line(&mut line).await.unwrap();
+                let req: Value = serde_json::from_str(&line).unwrap();
+                let said = if req["params"]["phone"] == "gone" {
+                    json!({"error": {"message": "this phone isn't connected to the vault"}})
+                } else {
+                    json!({"result": {"heard": req["method"], "phone": req["params"]["phone"]}})
+                };
+                w.write_all(format!("{said}\n").as_bytes()).await.unwrap();
+            }
+        });
+        let (status, v) = answer(st.clone(), "vault", json!({"do": "yes", "phone": "p"})).await;
+        assert_eq!((status, v), (StatusCode::OK, json!({"heard": "vault.phone.yes", "phone": "p"})));
+        let (status, v) = answer(st.clone(), "vault", json!({"do": "no", "phone": "gone"})).await;
+        assert_eq!(
+            (status, &v["error"]),
+            (StatusCode::BAD_REQUEST, &json!("this phone isn't connected to the vault"))
+        );
+        for other in ["fill", "../vault.fill", "", "click"] {
+            assert_eq!(answer(st.clone(), "vault", json!({"do": other})).await.0, StatusCode::NOT_FOUND, "{other}");
         }
     }
 }
