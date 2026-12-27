@@ -1,4 +1,4 @@
-importScripts('cdp.js', 'groups.js');
+importScripts('cdp.js', 'groups.js', 'vault.js');
 
 const HOST = 'ai.smoo.smooth_chrome';
 const BROWSING = { permissions: ['tabs', 'scripting', 'tabGroups'], origins: ['<all_urls>'] };
@@ -43,15 +43,18 @@ async function hello() {
 const browsingEnabled = () => chrome.permissions.contains(BROWSING);
 const trustedEnabled = async () => (await chrome.storage.local.get(TRUSTED_KEY))[TRUSTED_KEY] === true && (await browsingEnabled());
 const platform = chrome.runtime.getPlatformInfo();
+const vault = SmoothVault.guard(chrome.storage.session);
 
 async function onRequest(msg) {
     if (msg?.id === undefined) return;
     try {
         const handler = METHODS[msg.method];
         if (!handler) throw new Error(`unknown method ${msg.method}`);
-        port?.postMessage({ id: msg.id, result: (await handler(msg.params ?? {})) ?? null });
+        await vault.ready;
+        const result = (await handler(msg.params ?? {})) ?? null;
+        port?.postMessage({ id: msg.id, result: msg.method.startsWith('bookmarks.') ? result : vault.hide(result) });
     } catch (e) {
-        port?.postMessage({ id: msg.id, error: { message: e?.message ?? String(e) } });
+        port?.postMessage({ id: msg.id, error: { message: vault.hide(e?.message ?? String(e)) } });
     }
 }
 
@@ -113,6 +116,90 @@ async function snapshot(tabId, limit = 400) {
             elements: r.result.elements.map((e) => (e.ref ? { ...e, ref: `f${r.frameId}:${e.ref}` } : e)),
         }));
     return top;
+}
+
+// ── the vault: fill in a login, keep it from the agent ─────────────────────────────────
+
+async function vaultLook(tabId) {
+    await needBrowsing();
+    const run = chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: pageCall, args: ['vaultLook'] });
+    const frames = (await withTimeout(run, 20000, 'the page is not responding')).filter((f) => f.result);
+    const found = frames.find((f) => f.frameId === 0 && f.result.wants.length) ?? frames.find((f) => f.result.wants.length);
+    if (!found) throw new Error(frames.map((f) => f.result.problem).find(Boolean) ?? 'there is no sign-in field on this page: open the sign-in page first');
+    const { origin, wants } = found.result;
+    needClean(origin);
+    const around = frames.find((f) => f.frameId === 0)?.result.origin;
+    const ticket = vault.ticket({ tabId, documentId: found.documentId, origin });
+    return { origin, around, wants, ticket, key: SmoothVault.b64(await SmoothVault.publicKey()) };
+}
+
+function needClean(origin) {
+    if (vault.isSpoiled(origin)) {
+        throw new Error(
+            `browse_eval ran on ${origin}, so no login is filled in there: its code could still be listening. Close every tab of that site, open it again, and sign in before using browse_eval`,
+        );
+    }
+}
+
+// One of these at a time: a login being filled in, or an agent's code being let in.
+let filling = 0;
+
+async function vaultFill(tabId, parcel) {
+    await needBrowsing();
+    const secret = await SmoothVault.unseal(parcel);
+    const page = vault.redeem(tabId, secret);
+    const values = clean({ username: secret.username, password: secret.password, code: secret.code });
+    filling++;
+    try {
+        await vault.seal(tabId, [secret.password, secret.code]);
+        // After `filling`: an eval that came first is seen here, and one that comes later sees `filling`.
+        needClean(page.origin);
+        const run = chrome.scripting.executeScript({
+            target: { tabId, documentIds: [page.documentId] },
+            func: pageCall,
+            args: ['vaultFill', { origin: page.origin, values }],
+        });
+        const [res] = await withTimeout(run, 20000, 'the page is not responding: look at it before you try again');
+        if (!res?.result) throw new Error('the page changed while the login was filled in: try browse_vault_fill again');
+        return { filled: res.result };
+    } finally {
+        filling--;
+    }
+}
+
+/** A tab's documents that got a login, and whether it still shows. Not answering is an error, not a no. */
+async function holding(tabId) {
+    const run = chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: pageCall, args: ['vaultHeld'] });
+    const frames = await withTimeout(run, 5000, 'the page is not responding').catch((e) => {
+        // Chrome's own pages can't be asked, and never got anything. A closed tab has none left.
+        if (/cannot access|cannot be scripted|gallery|no tab with id|error page/i.test(String(e?.message))) return [];
+        throw e;
+    });
+    return frames.map((f) => f.result).filter(Boolean);
+}
+
+async function needNoSecret(tabId, what) {
+    if (filling || (await holding(tabId)).some((h) => h.shows)) {
+        throw new Error(`a login from the vault is filled in on this page, so ${what} is off until it is gone: sign in, or clear the fields`);
+    }
+}
+
+/** An agent's code: not in a tab that has a page with a login, nor in another tab of that site. */
+async function needEval(tabId) {
+    const tab = await chrome.tabs.get(tabId);
+    const opener = tab.openerTabId === undefined ? null : await chrome.tabs.get(tab.openerTabId).catch(() => null);
+    await vault.spoil(tab, opener);
+    const own = /^https?:/.test(tab.url ?? '') ? new URL(tab.url).origin : null;
+    const held = await Promise.all(vault.sealedTabs().map(async (id) => (await holding(id)).some((h) => id === tabId || !own || h.origin === own)));
+    if (filling || held.includes(true)) {
+        throw new Error(
+            'a login from the vault was filled in on this site, so browse_eval is off there until that page is closed or left: use browse_snapshot, browse_text and browse_click',
+        );
+    }
+}
+
+async function tabsChanged() {
+    await vault.tabsChanged(await chrome.tabs.query({}));
 }
 
 let acting = 0;
@@ -234,7 +321,7 @@ function onDebuggerEvent({ tabId }, method, p) {
                 const f = p.stackTrace?.callFrames?.[0];
                 capped(s.console, CONSOLE_MAX, {
                     level: p.type,
-                    text: p.args.map(argText).join(' ').slice(0, 4000),
+                    text: vault.hide(p.args.map(argText).join(' ')).slice(0, 4000),
                     source: f ? `${f.url}:${f.lineNumber + 1}` : undefined,
                     at: p.timestamp,
                 });
@@ -245,7 +332,7 @@ function onDebuggerEvent({ tabId }, method, p) {
                 const d = p.exceptionDetails;
                 capped(s.console, CONSOLE_MAX, {
                     level: 'exception',
-                    text: (d.exception?.description ?? d.text).slice(0, 4000),
+                    text: vault.hide(d.exception?.description ?? d.text).slice(0, 4000),
                     source: d.url ? `${d.url}:${d.lineNumber + 1}` : undefined,
                     at: p.timestamp,
                 });
@@ -285,7 +372,11 @@ function listenDebugger() {
     debuggerListening = true;
 }
 listenDebugger();
-chrome.tabs.onRemoved.addListener((tabId) => dbg.delete(tabId));
+chrome.tabs.onRemoved.addListener((tabId) => {
+    dbg.delete(tabId);
+    tabsChanged();
+});
+chrome.tabs.onUpdated.addListener((_id, info) => info.url !== undefined && tabsChanged());
 
 async function viewport(tabId) {
     const m = await cdp(tabId, 'Page.getLayoutMetrics');
@@ -341,6 +432,8 @@ async function trustedAct(tabId, op, args) {
             return 'typed (trusted)';
         }
         case 'key': {
+            if (/[+]/.test(args.key.slice(0, -1)) && !/^Shift\+(Tab|Enter)$/i.test(args.key))
+                await needNoSecret(tabId, 'pressing key combinations (they could copy it)');
             await session(tabId);
             if (args.ref) await inPage(tabId, 'focus', { ref: mainFrameRef() });
             const times = Math.max(1, Math.min(100, args.repeat ?? 1));
@@ -460,11 +553,9 @@ async function pageCall(op, a) {
         'search',
     ];
     const SKIP = ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'SVG'];
-    const clip = (s, n = 100) =>
-        String(s ?? '')
-            .trim()
-            .replace(/\s+/g, ' ')
-            .slice(0, n);
+    // What the vault filled in on this page: never in an answer, not even cut in half by `clip`.
+    const hide = (s) => (S.vault ? S.vault.values.reduce((t, v) => t.replaceAll(v, '••••'), String(s ?? '')) : String(s ?? ''));
+    const clip = (s, n = 100) => hide(s).trim().replace(/\s+/g, ' ').slice(0, n);
     const visible = (el) => (el.checkVisibility ? el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) : el.getClientRects().length > 0);
     // A <label> that wraps its control would otherwise include the control's own text (a select's options).
     const labelText = (l) => {
@@ -521,7 +612,10 @@ async function pageCall(op, a) {
                 !['checkbox', 'radio', 'submit', 'button', 'reset', 'image', 'file'].includes(el.type) &&
                 el.value
             ) {
-                e.value = el.type === 'password' ? '••••' : clip(tag === 'SELECT' ? el.selectedOptions[0]?.text : el.value, 60);
+                e.value =
+                    el.type === 'password' || S.vault?.fields.some((f) => f.deref() === el)
+                        ? '••••'
+                        : clip(tag === 'SELECT' ? el.selectedOptions[0]?.text : el.value, 60);
             }
             if (tag === 'SELECT') e.options = [...el.options].slice(0, 20).map((o) => clip(o.text, 40));
             const aria = (k) => el.getAttribute(`aria-${k}`);
@@ -581,7 +675,15 @@ async function pageCall(op, a) {
         };
         if (document.body) walk(document.body, 0);
         const se = document.scrollingElement ?? document.documentElement;
-        return { url: location.href, title: document.title, scrollY: Math.round(scrollY), viewport: vh, height: se.scrollHeight, truncated, elements: out };
+        return {
+            url: location.href,
+            title: hide(document.title),
+            scrollY: Math.round(scrollY),
+            viewport: vh,
+            height: se.scrollHeight,
+            truncated,
+            elements: out,
+        };
     }
 
     function get(ref) {
@@ -697,7 +799,7 @@ async function pageCall(op, a) {
             const needle = text.toLowerCase();
             while (w.nextNode()) {
                 const parent = w.currentNode.parentElement;
-                if (parent && w.currentNode.textContent.toLowerCase().includes(needle) && visible(parent)) {
+                if (parent && hide(w.currentNode.textContent).toLowerCase().includes(needle) && visible(parent)) {
                     parent.scrollIntoView({ block: 'center' });
                     return `scrolled to "${text}"`;
                 }
@@ -735,7 +837,7 @@ async function pageCall(op, a) {
     async function waitFor(texts, timeoutMs) {
         const end = Date.now() + timeoutMs;
         for (;;) {
-            const body = document.body?.innerText ?? '';
+            const body = hide(document.body?.innerText);
             const hit = texts.find((t) => body.includes(t));
             if (hit !== undefined) return hit;
             if (Date.now() > end) throw new Error(`none of ${JSON.stringify(texts)} appeared within ${timeoutMs}ms`);
@@ -743,11 +845,123 @@ async function pageCall(op, a) {
         }
     }
 
+    // The sign-in fields a person would see, found by what the page says they are. An agent
+    // can't choose them: it could choose a comment box.
+    function signIn() {
+        const all = [];
+        const collect = (root) => {
+            for (const el of root.querySelectorAll('*')) {
+                if (el.tagName === 'INPUT' && !el.disabled && !el.readOnly && visible(el)) all.push(el);
+                if (el.shadowRoot) collect(el.shadowRoot);
+            }
+        };
+        collect(document);
+        const auto = (el, w) => (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).includes(w);
+        const says = (el) =>
+            `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute('aria-label') ?? ''} ${[...(el.labels ?? [])].map(labelText).join(' ')}`.toLowerCase();
+        const passwords = all.filter((el) => el.type === 'password' && !auto(el, 'one-time-code'));
+        const writes = ['text', 'email', 'tel', 'number', ''];
+        const isCode = (el) =>
+            auto(el, 'one-time-code') ||
+            ((writes.includes(el.type) || el.type === 'password') &&
+                /\b(otp|totp|mfa|2fa|passcode)\b|one.?time|verification.?code|auth\w*.?code|security.?code|6.?digit/.test(says(el)) &&
+                !/card|cvc|cvv|coupon|promo|post|zip/.test(says(el)));
+        const codes = all.filter(isCode);
+        const f = { username: null, password: null, code: [] };
+        if (passwords.length && !codes.includes(passwords[0])) {
+            if (passwords.length > 1 || auto(passwords[0], 'new-password')) {
+                return { ...f, problem: 'this page asks for a new password: the vault only signs in, so your user has to fill this in' };
+            }
+            f.password = passwords[0];
+        }
+        const names = all.filter((el) => ['text', 'email', 'tel', ''].includes(el.type) && !codes.includes(el));
+        const same = names.filter((el) => !f.password || el.form === f.password.form);
+        f.username =
+            same.find((el) => auto(el, 'username') || auto(el, 'webauthn')) ??
+            same.find((el) => auto(el, 'email') || el.type === 'email') ??
+            same.find((el) => /user|e-?mail|login|account|phone/.test(says(el)) && !/search|newsletter|subscribe/.test(says(el))) ??
+            (f.password ? same.filter((el) => el.compareDocumentPosition(f.password) & Node.DOCUMENT_POSITION_FOLLOWING).pop() : null) ??
+            null;
+        // Without a password beside it, an email box is as likely a newsletter.
+        if (
+            f.username &&
+            !f.password &&
+            !auto(f.username, 'username') &&
+            !/log.?in|sign.?in|auth|account|identifier/i.test(
+                `${location.pathname} ${document.title} ${f.username.form?.id ?? ''} ${f.username.form?.action ?? ''}`,
+            )
+        )
+            f.username = null;
+        // One box, or one per digit.
+        const single = codes.filter((el) => el.maxLength === 1);
+        f.code = single.length >= 6 ? single.slice(0, 8) : codes.slice(0, 1);
+        return f;
+    }
+
+    const wanted = (f) => ['username', 'password', 'code'].filter((k) => (k === 'code' ? f.code.length : f[k]));
+
+    function vaultFill({ origin, values }) {
+        if (location.origin !== origin) return null;
+        const f = signIn();
+        const boxes = [
+            ['username', f.username],
+            ['password', f.password],
+        ].filter(([k, el]) => el && values[k]);
+        const code = values.code && (f.code.length === 1 || f.code.length === values.code.length) ? f.code : [];
+        if (!boxes.length && !code.length) return null;
+        const secret = [f.password, ...code].filter(Boolean);
+        S.vault ??= { values: [], fields: [] };
+        for (const v of [values.password, values.code]) if (v && !S.vault.values.includes(v)) S.vault.values.push(v);
+        S.vault.values.sort((x, y) => y.length - x.length);
+        S.vault.fields.push(...secret.map((el) => new WeakRef(el)));
+        const filled = [];
+        for (const [k, el] of boxes) {
+            type(el, values[k]);
+            filled.push(k);
+        }
+        if (code.length) {
+            const parts = code.length === 1 ? [values.code] : [...values.code];
+            code.forEach((el, i) => type(el, parts[i]));
+            filled.push('code');
+        }
+        // "Show password" would put it on the screen, where an agent may look.
+        if (f.password) {
+            new MutationObserver(() => f.password.type !== 'password' && f.password.value && (f.password.type = 'password')).observe(f.password, {
+                attributes: true,
+                attributeFilter: ['type'],
+            });
+        }
+        return filled;
+    }
+
+    function vaultHeld() {
+        if (!S.vault) return null;
+        const inputs = [];
+        const collect = (root) => {
+            for (const el of root.querySelectorAll('*')) {
+                if ('value' in el && typeof el.value === 'string' && el.value) inputs.push(el.value);
+                if (el.shadowRoot) collect(el.shadowRoot);
+            }
+        };
+        collect(document);
+        const seen = [document.body?.innerText ?? '', ...inputs];
+        const digits = S.vault.fields.some((r) => r.deref()?.isConnected && r.deref().value);
+        return { origin: location.origin, shows: digits || S.vault.values.some((v) => seen.some((t) => t.includes(v))) };
+    }
+
     switch (op) {
+        case 'vaultLook': {
+            const f = signIn();
+            return { origin: location.origin, wants: f.problem ? [] : wanted(f), problem: f.problem };
+        }
+        case 'vaultFill':
+            return vaultFill(a);
+        case 'vaultHeld':
+            return vaultHeld();
         case 'snapshot':
             return snap(a.limit ?? 400);
         case 'text':
-            return { url: location.href, title: document.title, text: document.body?.innerText ?? '' };
+            return { url: location.href, title: document.title, text: hide(document.body?.innerText) };
         case 'click':
             return click(get(a.ref));
         case 'hover':
@@ -897,8 +1111,11 @@ const METHODS = {
     'page.snapshot': ({ tabId, limit }) => snapshot(tabId, limit),
     'page.act': ({ tabId, op, args }) => act(tabId, op, args ?? {}),
     'page.waitFor': ({ tabId, texts, timeoutMs = 10000 }) => inPage(tabId, 'waitFor', { texts, timeoutMs }, 0, timeoutMs + 5000),
+    'vault.look': ({ tabId }) => vaultLook(tabId),
+    'vault.fill': ({ tabId, parcel }) => vaultFill(tabId, parcel),
     'page.screenshot': async ({ tabId }) => {
         await needBrowsing();
+        await needNoSecret(tabId, 'browse_screenshot');
         if (await trustedEnabled()) {
             // Through the debugger: no tab switch, and scaled to CSS pixels so a point in the
             // image is the x/y to click.
@@ -915,6 +1132,8 @@ const METHODS = {
     },
     'trusted.status': async () => ({ enabled: await trustedEnabled() }),
     'page.eval': async ({ tabId, code, timeoutMs = 10000 }) => {
+        await needTrusted();
+        await needEval(tabId);
         const r = await SmoothCdp.evaluate((params) => cdp(tabId, 'Runtime.evaluate', params), code, timeoutMs);
         return clean({ type: r.type, value: r.value, unserializable: r.unserializableValue, description: r.description });
     },

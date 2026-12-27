@@ -5891,6 +5891,7 @@ dependencies = [
  "csv",
  "data-encoding",
  "dirs-next",
+ "hkdf",
  "hmac",
  "serde",
  "serde_json",

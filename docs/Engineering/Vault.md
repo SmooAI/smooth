@@ -1,0 +1,42 @@
+# Vault: agents sign in without seeing the password
+
+#engineering
+
+The vault is in **SmoothFlow Guard**, the small app that comes with SmoothFlow for Mac. Why there: [[../Decisions/ADR-020-vault-in-smoothflow-guard]].
+
+## Set it up
+
+1. SmoothFlow, Settings, Vault, **Open the vault**, then **Make the vault**. Write down the recovery code: it is shown once.
+2. **Add a login**: name, site, username, password and, if the site asks for a 6-digit code, the setup key it shows next to its QR code.
+3. `th chrome install`, reload the extension, and turn on Agent browsing in its popup.
+4. The first time an agent signs in, SmoothFlow asks for the **vault code** from the extension's popup. Take it from the popup only.
+
+## How an agent signs in
+
+| Tool                | Command                              | What it does                                |
+| ------------------- | ------------------------------------ | ------------------------------------------- |
+| `vault_list`        | `th chrome browse logins github.com` | Names and usernames for one site            |
+| `browse_vault_fill` | `th chrome browse sign-in <tab>`     | Asks you, then fills what the page asks for |
+
+You see "ada-agent wants to sign in to github.com" and touch the sensor. The agent hears "Filled in the username and password". It presses the sign-in button itself, and uses the tool again when the next page wants the password or a code.
+
+A yes lasts an hour, for that agent, that login and that site. Locking the Mac ends it.
+
+## What the agent can't do then
+
+- See the password in a snapshot, page text, the console, network addresses, tab titles or an error: it reads `••••`.
+- Take a picture, press ⌘C or run code in that page while the password is there.
+- Sign in on a site where `browse_eval` ran, until all of that site's tabs are closed.
+- Choose the field, or fill a page that asks for a new password.
+
+## Developing
+
+- Swift: `apps/smoothflow/Guard/Vault/`, tests in `apps/smoothflow/GuardTests/VaultTests.swift` with a pretend finger and Keychain.
+- Extension: `vault.js` (key, sealed boxes, what is sealed) and `vaultLook`/`vaultFill`/`needEval` in `background.js`. `node scripts/chrome-vault-smoke.mjs` loads the real extension in headless Chrome and tries to get the password out. A new way to read a page needs a line there.
+- `scripts/chrome-vault-parcel.json` and `crates/smooth-vault/tests/fixtures/` hold made-up logins with their keys, on purpose.
+
+## Related
+
+- [[Chrome-Extension]]
+- [[Computer-Use]]
+- [[../Decisions/ADR-015-smooth-vault]]

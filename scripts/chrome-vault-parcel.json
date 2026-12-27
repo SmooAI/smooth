@@ -1,0 +1,14 @@
+{
+    "parcel": {
+        "data": "\/g63JUE\/dn4aEj5ZvWyY7YtfEvWsheLrMzv5\/uachglkQ\/20ZAfwbslAMOs92BnOLCzMJvBrIVU7wFBI89aoSVfmSexLeWvjkuEzTqDnLucF0fspDT1iS06IK4qYE4fGnZG4DjNjvVY12URSejHCSSByPf4+jMc=",
+        "from": "BDzYyWf5vEy8JLytwc1gW2YHuETtoXibkcFMGGogLuTt\/cUx8lc93NdMjAWe9DrXfeYs7x2Qa+G5kg0mM2P8NPc=",
+        "iv": "NJlWJmcxZP3CEkr8"
+    },
+    "private": {
+        "crv": "P-256",
+        "d": "RO0uR02Gv9v1aGzoCa51poa3ZgXHpFsyBOcjkLIem4A",
+        "kty": "EC",
+        "x": "j56QOQhp5M0SUYN7iOeEoN_p8hTJ0M4n40IYprMpOII",
+        "y": "-dO5K8T9qpvkiCZLcWNzH_R9asvqdItENpSzfmc5FUs"
+    }
+}

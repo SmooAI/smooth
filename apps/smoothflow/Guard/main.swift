@@ -1,13 +1,16 @@
 import AppKit
 
-/// SmoothFlow Guard: the only part of SmoothFlow that may use other apps.
+/// SmoothFlow Guard: the only part of SmoothFlow that may use other apps, and the one
+/// that holds the vault.
 ///
 /// macOS lets everything an app starts use the app's permissions, and SmoothFlow starts
 /// the agents. If SmoothFlow held Accessibility, any agent could click and type anywhere
 /// without the question. So this separate app holds it. It starts nothing, loads nobody
 /// else's code, and takes no setting from a file or its surroundings that an agent could change.
 final class GuardDelegate: NSObject, NSApplicationDelegate {
-    private let computer = ComputerUse()
+    private let vault = VaultKeeper()
+    private lazy var computer = ComputerUse(vault: vault)
+    private var window: VaultWindow?
     private var panel: ComputerPanel?
     private var ending: DispatchSourceProcess?
 
@@ -19,7 +22,14 @@ final class GuardDelegate: NSObject, NSApplicationDelegate {
         ending = source
         // It may have quit just before.
         if owner.isTerminated { return NSApp.terminate(nil) }
-        panel = ComputerPanel(use: computer)
+        NSApp.mainMenu = VaultWindow.menu()
+        let window = VaultWindow(keeper: vault)
+        self.window = window
+        vault.openWindow = { window.show() }
+        // Nobody is at the Mac: an agent asks again.
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [vault] _ in vault.lockUp() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [vault] _ in vault.lockUp() }
+        panel = ComputerPanel(use: computer, vault: vault)
         computer.start()
     }
 

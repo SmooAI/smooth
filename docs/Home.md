@@ -79,6 +79,7 @@ One process on your host, no per-task VM or worker. The microVM sandbox stack wa
 | [[Engineering/Bench-Harness]]        | `th bench`, scoring, The Line                          |
 | [[Engineering/th-CLI-Daily-Driver]]  | `th`/`smoo` daily reference, adding a subcommand       |
 | [[Engineering/Chrome-Extension]]     | `th chrome`: synced bookmarks, history, tab control    |
+| [[Engineering/Vault]]                | Agents sign in without seeing the password             |
 | [[Engineering/Computer-Use]]         | `th computer`: agents use this Mac's apps              |
 | [[Engineering/Dev-Loop-and-Landing]] | Build/test/style, oxfmt, changesets, landing checklist |
 | [[Engineering/Rust-Build-Cache]]     | `th cargo`: the machine-wide Rust build cache          |

@@ -22,6 +22,7 @@ function boot({ withDebugger }) {
     const port = { onMessage: event('port.onMessage'), onDisconnect: event('port.onDisconnect'), postMessage: () => {}, disconnect: () => {} };
     const granted = new Set();
     const store = {};
+    const session = {};
     const detached = [];
     const chrome = {
         runtime: {
@@ -51,6 +52,7 @@ function boot({ withDebugger }) {
                     await fire('storage.onChanged', Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { newValue: v }])), 'local');
                 },
             },
+            session: { get: async (k) => (k in session ? { [k]: session[k] } : {}), set: async (o) => void Object.assign(session, structuredClone(o)) },
             onChanged: event('storage.onChanged'),
         },
         alarms: { onAlarm: event('alarms.onAlarm'), create: () => {} },
@@ -59,7 +61,21 @@ function boot({ withDebugger }) {
     if (withDebugger) {
         chrome.debugger = { onEvent: event('debugger.onEvent'), onDetach: event('debugger.onDetach'), detach: async (t) => detached.push(t.tabId) };
     }
-    const ctx = vm.createContext({ chrome, console, setTimeout, clearTimeout, setInterval, clearInterval, URL, TextEncoder, TextDecoder });
+    const ctx = vm.createContext({
+        chrome,
+        console,
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        URL,
+        URLSearchParams,
+        TextEncoder,
+        TextDecoder,
+        crypto,
+        btoa,
+        atob,
+    });
     ctx.self = ctx;
     ctx.globalThis = ctx;
     ctx.importScripts = (...files) => files.forEach((f) => vm.runInContext(read(f), ctx, { filename: f }));

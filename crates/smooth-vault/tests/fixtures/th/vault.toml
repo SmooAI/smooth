@@ -1,0 +1,11 @@
+format = 1
+vault_id = "db669a38-e23b-4406-a299-9d2445831e38"
+wrapped_key = "U1ZMVAHGDwP/ndxiUxtVVuKF9/E9egrnv3shh73qDqYvFSKtcZ50NL3ChM5xdKx5dcN6yPyPNi4bKHT39bUdIA/j8pzLIRZk03NYpkg="
+check = "U1ZMVAEmDq2Xgpt1zv9GxfSOV70V2+qlvEaINFogERYvhFmvg6+4VPSIbJ3uvRnujQ3roE+XDl+l"
+
+[kdf]
+algorithm = "argon2id"
+m_kib = 64
+t = 1
+p = 1
+salt = "rv68lAR6skD95lr0O35mVw=="

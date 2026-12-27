@@ -13,7 +13,7 @@ pub enum VaultError {
     AlreadyInitialised(PathBuf),
     /// Wrong passphrase, or the wrapped key was replaced or damaged. The two
     /// are indistinguishable by design.
-    #[error("wrong passphrase, or the vault key file is damaged")]
+    #[error("wrong passphrase or recovery code, or the vault key file is damaged")]
     WrongPassphrase,
     /// A file failed authentication: damaged, truncated, renamed over another
     /// item, or written with a different key.

@@ -3,14 +3,14 @@ import Combine
 import SwiftUI
 
 /// A small panel over everything, top right: the question whether an agent may use an
-/// app, or who is using what, with Stop. It never takes the keyboard.
+/// app or sign in somewhere, or who is using what, with Stop. It never takes the keyboard.
 @MainActor
 final class ComputerPanel {
     private let use: ComputerUse
     private let panel: NSPanel
     private var watching: AnyCancellable?
 
-    init(use: ComputerUse) {
+    init(use: ComputerUse, vault: VaultKeeper) {
         self.use = use
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .statusBar
@@ -20,11 +20,11 @@ final class ComputerPanel {
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.setAccessibilityIdentifier("computer.panel")
-        let host = NSHostingView(rootView: ComputerPanelView(use: use))
+        let host = NSHostingView(rootView: ComputerPanelView(use: use, vault: vault))
         host.sizingOptions = [.intrinsicContentSize]
         panel.contentView = host
-        watching = use.$question.combineLatest(use.$work).receive(on: DispatchQueue.main).sink { [weak self] q, w in
-            self?.place(isShown: q != nil || w != nil, isAsking: q != nil)
+        watching = use.$question.combineLatest(use.$work, vault.$question).receive(on: DispatchQueue.main).sink { [weak self] q, w, v in
+            self?.place(isShown: q != nil || w != nil || v != nil, isAsking: q != nil || v != nil)
         }
     }
 
@@ -41,15 +41,16 @@ final class ComputerPanel {
 
 struct ComputerPanelView: View {
     @ObservedObject var use: ComputerUse
+    @ObservedObject var vault: VaultKeeper
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
         Group {
-            if let q = use.question { asking(q) } else if let w = use.work { working(w) }
+            if let q = vault.question { VaultQuestionView(keeper: vault, q: q).id(q.id) } else if let q = use.question { asking(q) } else if let w = use.work { working(w) }
         }
         .padding(Theme.Space.md)
         .background(Color(Theme.surface), in: shape)
-        .overlay(shape.strokeBorder(Color(use.question == nil ? Theme.borderStrong : Theme.amberBorder), lineWidth: 1))
+        .overlay(shape.strokeBorder(Color(use.question == nil && vault.question == nil ? Theme.borderStrong : Theme.amberBorder), lineWidth: 1))
         .fixedSize()
     }
 

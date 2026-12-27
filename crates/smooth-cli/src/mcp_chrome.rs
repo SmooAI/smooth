@@ -172,6 +172,23 @@ pub struct TabArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct VaultFillArgs {
+    /// Tab id from browse_tabs / browse_open.
+    pub tab: i64,
+    /// Which login, by its name or username, when the site has several (see vault_list).
+    #[serde(default)]
+    pub login: Option<String>,
+    #[serde(default)]
+    pub instance: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SiteArgs {
+    /// The site's address, like github.com.
+    pub site: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct TextArgs {
     pub tab: i64,
     /// Only the lines containing this (case-insensitive), with a line of context. Much cheaper than the whole page.
@@ -713,6 +730,24 @@ impl SmoothMcp {
             Ok(format!("{}{}", path.display(), shot.note()))
         })
         .await
+    }
+
+    #[tool(
+        name = "browse_vault_fill",
+        description = "Sign in with a login from the user's vault: fills the username, password or 6-digit code the page asks for, after the user approves with Touch ID. You never see the secret, and never need to: don't ask the user for a password. It only fills: press the page's sign-in button yourself, then use it again if the next page asks for the password or a code. Use it before browse_eval on a site, because a page where browse_eval ran gets no login."
+    )]
+    pub async fn browse_vault_fill(&self, params: Parameters<VaultFillArgs>) -> Result<String, ErrorData> {
+        let a = params.0;
+        blocking(move || chrome::sign_in(a.instance.as_deref(), a.tab, a.login.as_deref())).await
+    }
+
+    #[tool(
+        name = "vault_list",
+        description = "The logins the user's vault has for one site: their names and usernames, never a secret.",
+        annotations(read_only_hint = true)
+    )]
+    pub async fn vault_list(&self, params: Parameters<SiteArgs>) -> Result<String, ErrorData> {
+        blocking(move || chrome::logins(&params.0.site)).await
     }
 
     #[tool(name = "browse_close", description = "Close a tab.")]

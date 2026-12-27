@@ -32,6 +32,8 @@ const ITEMS_DIR: &str = "items";
 const ITEM_EXT: &str = ".enc";
 const FORMAT: u32 = 1;
 const KDF_NAME: &str = "argon2id";
+/// A vault SmoothFlow Guard made: its key opens with a recovery code (ADR-020).
+const RECOVERY_KDF_NAME: &str = "hkdf-sha256";
 const CHECK_PLAINTEXT: &[u8] = b"smooth-vault";
 /// Shortest passphrase `init` and `change_passphrase` accept.
 pub const MIN_PASSPHRASE_CHARS: usize = 8;
@@ -52,8 +54,9 @@ struct Meta {
 #[derive(Debug, Serialize, Deserialize)]
 struct KdfMeta {
     algorithm: String,
+    /// Only for `argon2id`.
     #[serde(flatten)]
-    params: KdfParams,
+    params: Option<KdfParams>,
     salt: String,
 }
 
@@ -153,7 +156,7 @@ impl Vault {
         Ok(vault)
     }
 
-    /// Unlock with the passphrase.
+    /// Unlock with the passphrase, or the recovery code of a vault SmoothFlow made.
     ///
     /// # Errors
     /// [`VaultError::NotInitialised`], [`VaultError::WrongPassphrase`], or a
@@ -161,7 +164,11 @@ impl Vault {
     pub fn unlock(dir: &Path, passphrase: &str) -> Result<Self> {
         let meta = read_meta(dir)?;
         let salt = decode(&meta.kdf.salt, "salt")?;
-        let kek = crypto::derive(passphrase, &salt, meta.kdf.params)?;
+        let kek = match meta.kdf.params {
+            _ if meta.kdf.algorithm == RECOVERY_KDF_NAME => crypto::derive_from_recovery_code(passphrase, &salt)?,
+            Some(params) => crypto::derive(passphrase, &salt, params)?,
+            None => return Err(VaultError::Format(META_FILE.into())),
+        };
         let wrapped = decode(&meta.wrapped_key, "wrapped_key")?;
         let bytes = crypto::open(&kek, &key_aad(meta.vault_id), &wrapped, META_FILE).map_err(|_| VaultError::WrongPassphrase)?;
         let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| VaultError::Format(META_FILE.into()))?;
@@ -209,7 +216,7 @@ impl Vault {
             vault_id: self.id,
             kdf: KdfMeta {
                 algorithm: KDF_NAME.into(),
-                params,
+                params: Some(params),
                 salt: BASE64.encode(&salt),
             },
             wrapped_key: BASE64.encode(&crypto::seal(&kek, &key_aad(self.id), self.key.expose_bytes())?),
@@ -455,7 +462,7 @@ fn read_meta(dir: &Path) -> Result<Meta> {
         Err(e) => return Err(e.into()),
     };
     let meta: Meta = toml::from_str(&text).map_err(|_| VaultError::Format(META_FILE.into()))?;
-    if meta.format != FORMAT || meta.kdf.algorithm != KDF_NAME {
+    if meta.format != FORMAT || ![KDF_NAME, RECOVERY_KDF_NAME].contains(&meta.kdf.algorithm.as_str()) {
         return Err(VaultError::Format(format!("{META_FILE} (format {}, kdf {})", meta.format, meta.kdf.algorithm)));
     }
     Ok(meta)

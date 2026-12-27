@@ -348,6 +348,15 @@ pub enum BrowseCommands {
         #[arg(short, long, default_value = "screenshot.png")]
         output: PathBuf,
     },
+    /// Fill in a login from the vault, once your user approves with Touch ID. You never see it
+    SignIn {
+        tab: i64,
+        /// Which one, by its name or username, when the site has several
+        #[arg(long)]
+        login: Option<String>,
+    },
+    /// The logins the vault has for a site: names and usernames only
+    Logins { site: String },
     /// Close a tab
     Close { tab: i64 },
     /// Run JavaScript in the page and print the result (trusted input)
@@ -564,6 +573,8 @@ fn browse_cli(inst: Option<&str>, cmd: BrowseCommands) -> Result<String> {
             std::fs::write(&output, &shot.png)?;
             Ok(format!("Wrote {}{}", output.display(), shot.note()))
         }
+        BrowseCommands::SignIn { tab, login } => sign_in(inst, tab, login.as_deref()),
+        BrowseCommands::Logins { site } => logins(&site),
         BrowseCommands::Close { tab } => browse(inst, "tabs.close", json!({"tabId": tab})).map(|_| format!("Closed tab {tab}")),
         BrowseCommands::Eval { tab, code, timeout_ms } => eval(inst, tab, &code, timeout_ms),
         BrowseCommands::Console { tab, filter, clear, stop } => console(inst, tab, filter.as_deref(), clear, stop),
@@ -965,6 +976,63 @@ pub fn find_lines(text: &str, needle: &str) -> String {
     out
 }
 
+#[cfg(target_os = "macos")]
+use crate::computer::request as guard;
+
+/// The vault is in SmoothFlow, and SmoothFlow Guard is a Mac app.
+#[cfg(not(target_os = "macos"))]
+fn guard(_method: &str, _params: &Value) -> Result<Value> {
+    bail!("the vault needs SmoothFlow, which is on the Mac only so far")
+}
+
+/// Fill in a login from the vault (ADR-020). Neither this process nor the agent sees it: the
+/// extension says what the page asks for, SmoothFlow Guard asks the person and seals the login
+/// for the extension, and this only carries the sealed box across.
+pub fn sign_in(inst: Option<&str>, tab: i64, login: Option<&str>) -> Result<String> {
+    let mut asked = browse(inst, "vault.look", json!({"tabId": tab}))?;
+    asked["login"] = json!(login);
+    let got = guard("vault.fill", &drop_nulls(asked))?;
+    let done = browse(inst, "vault.fill", json!({"tabId": tab, "parcel": got["parcel"]}))?;
+    Ok(signed_in_text(got["login"].as_str().unwrap_or("the login"), &done))
+}
+
+fn signed_in_text(login: &str, done: &Value) -> String {
+    let filled: Vec<&str> = done["filled"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let next = if filled.contains(&"password") || filled.contains(&"code") {
+        "You can't see it, and screenshots and browse_eval are off on this page."
+    } else {
+        "The password comes on a later page: use this again there."
+    };
+    format!(
+        "Filled in the {} of {login}. {next} Nothing is sent yet: press the page's own button.",
+        filled.join(" and ")
+    )
+}
+
+/// The logins for one site, without anything secret.
+pub fn logins(site: &str) -> Result<String> {
+    Ok(logins_text(&guard("vault.list", &json!({"site": site}))?))
+}
+
+fn logins_text(v: &Value) -> String {
+    let site = v["site"].as_str().unwrap_or_default();
+    let all = v["logins"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if all.is_empty() {
+        return format!("The vault has no login for {site}. Your user can add one in SmoothFlow: Settings, Vault.");
+    }
+    let mut out = format!("Logins for {site}:\n");
+    for l in all {
+        let _ = writeln!(
+            out,
+            "  {}  {}{}",
+            l["login"].as_str().unwrap_or_default(),
+            l["username"].as_str().unwrap_or_default(),
+            if l["code"] == true { "  (with sign-in codes)" } else { "" }
+        );
+    }
+    out
+}
+
 pub fn page_snapshot(inst: Option<&str>, tab: i64) -> Result<String> {
     Ok(format_snapshot(&browse(inst, "page.snapshot", json!({"tabId": tab}))?))
 }
@@ -1343,6 +1411,25 @@ fn absolute_files(paths: &[PathBuf]) -> Result<Vec<String>> {
 mod tests {
     use super::*;
     use tree::tests::sample;
+
+    #[test]
+    fn a_sign_in_says_what_was_filled_and_what_is_next() {
+        let both = signed_in_text("GitHub", &json!({"filled": ["username", "password"]}));
+        assert!(both.starts_with("Filled in the username and password of GitHub. You can't see it"), "{both}");
+        let first = signed_in_text("GitHub", &json!({"filled": ["username"]}));
+        assert!(first.contains("later page"), "{first}");
+        assert!(both.contains("Nothing is sent yet") && first.contains("Nothing is sent yet"));
+    }
+
+    #[test]
+    fn logins_are_names_only() {
+        let v = json!({"site": "https://github.com", "logins": [{"login": "GitHub", "username": "ada", "code": true}, {"login": "Work", "username": "a@b.c", "code": false}]});
+        assert_eq!(
+            logins_text(&v),
+            "Logins for https://github.com:\n  GitHub  ada  (with sign-in codes)\n  Work  a@b.c\n"
+        );
+        assert!(logins_text(&json!({"site": "https://x.test", "logins": []})).contains("has no login for https://x.test"));
+    }
 
     #[test]
     fn paths_label_synced_and_local_roots() {
