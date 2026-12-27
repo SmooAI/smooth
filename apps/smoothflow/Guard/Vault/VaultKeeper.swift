@@ -229,6 +229,8 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
         }
 
         var parcel: [String: Any] = ["ticket": ticket, "origin": origin]
+        // The browser compares it: an agent could have left it out of the question.
+        if let around { parcel["around"] = around }
         if wants.contains("username"), !login.username.isEmpty { parcel["username"] = login.username }
         if wants.contains("password") { parcel["password"] = login.password }
         if wants.contains("code"), let t = login.totp {

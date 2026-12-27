@@ -67,9 +67,10 @@ final class VaultTests: XCTestCase {
     private func pair() throws { try keeper.connect(key, code: VaultCrypto.pairingCode(for: key), name: "Chrome") }
     private var key: Data { browser.publicKey.x963Representation }
 
-    private func fill(agent: String = "ivy", origin: String? = nil, wants: [String] = ["username", "password"], login: String? = nil, key: Data? = nil) throws -> [String: String] {
+    private func fill(agent: String = "ivy", origin: String? = nil, wants: [String] = ["username", "password"], login: String? = nil, key: Data? = nil, around: String? = nil) throws -> [String: String] {
         var p: [String: Any] = ["origin": origin ?? site, "ticket": "ticket-0123456789", "key": (key ?? self.key).base64EncodedString(), "wants": wants]
         p["login"] = login
+        p["around"] = around
         let out = try keeper.handle("vault.fill", agent: agent, p) as! [String: Any]
         XCTAssertEqual(Set(out.keys), ["login", "parcel"])
         return try opened(out["parcel"] as! [String: String])
@@ -197,6 +198,8 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(finger.asked.last, "sign ivy in to shop.example.test as ada")
         XCTAssertEqual(try fill(), ["ticket": "ticket-0123456789", "origin": site, "username": "ada", "password": "hunter2"])
         XCTAssertEqual(try fill(wants: ["username"])["password"], nil, "only what the page asks for")
+        XCTAssertNil(try fill(around: site)["around"])
+        XCTAssertEqual(try fill(around: "https://evil.test")["around"], "https://evil.test", "the browser checks what was asked")
         XCTAssertThrowsError(try fill(agent: "sam"), "another agent asks for itself")
         time += 3601
         XCTAssertThrowsError(try fill())

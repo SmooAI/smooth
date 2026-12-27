@@ -129,7 +129,7 @@ async function vaultLook(tabId) {
     const { origin, wants } = found.result;
     needClean(origin);
     const around = frames.find((f) => f.frameId === 0)?.result.origin;
-    const ticket = vault.ticket({ tabId, documentId: found.documentId, origin });
+    const ticket = vault.ticket({ tabId, documentId: found.documentId, origin, around });
     return { origin, around, wants, ticket, key: SmoothVault.b64(await SmoothVault.publicKey()) };
 }
 

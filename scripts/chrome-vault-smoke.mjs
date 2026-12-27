@@ -330,7 +330,9 @@ async function run() {
     tab = await open(`${B}/frame${siteA.address().port}`);
     look = await call('vault.look', { tabId: tab });
     checks['a form inside another page says so'] = look.origin === A && look.around === B;
-    await fill(tab, look, { username: 'ada', password: PASSWORD });
+    checks['nor may the question leave that out'] = await refused(fill(tab, look, { password: PASSWORD }), /page changed/);
+    look = await call('vault.look', { tabId: tab });
+    await fill(tab, look, { username: 'ada', password: PASSWORD, around: B });
     await quiet('snapshot with a frame', call('page.snapshot', { tabId: tab }));
     checks['no picture of the frame'] = await refused(call('page.screenshot', { tabId: tab }), /filled in on this page/);
     checks['no code around it'] = await refused(call('page.eval', { tabId: tab, code: '1' }), /browse_eval is off/);

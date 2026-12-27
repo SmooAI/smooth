@@ -110,7 +110,8 @@ const SmoothVault = (() => {
             redeem(tabId, secret) {
                 const t = tickets.get(secret.ticket);
                 tickets.delete(secret.ticket);
-                if (!t || t.until < Date.now() || t.tabId !== tabId || t.origin !== secret.origin) {
+                const around = t?.around === t?.origin ? undefined : t?.around;
+                if (!t || t.until < Date.now() || t.tabId !== tabId || t.origin !== secret.origin || around !== secret.around) {
                     throw new Error('the page changed since the login was asked for: try browse_vault_fill again');
                 }
                 return t;
