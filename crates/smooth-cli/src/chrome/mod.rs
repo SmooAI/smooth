@@ -885,13 +885,36 @@ pub fn restore(inst: Option<&str>, rev: &str, confirm: bool) -> Result<String> {
 }
 
 pub fn browse(inst: Option<&str>, method: &str, params: Value) -> Result<Value> {
-    Client::connect(inst)?.call(method, params)
+    // Groups are named by title and age, so another profile's could match.
+    let mut c = if method.starts_with("groups.") {
+        Client::connect(inst)?
+    } else {
+        Client::connect_for(inst, params["tabId"].as_i64())?
+    };
+    c.call(method, params)
 }
 
 pub fn tabs(inst: Option<&str>) -> Result<String> {
+    let live = client::instances(&sock_dir()?);
+    if inst.is_none() && live.len() > 1 {
+        let (profiles, mut errors) = client::profiles(&live);
+        if profiles.is_empty() && !errors.is_empty() {
+            return Err(errors.remove(0));
+        }
+        let mut out = String::new();
+        for (path, tabs) in profiles {
+            let _ = writeln!(out, "Chrome profile {}:", path.file_stem().and_then(|s| s.to_str()).unwrap_or_default());
+            out.push_str(&tab_lines(&tabs));
+        }
+        return Ok(out);
+    }
     let v = browse(inst, "tabs.list", Value::Null)?;
+    Ok(tab_lines(v.as_array().map(Vec::as_slice).unwrap_or_default()))
+}
+
+fn tab_lines(tabs: &[Value]) -> String {
     let mut out = String::new();
-    for t in v.as_array().map(Vec::as_slice).unwrap_or_default() {
+    for t in tabs {
         let _ = writeln!(
             out,
             "{}{}  {}  <{}>",
@@ -901,7 +924,7 @@ pub fn tabs(inst: Option<&str>) -> Result<String> {
             t["url"].as_str().unwrap_or_default()
         );
     }
-    Ok(out)
+    out
 }
 
 pub fn page_text(inst: Option<&str>, tab: i64, find: Option<&str>) -> Result<String> {
@@ -1025,7 +1048,7 @@ pub fn format_snapshot(v: &Value) -> String {
 /// Run an in-page action (it waits for navigation or the DOM to settle) and say what changed;
 /// with `then_snapshot`, append a fresh snapshot so the caller needn't ask for one.
 pub fn act(inst: Option<&str>, tab: i64, op: &str, args: Value, then_snapshot: bool) -> Result<String> {
-    let mut c = Client::connect(inst)?;
+    let mut c = Client::connect_for(inst, Some(tab))?;
     let mut req = json!({"tabId": tab, "op": op});
     req["args"] = drop_nulls(args);
     let v = c.call("page.act", req)?;

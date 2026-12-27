@@ -48,11 +48,35 @@ impl Client {
             ),
             [one] => Self::at(one),
             many => bail!(
-                "{} Chrome profiles have the extension connected; pick one with --instance <{}> (see `th chrome status`)",
+                "{} Chrome profiles have the extension connected; pick one: `instance` (--instance on the command line) is one of {} (see `th chrome status`)",
                 many.len(),
-                many.iter().filter_map(|p| p.file_stem()?.to_str()).collect::<Vec<_>>().join("|")
+                many.iter().filter_map(|p| p.file_stem()?.to_str()).collect::<Vec<_>>().join(", ")
             ),
         }
+    }
+
+    /// Connect for browsing. With several profiles and no `instance`, a tab's own
+    /// profile, or for a new tab the one the user was in last.
+    ///
+    /// # Errors
+    /// No host running, no profile with browsing on, or no profile with that tab.
+    pub fn connect_for(instance: Option<&str>, tab: Option<i64>) -> Result<Self> {
+        let live = instances(&super::sock_dir()?);
+        if instance.is_some() || live.len() < 2 {
+            return Self::connect(instance);
+        }
+        let (tabs, errors) = profiles(&live);
+        match pick(&tabs, tab) {
+            Some(p) => Self::at(p),
+            None if tabs.is_empty() => Err(errors.into_iter().next().unwrap_or_else(|| anyhow!("no Chrome profile answered"))),
+            None => bail!("no tab {} in any connected Chrome profile; see browse_tabs", tab.unwrap_or_default()),
+        }
+    }
+
+    fn tabs(path: &Path) -> Result<Vec<Value>> {
+        let mut c = Self::at(path)?;
+        c.reader.get_ref().set_read_timeout(Some(Duration::from_secs(5)))?;
+        Ok(c.call("tabs.list", Value::Null)?.as_array().cloned().unwrap_or_default())
     }
 
     /// One request/response round trip.
@@ -74,6 +98,36 @@ impl Client {
         }
         Ok(reply.get_mut("result").map(Value::take).unwrap_or_default())
     }
+}
+
+/// A profile's socket and its open tabs.
+pub type Profile = (PathBuf, Vec<Value>);
+
+/// The tabs of every profile that lets agents browse, and why the others don't.
+pub fn profiles(live: &[PathBuf]) -> (Vec<Profile>, Vec<anyhow::Error>) {
+    let (mut tabs, mut errors) = (Vec::new(), Vec::new());
+    for p in live {
+        match Client::tabs(p) {
+            Ok(t) => tabs.push((p.clone(), t)),
+            Err(e) => errors.push(e),
+        }
+    }
+    (tabs, errors)
+}
+
+/// The profile that has `tab`, or without one the profile used last. An extension
+/// before 0.3.0 doesn't say when a tab was used; then the one with the most tabs.
+fn pick(profiles: &[Profile], tab: Option<i64>) -> Option<&Path> {
+    let last_used = |(_, tabs): &&Profile| {
+        let used = tabs.iter().filter_map(|t| t["lastAccessed"].as_f64()).fold(0.0, f64::max);
+        #[allow(clippy::cast_possible_truncation, reason = "milliseconds since 1970")]
+        (used as i64, tabs.len())
+    };
+    let found = tab.map_or_else(
+        || profiles.iter().max_by_key(last_used),
+        |id| profiles.iter().find(|(_, tabs)| tabs.iter().any(|t| t["tabId"] == id)),
+    );
+    found.map(|(p, _)| p.as_path())
 }
 
 /// Sockets with a live host behind them. Stale ones (host killed) are removed.
@@ -146,6 +200,47 @@ impl Api for LiveApi {
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "test idiom")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_goes_to_its_own_profile_and_a_new_one_to_the_profile_used_last() {
+        let profile = |name: &str, tabs: Value| (PathBuf::from(name), tabs.as_array().unwrap().clone());
+        let all = [
+            profile("a", json!([{"tabId": 1, "lastAccessed": 50.5}, {"tabId": 2, "lastAccessed": 10}, {"tabId": 3}])),
+            profile("b", json!([{"tabId": 7, "lastAccessed": 900.25}])),
+            profile("c", json!([])),
+        ];
+        assert_eq!(pick(&all, Some(2)), Some(Path::new("a")));
+        assert_eq!(pick(&all, Some(7)), Some(Path::new("b")));
+        assert_eq!(pick(&all, Some(99)), None);
+        assert_eq!(pick(&all, None), Some(Path::new("b")));
+        assert_eq!(pick(&[], None), None);
+        // Before 0.3.0 the extension gives no times.
+        let old = [profile("a", json!([{"tabId": 1}])), profile("b", json!([{"tabId": 2}, {"tabId": 3}]))];
+        assert_eq!(pick(&old, None), Some(Path::new("b")));
+    }
+
+    #[test]
+    fn a_profile_with_browsing_off_is_left_out() {
+        let dir = tempfile::Builder::new().prefix("sc").tempdir_in("/tmp").unwrap();
+        let serve = |name: &str, reply: Value| {
+            let path = dir.path().join(name);
+            let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            std::thread::spawn(move || {
+                for s in l.incoming().flatten() {
+                    let mut line = String::new();
+                    let _ = BufReader::new(s.try_clone().unwrap()).read_line(&mut line);
+                    let _ = writeln!(&s, "{reply}");
+                }
+            });
+            path
+        };
+        let off = serve("1.sock", json!({"error": {"message": "browsing is off"}}));
+        let on = serve("2.sock", json!({"result": [{"tabId": 5}]}));
+        let (tabs, errors) = profiles(&[off, on.clone()]);
+        assert_eq!(tabs, vec![(on, vec![json!({"tabId": 5})])]);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].to_string().contains("browsing is off"));
+    }
 
     #[test]
     fn instances_prunes_stale_sockets() {

@@ -78,7 +78,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Chrome's schema validation rejects null for optional fields; drop them.
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined));
 
-const tabInfo = (t) => t && { tabId: t.id, windowId: t.windowId, url: t.url, title: t.title, active: t.active, status: t.status };
+const tabInfo = (t) => t && { tabId: t.id, windowId: t.windowId, url: t.url, title: t.title, active: t.active, status: t.status, lastAccessed: t.lastAccessed };
 
 // Refs from subframes carry their frame: "f12:e3".
 function parseRef(ref) {
