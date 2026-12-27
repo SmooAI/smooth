@@ -1,5 +1,12 @@
 # @smooai/smooth
 
+## 0.110.0
+
+### Minor Changes
+
+- b420a60: Agents know who started them. When an agent runs `th spawn`, `th` records it, and SmoothFlow lists the new agent with the one that started it, on the Mac and the phone: on the same project, or as a line below it. It no longer looks like a project of its own.
+- 6e5477a: Start something new from one sentence. SmoothFlow has one Start button on the Mac (⌃⌘N) and the phone: say what you want, and one agent of your usual kind gets going in the folder used last, a new folder or a repository it clones. Pick a team instead and it gets a project. New folders and clones go in the new setting `projects.dir` (`~/dev`). The dialog with every option of an agent session is in the Session menu, without a shortcut of its own.
+
 ## 0.109.0
 
 ### Minor Changes
