@@ -100,7 +100,12 @@ if [[ -n "$SIGN_IDENTITY" ]]; then
 fi
 
 DMG="$OUT/SmoothFlow-$VERSION-arm64.dmg"
-hdiutil create -volname SmoothFlow -srcfolder "$APP" -ov -format UDZO "$DMG" >/dev/null
+# On the build machines this now and then says "Resource busy", and works a moment later.
+for try in 1 2 3 4; do
+    hdiutil create -volname SmoothFlow -srcfolder "$APP" -ov -format UDZO "$DMG" >/dev/null && break
+    [[ $try -lt 4 ]] || { echo "error: hdiutil failed $try times" >&2; exit 1; }
+    sleep $((try * 10))
+done
 if [[ -n "$SIGN_IDENTITY" ]]; then
     codesign --sign "$ID" $TS "$DMG"
     bash "$REPO/scripts/macos/notarize-and-staple.sh" "$DMG"
