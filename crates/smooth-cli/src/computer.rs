@@ -1,6 +1,6 @@
 //! `th computer` and the `computer_*` tools: use this Mac's apps through SmoothFlow
-//! (SMOODEV-4323). macOS gives the permission to an app, so SmoothFlow reads and clicks;
-//! this only asks it, over a socket that only this user can open.
+//! (SMOODEV-4323). macOS gives the permission to an app, so SmoothFlow Guard reads and
+//! clicks; this only asks it, over a socket that only this user can open.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;

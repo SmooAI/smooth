@@ -19,7 +19,6 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
 
     @Published private(set) var question: Question?
     @Published private(set) var work: Work?
-    @Published private(set) var alwaysAllowed: [String] = []
 
     private let engine = ComputerEngine()
     private let queue = DispatchQueue(label: "ai.smoo.smoothflow.computer", qos: .userInitiated)
@@ -33,23 +32,16 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
     /// Raised by Stop: work asked for before it is refused.
     private var stops = 0
     private var quiet: DispatchWorkItem?
-    private let defaults: UserDefaults
     private let now: @Sendable () -> Date
     private var server: ComputerServer?
-    private static let alwaysKey = "computer.always"
     /// Shorter than a harness waits for a tool, so that the agent hears why.
     var patience: TimeInterval = 45
 
-    init(defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = { Date() }) {
-        self.defaults = defaults
-        self.now = now
-        policy.always = Set(defaults.stringArray(forKey: Self.alwaysKey) ?? [])
-        alwaysAllowed = policy.always.sorted()
-    }
+    init(now: @escaping @Sendable () -> Date = { Date() }) { self.now = now }
 
     func start() {
         let s = ComputerServer { [weak self] method, agent, params in
-            guard let self else { throw ComputerError("SmoothFlow is closing") }
+            guard let self else { throw ComputerError("SmoothFlow Guard is closing") }
             return try self.handle(method, agent: agent, params)
         }
         do { try s.start(); server = s } catch { NSLog("computer use is off: \(error)") }
@@ -65,7 +57,19 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
         let stopsBefore = lock.withLock { stops }
         switch method {
         case "status":
-            return ["access": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()]
+            return ["access": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess(), "always": lock.withLock { policy.always.sorted() }] as [String: Any]
+        // Both are open to any program: one only makes macOS ask the person, the other takes a permission away.
+        case "permit":
+            if p["what"] as? String == "screen" {
+                CGRequestScreenCaptureAccess()
+            } else {
+                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            }
+            return ["asked": true]
+        case "forget":
+            let id = try text(p, "app")
+            lock.withLock { _ = policy.always.remove(id) }
+            return ["forgotten": true]
         case "apps":
             return ComputerEngine.running().map { a -> String in
                 switch lock.withLock({ policy.access(agent: agent, bundleId: a.bundleId, isActing: true, own: Bundle.main.bundleIdentifier, now: now()) }) {
@@ -159,12 +163,11 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
         guard let q = question else { return }
         lock.withLock {
             policy.answer(a, agent: q.agent, bundleId: q.bundleId, now: now())
-            // "Always" answers it for the other agents too.
+            // "Until SmoothFlow quits" answers it for the other agents too.
             questions.removeAll { $0.q.id == q.id || (a == .always && !q.isSensitive && $0.q.bundleId == q.bundleId) }
             question = questions.first?.q
             lock.broadcast()
         }
-        save()
     }
 
     /// With the lock held.
@@ -190,17 +193,6 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
             if let agent { policy.stop(agent: agent) }
         }
         work = nil
-    }
-
-    @MainActor func forget(_ bundleId: String) {
-        lock.withLock { _ = policy.always.remove(bundleId) }
-        save()
-    }
-
-    private func save() {
-        let ids = lock.withLock { policy.always.sorted() }
-        defaults.set(ids, forKey: Self.alwaysKey)
-        DispatchQueue.main.async { self.alwaysAllowed = ids }
     }
 
     // MARK: showing

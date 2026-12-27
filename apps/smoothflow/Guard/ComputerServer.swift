@@ -2,8 +2,8 @@ import Darwin
 import Foundation
 
 /// Where `th computer` and the `computer_*` tools reach this app: one JSON object per
-/// line over a Unix socket that only this user can open. SmoothFlow does the work
-/// because macOS gives the permission to an app, not to a command.
+/// line over a Unix socket that only this user can open. An app does the work because
+/// macOS gives the permission to an app, not to a command.
 final class ComputerServer: @unchecked Sendable {
     typealias Params = [String: Any]
     /// Called off the main thread; may take as long as the person needs to answer.

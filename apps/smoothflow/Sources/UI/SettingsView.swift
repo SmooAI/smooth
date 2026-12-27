@@ -61,7 +61,7 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: Theme.Space.lg) {
                             pageHeader("Permissions", subtitle: "Allow SmoothFlow to notify you and give agents optional access to Mac apps.")
                             PermissionsPane(permissions: permissions)
-                            ComputerAllowedList(use: app.computer)
+                            ComputerAllowedList(link: permissions.helper)
                         }
                         .padding(Theme.Space.xl)
                     }

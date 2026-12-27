@@ -50,6 +50,13 @@ targets:
                       destination: wrapper
                       subpath: Contents/Library/LaunchAgents
         dependencies:
+            # Holds the permissions agents must not inherit (Guard/main.swift).
+            - target: SmoothFlowGuard
+              embed: true
+              codeSign: false
+              copy:
+                  destination: wrapper
+                  subpath: Contents/Helpers
             - package: Sparkle
             - sdk: Metal.framework
             - sdk: QuartzCore.framework
@@ -90,6 +97,41 @@ targets:
                 Release:
                     # Overridden by scripts/build-release.sh (SIGN_IDENTITY).
                     CODE_SIGN_IDENTITY: 'Developer ID Application'
+    # No entitlements at all: it must not load code or take DYLD_ variables from others.
+    SmoothFlowGuard:
+        type: application
+        platform: macOS
+        sources:
+            - path: Guard
+            - path: Sources/UI/Theme.swift
+            - path: Resources/SmoothFlow.icns
+              buildPhase: resources
+        settings:
+            base:
+                PRODUCT_BUNDLE_IDENTIFIER: ai.smoo.smoothflow.guard
+                PRODUCT_NAME: SmoothFlow Guard
+                PRODUCT_MODULE_NAME: SmoothFlowGuard
+                INFOPLIST_FILE: Guard/Info.plist
+                GENERATE_INFOPLIST_FILE: NO
+                ENABLE_HARDENED_RUNTIME: YES
+                CODE_SIGN_STYLE: Manual
+                CODE_SIGN_IDENTITY: '-'
+                ASSETCATALOG_COMPILER_APPICON_NAME: ''
+    SmoothFlowGuardTests:
+        type: bundle.unit-test
+        platform: macOS
+        sources:
+            - path: GuardTests
+        dependencies:
+            - target: SmoothFlowGuard
+        settings:
+            base:
+                PRODUCT_BUNDLE_IDENTIFIER: ai.smoo.smoothflow.guard.tests
+                GENERATE_INFOPLIST_FILE: YES
+                CODE_SIGN_IDENTITY: '-'
+                CODE_SIGN_STYLE: Manual
+                TEST_HOST: '$(BUILT_PRODUCTS_DIR)/SmoothFlow Guard.app/Contents/MacOS/SmoothFlow Guard'
+                BUNDLE_LOADER: '$(TEST_HOST)'
     SmoothFlowTests:
         type: bundle.unit-test
         platform: macOS
@@ -135,6 +177,7 @@ schemes:
             targets:
                 SmoothFlow: all
                 SmoothFlowTests: [test]
+                SmoothFlowGuardTests: [test]
                 SmoothFlowUITests: [test]
         run:
             config: Debug
@@ -142,6 +185,7 @@ schemes:
             config: Debug
             targets:
                 - SmoothFlowTests
+                - SmoothFlowGuardTests
                 - SmoothFlowUITests
             # The unit bundle runs inside SmoothFlow.app (TEST_HOST). Even with
             # the app inert under XCTest (AppController.shouldStart), keep the

@@ -1,0 +1,144 @@
+import AppKit
+import SwiftUI
+
+/// SmoothFlow Guard, seen from SmoothFlow: keeps it open, shows its permissions, and asks
+/// it to ask macOS. The Guard itself says why it is a separate app (`Guard/main.swift`).
+@MainActor
+final class GuardLink: ObservableObject {
+    struct Status: Equatable {
+        var canUseApps = false
+        var canSeeScreen = false
+        var always: [String] = []
+
+        init() {}
+        init(_ answer: [String: Any]) {
+            canUseApps = answer["access"] as? Bool ?? false
+            canSeeScreen = answer["screen"] as? Bool ?? false
+            always = answer["always"] as? [String] ?? []
+        }
+    }
+
+    /// nil: it doesn't answer.
+    @Published private(set) var status: Status?
+    private var minding: Timer?
+    /// macOS tells an app that it may see the screen only when the app starts.
+    private var isWaitingForScreen = false
+
+    nonisolated static var bundle: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SmoothFlow Guard.app") }
+
+    func start() {
+        open()
+        // It may crash, or the person may quit it.
+        minding = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.open() }
+        }
+    }
+
+    func end() {
+        minding?.invalidate()
+        minding = nil
+        running?.terminate()
+    }
+
+    private var running: NSRunningApplication? {
+        let mine = Self.bundle.resolvingSymlinksInPath().path
+        return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.resolvingSymlinksInPath().path == mine }
+    }
+
+    private func open() {
+        guard running == nil, FileManager.default.fileExists(atPath: Self.bundle.path) else { return }
+        // Through macOS, not as a child: a child would use SmoothFlow's permissions, not its own.
+        let c = NSWorkspace.OpenConfiguration()
+        c.activates = false
+        c.addsToRecentItems = false
+        NSWorkspace.shared.openApplication(at: Self.bundle, configuration: c) { _, error in
+            if let error { NSLog("SmoothFlow Guard didn't open: \(error)") }
+        }
+    }
+
+    func refresh() async {
+        status = await ask("status").map(Status.init)
+        if status?.canSeeScreen == true { isWaitingForScreen = false }
+        if isWaitingForScreen, status != nil {
+            isWaitingForScreen = false
+            running?.terminate()
+            try? await Task.sleep(for: .seconds(1))
+            open()
+            try? await Task.sleep(for: .seconds(2))
+            status = await ask("status").map(Status.init)
+        }
+    }
+
+    /// Puts the Guard in macOS's list, so that there is a switch to turn on.
+    func permit(screen: Bool) async {
+        _ = await ask("permit", ["what": screen ? "screen" : "apps"])
+        if screen { isWaitingForScreen = true }
+    }
+
+    func forget(_ bundleId: String) async {
+        _ = await ask("forget", ["app": bundleId])
+        await refresh()
+    }
+
+    private func ask(_ method: String, _ params: [String: Any] = [:]) async -> [String: Any]? {
+        guard let line = try? JSONSerialization.data(withJSONObject: ["method": method, "agent": "SmoothFlow", "params": params]) else { return nil }
+        return await withCheckedContinuation { done in
+            DispatchQueue.global().async { done.resume(returning: Self.exchange(line, at: Self.socketPath)) }
+        }
+    }
+
+    nonisolated static var socketPath: String { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".smooth/computer/app.sock").path }
+
+    /// One request, one answer. nil when nobody answers.
+    nonisolated static func exchange(_ line: Data, at path: String) -> [String: Any]? {
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8CString)
+        guard bytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { return nil }
+        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes.map { UInt8(bitPattern: $0) }) }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var on: Int32 = 1, patience = timeval(tv_sec: 3, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
+        let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+        guard withUnsafePointer(to: &addr, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, size) } }) == 0 else { return nil }
+        let out = line + [0x0A]
+        guard out.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == out.count else { return nil }
+        var got = Data(), chunk = [UInt8](repeating: 0, count: 4096)
+        while !got.contains(0x0A), got.count < 1 << 16 {
+            let n = read(fd, &chunk, chunk.count)
+            guard n > 0 else { return nil }
+            got.append(contentsOf: chunk[0 ..< n])
+        }
+        return (try? JSONSerialization.jsonObject(with: got) as? [String: Any])?["result"] as? [String: Any]
+    }
+}
+
+/// Settings ▸ Permissions: the apps every agent may use until SmoothFlow quits.
+struct ComputerAllowedList: View {
+    @ObservedObject var link: GuardLink
+
+    var body: some View {
+        if let always = link.status?.always, !always.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                Text("APPS AGENTS MAY USE UNTIL SMOOTHFLOW QUITS")
+                    .font(Theme.TextStyle.sectionHeader)
+                    .tracking(0.7)
+                    .foregroundStyle(Color(Theme.faint))
+                ForEach(always, id: \.self) { id in
+                    HStack {
+                        Text(Self.name(id)).font(Theme.TextStyle.body).foregroundStyle(Color(Theme.ink))
+                        Spacer()
+                        Button("Ask again") { Task { await link.forget(id) } }.buttonStyle(PresenceSecondaryButtonStyle()).controlSize(.small)
+                    }
+                }
+            }
+        }
+    }
+
+    static func name(_ bundleId: String) -> String {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId)?.deletingPathExtension().lastPathComponent ?? bundleId
+    }
+}

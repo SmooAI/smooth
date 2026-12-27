@@ -30,9 +30,6 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     /// The live keyboard map (Settings ▸ Keyboard + ~/.smooth/smoothflow/keybindings.toml).
     let keymap = KeymapStore()
     let permissions = Permissions()
-    /// Agents using this Mac's apps, and the panel that asks about it.
-    let computer = ComputerUse()
-    private var computerPanel: ComputerPanel?
     private(set) lazy var client = FlowClient(store: store)
 
     /// Opens the search over everything; the menus own it.
@@ -121,9 +118,8 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         UNUserNotificationCenter.current().delegate = self
         AttentionNotifier.registerCategories()
         permissions.refresh()
-        computerPanel = ComputerPanel(use: computer)
         // A UI test must not take the socket of the app the person has open.
-        if ProcessInfo.processInfo.environment["SMOOTHFLOW_UI_TEST"] != "1" { computer.start() }
+        if ProcessInfo.processInfo.environment["SMOOTHFLOW_UI_TEST"] != "1" { permissions.helper.start() }
 
         client.onEffects = { [weak self] effects in self?.handle(effects) }
         store.$focusedId.removeDuplicates().sink { [weak self] id in
@@ -192,7 +188,7 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
         guard started, !didShutdown else { return }
         didShutdown = true
         mainWindow?.center.saveLayout()
-        computer.end()
+        permissions.helper.end()
         board.stop()
         keepTerminals(of: [])
         client.disconnect()

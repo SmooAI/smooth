@@ -1,6 +1,6 @@
 import CoreGraphics
 import XCTest
-@testable import SmoothFlow
+@testable import SmoothFlowGuard
 
 final class ComputerTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_000_000)
@@ -49,7 +49,7 @@ final class ComputerTests: XCTestCase {
 
     func testSomeAppsAreNeverForAgentsWhateverWasSaved() {
         var p = ComputerPolicy()
-        for id in ["ai.smoo.smoothflow", "ai.smoo.smoothflow.scratch", "ai.smoo.bigsmooth", "com.apple.keychainaccess", "com.1password.1password", "com.apple.SecurityAgent"] {
+        for id in ["ai.smoo.smoothflow", "ai.smoo.smoothflow.guard", "ai.smoo.bigsmooth", "com.apple.keychainaccess", "com.1password.1password", "com.apple.SecurityAgent"] {
             p.always.insert(id)
             p.answer(.once, agent: "ivy", bundleId: id, now: t0)
             XCTAssertTrue(isRefused(access(p, id)), id)
@@ -194,8 +194,7 @@ final class ComputerTests: XCTestCase {
 
     @MainActor
     func testAnAgentWaitsForTheAnswer() async throws {
-        let defaults = UserDefaults(suiteName: "computer-\(UUID().uuidString)")!
-        let use = ComputerUse(defaults: defaults)
+        let use = ComputerUse()
         func ask() async -> Error? {
             await withCheckedContinuation { done in
                 DispatchQueue.global().async {
@@ -216,7 +215,7 @@ final class ComputerTests: XCTestCase {
         XCTAssertNotNil(again, "no is no, without a second question")
         XCTAssertNil(use.question)
 
-        let other = ComputerUse(defaults: defaults)
+        let other = ComputerUse()
         other.patience = 0.1
         let late = await withCheckedContinuation { done in
             DispatchQueue.global().async {
@@ -229,6 +228,12 @@ final class ComputerTests: XCTestCase {
         other.answer(.always)
         XCTAssertNil(other.question)
         try other.allow("sam", app: "Notes", bundleId: "com.apple.Notes", isActing: true)
-        try ComputerUse(defaults: defaults).allow("sam", app: "Notes", bundleId: "com.apple.Notes", isActing: true)
+        XCTAssertEqual((try other.handle("status", agent: "x", [:]) as? [String: Any])?["always"] as? [String], ["com.apple.Notes"])
+        _ = try other.handle("forget", agent: "x", ["app": "com.apple.Notes"])
+        XCTAssertThrowsError(try other.allow("sam", app: "Notes", bundleId: "com.apple.Notes", isActing: true))
+        // Nothing is kept: a list on disk is one an agent could add to.
+        let next = ComputerUse()
+        next.patience = 0.1
+        XCTAssertThrowsError(try next.allow("sam", app: "Notes", bundleId: "com.apple.Notes", isActing: true))
     }
 }

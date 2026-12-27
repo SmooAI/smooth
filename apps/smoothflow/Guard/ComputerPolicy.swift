@@ -17,9 +17,10 @@ struct ComputerPolicy: Equatable {
         case once, always, no
     }
 
-    /// How long "Allow" lasts. "Always allow" has no end.
+    /// How long "Allow for an hour" lasts.
     static let onceLasts: TimeInterval = 60 * 60
 
+    /// For every agent, until this app quits. Never kept in a file: an agent could add to it.
     var always: Set<String> = []
     /// agent + app → until when
     var once: [String: Date] = [:]

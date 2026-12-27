@@ -71,7 +71,7 @@ struct ComputerPanelView: View {
                 Button("Allow for an hour") { use.answer(.once) }.buttonStyle(PresencePrimaryButtonStyle())
                     .accessibilityIdentifier("computer.once")
                 if !q.isSensitive {
-                    Button("Always allow \(q.app)") { use.answer(.always) }.buttonStyle(PresenceSecondaryButtonStyle())
+                    Button("Until SmoothFlow quits") { use.answer(.always) }.buttonStyle(PresenceSecondaryButtonStyle())
                         .accessibilityIdentifier("computer.always")
                 }
                 Button("Don't allow") { use.answer(.no) }.buttonStyle(PresenceSecondaryButtonStyle())
@@ -90,32 +90,5 @@ struct ComputerPanelView: View {
             Button("Stop") { use.stop() }.buttonStyle(PresenceSecondaryButtonStyle()).controlSize(.small)
                 .accessibilityIdentifier("computer.stop")
         }
-    }
-}
-
-/// Settings ▸ Permissions: the apps every agent may use.
-struct ComputerAllowedList: View {
-    @ObservedObject var use: ComputerUse
-
-    var body: some View {
-        if !use.alwaysAllowed.isEmpty {
-            VStack(alignment: .leading, spacing: Theme.Space.sm) {
-                Text("APPS AGENTS MAY ALWAYS USE")
-                    .font(Theme.TextStyle.sectionHeader)
-                    .tracking(0.7)
-                    .foregroundStyle(Color(Theme.faint))
-                ForEach(use.alwaysAllowed, id: \.self) { id in
-                    HStack {
-                        Text(Self.name(id)).font(Theme.TextStyle.body).foregroundStyle(Color(Theme.ink))
-                        Spacer()
-                        Button("Ask again") { use.forget(id) }.buttonStyle(PresenceSecondaryButtonStyle()).controlSize(.small)
-                    }
-                }
-            }
-        }
-    }
-
-    static func name(_ bundleId: String) -> String {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId)?.deletingPathExtension().lastPathComponent ?? bundleId
     }
 }

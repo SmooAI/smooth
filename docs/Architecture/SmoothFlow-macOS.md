@@ -739,8 +739,11 @@ the first output on screen.
 
 ## Agents in this Mac's apps (SMOODEV-4323)
 
-`Sources/Computer` reads and uses other apps for `th computer` and the
-`computer_*` tools, asks you per app and shows a Stop button. See
+`SmoothFlow Guard.app` (`Guard/`, in `Contents/Helpers`) reads and uses other apps
+for `th computer` and the `computer_*` tools, asks you per app and shows a Stop
+button. It is a separate app because agents inherit every permission SmoothFlow has
+(the matrix above): measured with `scripts/responsible.c`, an app opened through
+`NSWorkspace` is responsible for itself, a child is not. See
 [Computer use](../Engineering/Computer-Use.md).
 
 ## Icon

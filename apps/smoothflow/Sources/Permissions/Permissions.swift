@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import EventKit
 import Foundation
 import UserNotifications
@@ -66,14 +65,14 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .useApps:
             [
                 "Click Open System Settings below.",
-                "Switch SmoothFlow on under Accessibility.",
+                "Switch SmoothFlow Guard on under Accessibility.",
                 "Come back here — this step finishes on its own.",
             ]
         case .seeScreen:
             [
                 "Click Open System Settings below.",
-                "Switch SmoothFlow on under Screen & System Audio Recording.",
-                "macOS may ask to reopen SmoothFlow. The agents keep running.",
+                "Switch SmoothFlow Guard on under Screen & System Audio Recording.",
+                "Come back here. The agents keep running.",
             ]
         default:
             []
@@ -125,14 +124,19 @@ final class Permissions: ObservableObject {
     @Published private(set) var childCalendarReport: String = "not checked"
 
     private let eventStore = EKEventStore()
+    /// Holds "Use Mac apps" and "See the screen", which agents must not inherit from us.
+    let helper = GuardLink()
 
     func refresh() {
         status[.calendar] = Self.map(EKEventStore.authorizationStatus(for: .event))
         status[.reminders] = Self.map(EKEventStore.authorizationStatus(for: .reminder))
         status[.fullDiskAccess] = Self.fullDiskAccessProbe()
-        // Neither says whether it was ever asked.
-        status[.useApps] = AXIsProcessTrusted() ? .granted : .notDetermined
-        status[.seeScreen] = CGPreflightScreenCaptureAccess() ? .granted : .notDetermined
+        Task {
+            await helper.refresh()
+            // macOS doesn't say whether it was ever asked.
+            status[.useApps] = helper.status?.canUseApps == true ? .granted : .notDetermined
+            status[.seeScreen] = helper.status?.canSeeScreen == true ? .granted : .notDetermined
+        }
         status[.automation] = Self.automationProbe(bundleId: "com.apple.MobileSMS")
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             let s: PermissionStatus = switch settings.authorizationStatus {
@@ -166,13 +170,10 @@ final class Permissions: ObservableObject {
                 }
             }
         case .useApps:
-            // Puts SmoothFlow in the list, so that there is a switch to turn on.
             // macOS asks once; after that only its settings help.
-            _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            openSettings(kind)
+            Task { await helper.permit(screen: false); openSettings(kind) }
         case .seeScreen:
-            CGRequestScreenCaptureAccess()
-            openSettings(kind)
+            Task { await helper.permit(screen: true); openSettings(kind) }
         case .fullDiskAccess:
             // No API to prompt. Open the pane; `refresh()` re-probes on activate.
             NSWorkspace.shared.open(kind.settingsURL)
