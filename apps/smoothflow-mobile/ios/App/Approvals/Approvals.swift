@@ -165,6 +165,7 @@ final class Approvals {
     private static func said(_ e: any Error) -> String {
         switch e {
         case let FaceError.said(s): s
+        case FaceError.changed: "\(ChipKey.name) on this phone was changed, so it no longer opens the vault. Connect this phone again."
         case let r as BoardStore.Refusal: r.text
         case let p as PhoneApproval.Problem: p.text
         case is CancellationError: "This phone isn't connected to your Mac right now."

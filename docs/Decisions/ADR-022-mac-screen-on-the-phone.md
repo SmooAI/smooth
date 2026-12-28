@@ -1,0 +1,48 @@
+# ADR-022: The Mac's screen on the phone
+
+#decision
+
+**Date**: 2026-12
+**Status**: Accepted
+**Extends**: [[ADR-021-vault-yes-from-the-phone]]
+
+---
+
+## Context
+
+Away from the Mac, you sometimes need to see more than an agent's terminal: a window, a dialog, what an app is doing. A big screen squeezed onto a phone can't be read, so a useful view goes where the pointer goes. The way to the Mac is there already, over Tailscale and through the daemon. But every agent can reach the daemon, and a screen shows everything.
+
+## Decision
+
+**Our own viewer, from SmoothFlow Guard to the phone, sealed between the two.** The daemon only carries it.
+
+1. **SmoothFlow Guard captures.** It alone holds Screen Recording ([[../Engineering/Computer-Use]]), so no agent inherits it.
+2. **A connection of its own.** `flow.board` with `ask: "screen"` gives a paired phone a ticket, good once and for 30 seconds. With it the phone opens a second WebSocket at `/api/flow/phone`, which the daemon joins to `~/.smooth/computer/screen.sock`. Pictures don't hold up the terminals.
+3. **Compared once, a face every time.** The phone commits to its keys, the Guard answers with its own, signed, then the phone shows them. Both display six digits made from all of it. Somebody in between has one try in a million, because nobody can pick keys after seeing the other's. Once allowed, each keeps the other's key. The phone's lies in its Secure Enclave and needs a face for every connection.
+4. **The part in view, sharp.** The phone says which part it looks at and the Guard encodes just that, plus a margin, at the phone's own resolution. HEVC in hardware, low latency. At most four pictures are on their way; after that the Mac drops frames instead of queuing them.
+5. **The pointer is sent by itself**, not in the picture. The phone draws it and glides after it at its own frame rate. It rests while the pointer stays in the middle of the view.
+
+The Mac shows who is watching, with Stop, the whole time. Locking the Mac ends it.
+
+## What it does not stop
+
+- A hostile program running as you can ask to be allowed under any name. The digits won't match your phone's, so say no to a question you didn't cause.
+- Whoever holds the unlocked phone and passes its Face ID sees the screen.
+
+## Consequences
+
+- The Mac has to be awake and unlocked, and SmoothFlow open.
+- Looking only, for now. Touch, keyboard, and watching agents use the Mac come next.
+- `apps/smoothflow/Guard/Shared/ScreenLink.swift` is compiled into both apps. `apps/smoothflow-mobile/mock/board/screen.mjs` is a second implementation on purpose, and the UI test runs one against the other.
+
+## Alternatives considered
+
+- **VNC (macOS Screen Sharing).** Another password and an open port, no pointer to follow, and it sends the whole screen at any size.
+- **WebRTC.** Its strengths, finding a way through firewalls and riding out packet loss, are what Tailscale gives us or a local network doesn't need. It is a large dependency.
+- **Through the existing phone connection.** That one ends in the daemon, and one large picture would hold up every key typed.
+
+## Related
+
+- [[ADR-021-vault-yes-from-the-phone]]
+- [[../Engineering/Computer-Use]]
+- [[../Engineering/SmoothFlow-iOS]]

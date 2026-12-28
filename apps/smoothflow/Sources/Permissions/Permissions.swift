@@ -25,7 +25,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
     var whatIsUsed: String {
         switch self {
         case .useApps: "your apps"
-        case .seeScreen: "pictures of your apps"
+        case .seeScreen: "pictures of your apps and you don't want this screen on your iPhone"
         case .fullDiskAccess: "protected files"
         default: title
         }
@@ -38,7 +38,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .reminders: "Let agents read your reminders and add follow-ups."
         case .automation: "Let agents read and send texts through the Messages app."
         case .useApps: "Let agents read, click and type in apps you choose. You are asked about each app first."
-        case .seeScreen: "Let agents take a picture of an app you allowed, for what can't be read as text."
+        case .seeScreen: "See this screen on your iPhone, and let agents take a picture of an app you allowed. Each iPhone needs your yes here first."
         case .fullDiskAccess: "Let agents read Mail, Safari, and other protected folders on this Mac."
         }
     }

@@ -21,6 +21,10 @@ The daemon binds `127.0.0.1`. If the user turns on `tailscale.serve` (off by def
 
 `tailscale.phones` (off by default) is the narrow version: it shares only `/api/flow/phone`, which needs no token because it refuses everything but sealed frames from a paired phone, or the pairing itself while its QR is on screen.
 
+## The Mac's screen on the phone (ADR-022)
+
+SmoothFlow Guard shows the screen to an iPhone that its owner allowed at the Mac, after comparing six digits, and that proves a face for every connection. The daemon and anything that reaches it see only sealed bytes. Full design: [ADR-022](../Decisions/ADR-022-mac-screen-on-the-phone.md).
+
 ## Credential vault (ADR-015)
 
 `th vault` stores logins, authenticator seeds, cards and addresses so an agent can use them without reading them. Full design: [ADR-015](../Decisions/ADR-015-smooth-vault.md), and [ADR-020](../Decisions/ADR-020-vault-in-smoothflow-guard.md) for how agents use it: SmoothFlow Guard holds the key behind Touch ID and seals each login for the browser extension, so neither the daemon nor `th` ever has it. A connected iPhone can say yes with Face ID ([ADR-021](../Decisions/ADR-021-vault-yes-from-the-phone.md)); the daemon carries that and can neither read nor make it. Guide: [Vault](../Engineering/Vault.md).

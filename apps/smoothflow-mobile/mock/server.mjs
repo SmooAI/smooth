@@ -49,6 +49,7 @@ import { WebSocketServer } from 'ws';
 
 import { begin, teams } from './board/begin.mjs';
 import { fileAnswer, folder } from './board/folder.mjs';
+import { Screen } from './board/screen.mjs';
 import { Vault } from './board/vault.mjs';
 import { BASES, MockDiffState, reviewMessage } from './diff-fixture.mjs';
 import { DaemonSession, createDaemonPairing, errorFrame, unb64 } from './flow-e2e.mjs';
@@ -284,7 +285,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
     const sessions = new Map();
     const events = new Map();
     const screens = new Map();
-    let board, card, vault;
+    let board, card, vault, shared;
     // th-26f5b9: one diff world per session, made on first ask.
     const diffs = new Map();
     // Bumped by flow.mock.reset; a timer from an older generation does nothing.
@@ -292,6 +293,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
     const seed = () => {
         [board, card] = ['board', 'card'].map((f) => JSON.parse(readFileSync(new URL(`./board/${f}.json`, import.meta.url), 'utf8')));
         vault = new Vault();
+        shared = new Screen();
         sessions.clear();
         for (const s of seedSessions()) sessions.set(s.id, s);
         events.clear();
@@ -481,6 +483,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             const say = (status, data) => ws.send(frame('flow.board', { ref: m.seq ?? null, status, data }));
             const w = m.with ?? {};
             if (!m.ask) return say(200, board);
+            if (m.ask === 'screen') return say(200, shared.ticket());
             if (m.ask === 'vault') return Promise.resolve(vault.answer(w)).then((a) => say(...a));
             // An agent by itself: what it wrote down while it worked.
             if (m.ask === 'card' && [...board.agents, ...board.closed].some((a) => a.name === w.id))
@@ -569,6 +572,10 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
         },
         // TEST HOOK: an agent wants a login (`agent`, `choices`), if one is named; the reply
         // has the code's link and what the phone answered so far.
+        'flow.mock.screen': (ws, m) => {
+            if (typeof m.allow === 'boolean') shared.answer(m.allow);
+            ws.send(frame('flow.mock.screen.ok', { ref: m.ref ?? null, ...shared.told }));
+        },
         'flow.mock.vault': (ws, m) => {
             if (m.agent) vault.ask(m.agent, m.choices);
             ws.send(frame('flow.mock.vault.ok', { link: vault.link, log: vault.log, phone: vault.phone?.name ?? null }));
@@ -615,6 +622,12 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
         // Once this connection's e2e session is open, EVERYTHING the handlers and
         // broadcast send through ws.send goes out sealed; control replies use raw.
         const raw = ws.send.bind(ws);
+        const ticket = new URL(req.url, 'ws://mock').searchParams.get('screen');
+        if (ticket) {
+            // Only the screen goes there, none of what everyone else is told.
+            ws.send = () => {};
+            return shared.take(ws, raw, ticket);
+        }
         let session = null;
         ws.send = (payload) => raw(session ? JSON.stringify(session.seal(String(payload))) : payload);
         handlers['flow.hello'](ws);

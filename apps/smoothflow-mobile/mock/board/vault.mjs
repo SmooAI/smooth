@@ -30,7 +30,7 @@ function joined(what, ...parts) {
     return Buffer.concat(out);
 }
 
-const half = (secret) => {
+export const half = (secret) => {
     const k = createECDH('prime256v1');
     if (secret) k.setPrivateKey(secret);
     else k.generateKeys();

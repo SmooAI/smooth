@@ -74,6 +74,22 @@ Mac's own Tailscale address. There is no account and no server in between.
   the line on and off. It starts on for agents and off for shells, and the phone
   remembers both.
 
+### The Mac's screen
+
+The display button at the top of Home shows the Mac's screen (`App/Screen/`, SMOODEV-4327,
+[ADR-022](../Decisions/ADR-022-mac-screen-on-the-phone.md)).
+
+- On the Mac, **See the screen** has to be on in SmoothFlow, Settings, Permissions. The
+  first time, the Mac asks and both show the same six digits. After that it takes Face ID.
+- It opens at reading size and glides after the pointer. Moving it by hand stops that; the
+  pointer button starts it again. Pinch to zoom, double tap for all of the screen and back.
+- With several displays it goes along to the one the pointer is on, or you pick one.
+- The Mac has to be awake and unlocked. Looking only for now: no clicks or typing yet.
+- Leaving the app ends it, because iOS would cut the connection anyway.
+
+`ScreenDecoder` puts each picture where it belongs on the display, which can be behind what
+you look at by then; `ScreenWindow` (shared with the Mac) decides what that is.
+
 ### A folder's page
 
 What a folder is and where things stand there, without anybody writing it down

@@ -12,6 +12,8 @@ protocol FaceKey: Sendable {
 
 enum FaceError: Error, Equatable {
     case cancelled
+    /// Other faces than before: the key is gone.
+    case changed
     case said(String)
 }
 
@@ -52,7 +54,7 @@ struct ChipKey: FaceKey {
             let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: blob, authenticationContext: context)
             return try key.sharedSecretFromKeyAgreement(with: .init(x963Representation: half))
         } catch {
-            throw FaceError.said("\(Self.name) on this phone was changed, so it no longer opens the vault. Connect this phone again.")
+            throw FaceError.changed
         }
     }
 

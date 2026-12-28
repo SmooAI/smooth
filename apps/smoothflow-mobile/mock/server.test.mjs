@@ -350,3 +350,34 @@ test('flow.board vault: only the scanned code gets in, and nobody answers for th
         await server.close();
     }
 });
+
+test('the screen: one ticket, one line, and only with a face', async () => {
+    const server = createMockFlowServer({ port: 0, host: '127.0.0.1', quiet: true });
+    await server.listening;
+    const c = await connect(server.port());
+    const dial = (t) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${server.port()}/ws?device=p&screen=${t}`);
+        ws.binaryType = 'arraybuffer';
+        const said = [];
+        ws.addEventListener('message', (e) => said.push(typeof e.data === 'string' ? JSON.parse(e.data) : JSON.parse(Buffer.from(e.data).toString())));
+        return { ws, said, closed: new Promise((r) => ws.addEventListener('close', r)), open: new Promise((r) => ws.addEventListener('open', r)) };
+    };
+    try {
+        c.send({ type: 'flow.board', ask: 'screen', with: {}, seq: 1 });
+        const { ticket } = (await c.next((m) => m.type === 'flow.board' && m.ref === 1)).data;
+        const first = dial(ticket);
+        await first.open;
+        const again = dial(ticket);
+        await again.closed;
+        assert.match(again.said[0].error, /Try again/);
+        const b = Buffer.alloc(65).toString('base64');
+        first.ws.send(Buffer.from(JSON.stringify({ v: 1, hash: Buffer.alloc(32).toString('base64') })));
+        first.ws.send(Buffer.from(JSON.stringify({ phone: 'p', name: 'x', key: b, once: b, salt: b })));
+        await first.closed;
+        assert.equal(first.said.length, 1, 'the offer and nothing else');
+        assert.equal(first.said[0].name, 'Mock Mac');
+    } finally {
+        c.ws.close();
+        await server.close();
+    }
+});

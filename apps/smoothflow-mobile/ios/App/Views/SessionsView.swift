@@ -22,6 +22,7 @@ struct SessionsView: View {
     var onBigSmooth: (() -> Void)?
     var onStarted: (HomeRoute) -> Void = { _ in }
     @State private var starts = false
+    @State private var watched: MacScreen?
 
     private var store: FlowStore { client.store }
     private var board: Board? { client.board.board }
@@ -130,6 +131,7 @@ struct SessionsView: View {
         }
         .background(FlowTheme.ground.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .fullScreenCover(item: $watched) { MacScreenView(screen: $0) }
         .sheet(isPresented: $starts) { StartSheet(client: client, onStarted: onStarted) }
         .task(id: store.connection) {
             guard store.connection == .connected else { return }
@@ -145,6 +147,18 @@ struct SessionsView: View {
                 .font(FlowTheme.TextStyle.pageTitle)
                 .foregroundStyle(FlowTheme.ink)
             Spacer(minLength: FlowTheme.Space.sm)
+            if store.connection == .connected {
+                Button { watched = client.screen() } label: {
+                    Image(systemName: "display")
+                        .font(.body)
+                        .foregroundStyle(FlowTheme.muted)
+                        .frame(width: FlowTheme.touchTarget, height: FlowTheme.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("See your Mac's screen")
+                .accessibilityIdentifier("home.screen")
+            }
             Button { showConnect = true } label: {
                 HStack(spacing: FlowTheme.Space.xs) {
                     StateIndicator(kind: connectionIndicator, size: 10)
