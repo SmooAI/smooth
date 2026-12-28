@@ -690,7 +690,7 @@ struct ProjectSummaryCard: View {
 
     private var crewLine: String {
         guard !project.crew.isEmpty else { return "Nobody on this yet" }
-        return project.crew.map { "\($0.name) on \($0.harnessName)" }.joined(separator: " · ")
+        return project.crew.map { "\($0.name) on \($0.runsOn)" }.joined(separator: " · ")
     }
 }
 
@@ -746,10 +746,15 @@ struct AgentSummaryRow: View {
         NavigationLink(value: HomeRoute.agent(name: a.name)) {
             HStack(spacing: FlowTheme.Space.sm) {
                 StateIndicator(kind: FlowTheme.indicator(for: a))
-                Text(a.name)
-                    .font(FlowTheme.TextStyle.callout)
-                    .foregroundStyle(a.isLive ? FlowTheme.ink : FlowTheme.muted)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(a.name)
+                        .font(FlowTheme.TextStyle.callout)
+                        .foregroundStyle(a.isLive ? FlowTheme.ink : FlowTheme.muted)
+                    Text(a.runsOn)
+                        .font(FlowTheme.TextStyle.caption)
+                        .foregroundStyle(FlowTheme.muted)
+                }
+                .lineLimit(1)
                 Spacer(minLength: FlowTheme.Space.xs)
                 Text(a.needsYou ? "asks you" : a.isLive ? a.ago : "closed")
                     .font(FlowTheme.TextStyle.caption)
@@ -783,6 +788,11 @@ struct AgentSummaryRow: View {
                     .font(FlowTheme.TextStyle.caption)
                     .foregroundStyle(agent.needsYou ? FlowTheme.amber : FlowTheme.muted)
                     .lineLimit(1)
+                Text(agent.runsOn)
+                    .font(FlowTheme.TextStyle.caption)
+                    .foregroundStyle(FlowTheme.muted)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("home.runsOn.\(agent.name)")
             }
             Spacer(minLength: 0)
         }
@@ -791,9 +801,9 @@ struct AgentSummaryRow: View {
     }
 
     private var line: String {
-        if agent.isLive { return agent.summary.isEmpty ? "\(agent.harnessName) · \(agent.doing)" : agent.summary }
         let doing = agent.doing.prefix(1).uppercased() + agent.doing.dropFirst()
-        return agent.summary.isEmpty ? "\(doing) · \(agent.harnessName)" : "\(doing) · \(agent.summary)"
+        if agent.summary.isEmpty { return doing }
+        return agent.isLive ? agent.summary : "\(doing) · \(agent.summary)"
     }
 
     private var terminal: some View {

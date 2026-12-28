@@ -471,6 +471,7 @@ mod tests {
         Entry {
             name: name.into(),
             harness: "claude-code".into(),
+            model: None,
             title: String::new(),
             summary: summary.into(),
             place: String::new(),

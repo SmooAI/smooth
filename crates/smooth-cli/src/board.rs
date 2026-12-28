@@ -321,6 +321,8 @@ pub enum Kind {
 pub struct Who {
     pub name: String,
     pub harness: String,
+    /// The model it answers with, once it has.
+    pub model: Option<String>,
     pub is_live: bool,
     pub is_working: bool,
     /// It has stopped to ask the person something.
@@ -452,6 +454,7 @@ fn who(name: &str, live: &HashMap<&str, &Entry>, asking: &Asking) -> Who {
         |e| Who {
             name: name.to_string(),
             harness: e.harness.clone(),
+            model: e.model.clone(),
             is_live: !e.is_closed,
             is_working: e.is_working,
             needs_you: !e.is_closed && asking.contains_key(name),

@@ -50,6 +50,8 @@ const MAX_SUMMARIES: usize = 4;
 pub struct Entry {
     pub name: String,
     pub harness: String,
+    /// The model its last answer came from, as its harness spells it.
+    pub model: Option<String>,
     /// What the session is about; empty when nothing says.
     pub title: String,
     /// Where it stands; its last words when nobody summarized it.
@@ -118,6 +120,7 @@ impl Dirs {
 #[derive(Debug, Default)]
 struct Session {
     title: String,
+    model: Option<String>,
     recap: Option<(String, DateTime<Utc>)>,
     /// The last turns, oldest first: (is the agent, text).
     turns: Vec<(bool, String)>,
@@ -310,6 +313,7 @@ fn entry(a: MailAgent, session: Option<String>, said: Session, dirs: &Dirs, now:
         summary: one_line(&summary, 280),
         name: a.name,
         harness: a.harness,
+        model: said.model,
         place,
         ago: ago(idle_secs),
         is_working: said.is_working || a.status == AgentStatus::Working && idle_secs < 600,
@@ -460,6 +464,11 @@ fn when(v: &Value) -> Option<DateTime<Utc>> {
     v.as_str()?.parse().ok()
 }
 
+/// A model's name. Claude Code writes `<synthetic>` on messages no model wrote.
+fn named(model: &Value) -> Option<String> {
+    model.as_str().filter(|m| !m.is_empty() && !m.starts_with('<')).map(str::to_string)
+}
+
 /// Text of a message whose content is a string or a list of typed parts.
 fn text_of(content: &Value) -> String {
     match content {
@@ -497,6 +506,7 @@ fn claude(home: &Path, id: &str) -> Option<Session> {
                 }
             }
             Some(who @ ("user" | "assistant")) if l["isMeta"] != true && l["isSidechain"] != true => {
+                s.model = named(&l["message"]["model"]).or(s.model);
                 let text = text_of(&l["message"]["content"]);
                 is_open = if who == "user" {
                     !text.starts_with("[Request interrupted")
@@ -576,15 +586,29 @@ pub fn codex_rollout(home: &Path, id: &str) -> Option<PathBuf> {
 }
 
 fn codex(home: &Path, id: &str) -> Option<Session> {
-    let (title, rollout): (String, String) = open_db(&codex_db(home)?)?
+    let db = open_db(&codex_db(home)?)?;
+    let (title, rollout): (String, String) = db
         .query_row("SELECT title, rollout_path FROM threads WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
         .ok()??;
-    let mut s = Session { title, ..Session::default() };
+    // Each turn's start in the log says it too, but a long turn leaves that far
+    // behind. An older Codex has no such column.
+    let model = db
+        .query_row("SELECT model FROM threads WHERE id = ?1", [id], |r| r.get::<_, Option<String>>(0))
+        .ok()
+        .flatten();
+    let mut s = Session {
+        title,
+        model,
+        ..Session::default()
+    };
     if let Some((lines, age)) = tail(Path::new(&rollout)) {
         let mut is_open = false;
         for l in &lines {
             let p = &l["payload"];
+            if l["type"] == "turn_context" {
+                s.model = named(&p["model"]).or(s.model);
+            }
             match p["type"].as_str() {
                 Some("task_started") => is_open = true,
                 Some("task_complete" | "turn_aborted") => is_open = false,
@@ -633,6 +657,9 @@ fn opencode(home: &Path, id: &str) -> Option<Session> {
         .unwrap_or_default();
     for (who, at, data) in rows.into_iter().rev() {
         let Ok(d) = serde_json::from_str::<Value>(&data) else { continue };
+        if who == "assistant" {
+            s.model = named(&d["model"]["id"]).or(s.model);
+        }
         let text = text_of(if who == "user" { &d["text"] } else { &d["content"] });
         if text.is_empty() {
             continue;
@@ -681,6 +708,7 @@ fn antigravity(home: &Path, id: &str) -> Option<Session> {
                 }
             }
             Some("PLANNER_RESPONSE") => {
+                s.model = named(&l["model"]).or(s.model);
                 is_open = l["tool_calls"].as_array().is_some_and(|c| !c.is_empty());
                 if !content.trim().is_empty() {
                     s.replied_at = when(&l["created_at"]).or(s.replied_at);
@@ -1045,6 +1073,36 @@ mod tests {
         db.execute_batch("ALTER TABLE threads ADD name TEXT; ALTER TABLE threads ADD created_at INTEGER; INSERT INTO threads VALUES ('a', '', '', 'tests', 1), ('b', '', '', 'tests', 2)")
             .unwrap();
         assert_eq!(codex_named(&d.home, "tests").as_deref(), Some("b"));
+
+        assert_eq!(codex(&d.home, "c1").unwrap().model, None, "an older Codex doesn't say");
+        db.execute_batch("ALTER TABLE threads ADD model TEXT; UPDATE threads SET model = 'gpt-6.1-sol'")
+            .unwrap();
+        assert_eq!(codex(&d.home, "c1").unwrap().model.as_deref(), Some("gpt-6.1-sol"));
+        let turn = serde_json::json!({"type": "turn_context", "payload": {"model": "gpt-6.3-astra"}});
+        std::fs::write(&rollout, format!("{turn}\n")).unwrap();
+        assert_eq!(codex(&d.home, "c1").unwrap().model.as_deref(), Some("gpt-6.3-astra"), "the last turn's");
+    }
+
+    #[test]
+    fn the_model_is_the_one_that_answered_last() {
+        let (_t, d) = dirs();
+        let by = |model: &str, is_sidechain: bool| serde_json::json!({"type": "assistant", "isSidechain": is_sidechain, "timestamp": Utc::now(), "message": {"model": model, "content": "Done"}});
+        write_claude(&d, "s1", &[said("user", "go", 1)]);
+        assert_eq!(claude(&d.home, "s1").unwrap().model, None, "nothing answered yet");
+        write_claude(
+            &d,
+            "s1",
+            &[
+                by("claude-sonnet-5-6", false),
+                by("claude-opus-5-6", false),
+                by("claude-haiku-5-5", true),
+                by("<synthetic>", false),
+                said("user", "more", 0),
+            ],
+        );
+        let me = agent("ada", "claude-code", Some(i64::from(std::process::id())));
+        let list = agents(vec![me], "me", &d, &HashSet::new(), |_| Some("s1".into()));
+        assert_eq!(list[0].model.as_deref(), Some("claude-opus-5-6"));
     }
 
     #[test]
@@ -1098,12 +1156,14 @@ mod tests {
             r#"CREATE TABLE session_v2 (id TEXT, title TEXT);
                CREATE TABLE session_message (session_id TEXT, type TEXT, seq INTEGER, time_updated INTEGER, data TEXT);
                INSERT INTO session_v2 VALUES ('o1', 'Tidy docs'), ('o2', NULL);
-               INSERT INTO session_message VALUES ('o1', 'user', 1, 1, '{"text":"tidy"}'), ('o1', 'assistant', 2, 1798055920415, '{"content":[{"type":"text","text":"Tidied"}]}');"#,
+               INSERT INTO session_message VALUES ('o1', 'user', 1, 1, '{"text":"tidy"}'), ('o1', 'assistant', 2, 1798055920415, '{"model":{"providerID":"openai","id":"gpt-5.6-sol"},"content":[{"type":"text","text":"Tidied"}]}');"#,
         )
         .unwrap();
         let s = opencode(&d.home, "o1").unwrap();
         assert_eq!((s.title.as_str(), s.last_words()), ("Tidy docs", "Tidied"));
-        assert_eq!(opencode(&d.home, "o2").unwrap().title, "");
+        assert_eq!(s.model.as_deref(), Some("gpt-5.6-sol"));
+        let new = opencode(&d.home, "o2").unwrap();
+        assert_eq!((new.title.as_str(), new.model), ("", None));
     }
 
     #[test]
@@ -1119,7 +1179,7 @@ mod tests {
                 "\n",
                 r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-24T01:02:40Z","tool_calls":[{"name":"run_command"}]}"#,
                 "\n",
-                r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-24T01:03:00Z","content":"Login works again."}"#,
+                r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-24T01:03:00Z","model":"gemini-4-neon-high","content":"Login works again."}"#,
                 "\n",
             ),
         )
@@ -1131,7 +1191,7 @@ mod tests {
         )
         .unwrap();
         let s = antigravity(&d.home, "a1").unwrap();
-        assert_eq!(s.title, "Fix login");
+        assert_eq!((s.title.as_str(), s.model.as_deref()), ("Fix login", Some("gemini-4-neon-high")));
         assert_eq!(s.turns, [(false, "fix the login".to_string()), (true, "Login works again.".to_string())]);
         assert!(s.replied_at.is_some());
         assert!(antigravity(&d.home, "nope").is_none());

@@ -761,7 +761,8 @@ impl App {
         if let Some(w) = &card.who {
             let mut line = vec![state(w), Span::raw(format!(" {}", w.name))];
             if !w.harness.is_empty() {
-                line.push(Span::styled(format!(" · {}", harness(&w.harness)), DIM));
+                let model = w.model.as_deref().map(|m| format!(", {}", crate::project_team::model_name(m)));
+                line.push(Span::styled(format!(" · {}{}", harness(&w.harness), model.unwrap_or_default()), DIM));
             }
             top.push(Line::from(line));
             if w.needs_you {

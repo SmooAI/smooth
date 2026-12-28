@@ -119,12 +119,20 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable {
     var startedBy: String? = nil
     /// When it last said something, in Unix seconds.
     var activeAt: Int? = nil
+    /// What it answered with last, as its harness spells it. Nothing before its
+    /// first answer, or from an older `th`.
+    var model: String? = nil
 
     var id: String { name }
 
     var canBeShown: Bool { isLive || hasTerminal }
 
     var harnessName: String { harnessTitle(harness) }
+
+    var modelName: String? { model.map(Seat.title(ofModel:)) }
+
+    /// "Claude Code, Opus 5.6"
+    var runsOn: String { [harnessName, modelName].compactMap { $0 }.joined(separator: ", ") }
 
     /// "waiting for you", "working", "quiet for 4m"
     var doing: String {

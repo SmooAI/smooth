@@ -30,7 +30,7 @@ struct SearchView: View {
                             [p.repo, p.card.isDone ? "finished" : p.card.tasksDone, p.crew.map(\.name).joined(separator: ", ")])
                     }
                     section("Agents", hits.agents) { a in
-                        row(.agent(name: a.name), id: "agent.\(a.name)", FlowTheme.indicator(for: a), a.name, [a.harnessName, a.summary.isEmpty ? a.doing : a.summary])
+                        row(.agent(name: a.name), id: "agent.\(a.name)", FlowTheme.indicator(for: a), a.name, [a.runsOn, a.summary.isEmpty ? a.doing : a.summary])
                     }
                     section("Sessions", hits.sessions) { s in
                         row(.session(s.id), id: "session.\(s.id)", nil, s.displayName(home: client.store.home), [FlowClientRules.projectName(s), s.kind])
@@ -168,7 +168,7 @@ struct SearchHits: Equatable {
         return SearchHits(
             folders: words.isEmpty ? [] : (board?.folders() ?? []).filter { has([$0.name]) },
             projects: (board?.projects ?? []).filter { p in has([p.card.title, p.card.id, p.repo] + p.crew.map(\.name)) },
-            agents: ((board?.agents ?? []) + (board?.closedAgents() ?? [])).filter { has([$0.name, $0.harnessName, $0.summary]) },
+            agents: ((board?.agents ?? []) + (board?.closedAgents() ?? [])).filter { has([$0.name, $0.runsOn, $0.summary]) },
             sessions: words.isEmpty ? [] : sessions.filter { has([$0.displayName(home: home), $0.title, $0.pearlId ?? "", FlowClientRules.projectName($0), $0.kind]) }
         )
     }

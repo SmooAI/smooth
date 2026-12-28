@@ -286,7 +286,7 @@ struct AgentPanel: View {
             }
             if let place = board.repos.first(where: { $0.root == who.root }) { FolderLink(name: place.project, root: place.root, actions: actions) }
             HStack(spacing: Theme.Space.xxs) {
-                Text("\(who.harnessName) · \(who.doing)" + (job.project == nil ? "" : leads == nil ? " · on" : " · leads"))
+                Text("\(who.runsOn) · \(who.doing)" + (job.project == nil ? "" : leads == nil ? " · on" : " · leads"))
                     .foregroundStyle(Color(who.needsYou ? Theme.amber : Theme.muted))
                 if let p = job.project, let root = job.root {
                     Button(WorkName.of(p.title)) { actions.open(.project(root: root, id: p.id)) }
@@ -461,7 +461,7 @@ struct TasksPage: View {
                     .font(Theme.TextStyle.caption.weight(.medium))
                     .foregroundStyle(Color(Theme.ink))
                     .underline()
-                Text("on \(who.harnessName)" + (who.needsYou ? " · waiting for you" : who.summary.isEmpty ? "" : " · \(who.summary)"))
+                Text("on \(who.runsOn)" + (who.needsYou ? " · waiting for you" : who.summary.isEmpty ? "" : " · \(who.summary)"))
                     .foregroundStyle(Color(who.needsYou ? Theme.amber : Theme.muted))
             }
             .font(Theme.TextStyle.caption)

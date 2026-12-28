@@ -213,11 +213,16 @@ struct BoardSidebar: View {
         let isOn = app.shown == .agent(a.name)
         return row(id: "agent.\(a.name)", isOn: isOn, accentAmber: a.needsYou) { app.open(agent: a.name) } label: {
             StateGlyph(!a.isLive ? .done : a.needsYou ? .ask : a.isWorking ? .on : .quiet)
-            Text(a.name)
-                .font(Theme.TextStyle.callout.weight(isOn || a.needsYou ? .medium : .regular))
-                .foregroundStyle(Color(isOn ? Theme.ink : Theme.muted))
-                .lineLimit(1)
-                .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(a.name)
+                    .font(Theme.TextStyle.callout.weight(isOn || a.needsYou ? .medium : .regular))
+                    .foregroundStyle(Color(isOn ? Theme.ink : Theme.muted))
+                Text(a.runsOn)
+                    .font(Theme.TextStyle.micro)
+                    .foregroundStyle(Color(Theme.faint))
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
             Spacer(minLength: Theme.Space.xs)
             Text(a.needsYou ? "asks you" : note)
                 .font(Theme.TextStyle.micro.weight(a.needsYou ? .semibold : .regular))
@@ -225,7 +230,7 @@ struct BoardSidebar: View {
                 .monospacedDigit()
                 .fixedSize()
         }
-        .help([a.harnessName, a.isLive ? "" : a.doing, a.summary].filter { !$0.isEmpty }.joined(separator: " · "))
+        .help([a.runsOn, a.isLive ? "" : a.doing, a.summary].filter { !$0.isEmpty }.joined(separator: " · "))
     }
 
     /// A button, not a list selection: a click on the open project is how

@@ -132,7 +132,7 @@ struct HomePage: View {
                                     .foregroundStyle(Color(Theme.muted))
                             }
                             Spacer(minLength: Theme.Space.xxs)
-                            Text(p.crew.isEmpty ? "Nobody is on it" : p.crew.map { "\($0.name) on \($0.harnessName)" }.joined(separator: " · "))
+                            Text(p.crew.isEmpty ? "Nobody is on it" : p.crew.map { "\($0.name) on \($0.runsOn)" }.joined(separator: " · "))
                                 .font(Theme.TextStyle.caption)
                                 .foregroundStyle(Color(Theme.faint))
                                 .lineLimit(2)
@@ -232,7 +232,7 @@ struct AgentRow: View {
                         Text(agent.name)
                             .font(Theme.TextStyle.cardTitle)
                             .foregroundStyle(Color(Theme.ink))
-                        Text([folder, agent.harnessName, agent.doing].compactMap { $0 }.joined(separator: " · "))
+                        Text([folder, agent.runsOn, agent.doing].compactMap { $0 }.joined(separator: " · "))
                             .font(Theme.TextStyle.caption)
                             .foregroundStyle(Color(Theme.faint))
                     }

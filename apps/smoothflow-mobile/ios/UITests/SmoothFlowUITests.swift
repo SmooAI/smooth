@@ -411,7 +411,7 @@ final class SmoothFlowUITests: XCTestCase {
     /// window of its own.
     func testAnAgentsTerminalOpensAndTakesKeys() throws {
         // The agent it started is a line on its card.
-        scrollTo("home.agent.uma")
+        XCTAssertTrue(scrollTo("home.agent.uma").label.contains("Claude Code, Opus 5.6"))
         shoot("start-helpers")
         scrollTo("home.agent.ivy").tap()
         let observer = try MockObserver(url: mockURL)
@@ -461,6 +461,7 @@ final class SmoothFlowUITests: XCTestCase {
     /// and a running one's terminal is one tap from Home.
     func testAClosedAgentIsResumedAndItsTerminalIsOneTapAway() throws {
         XCTAssertTrue(scrollTo("home.agent.max").label.contains("Closed 3h ago"))
+        XCTAssertTrue(scrollTo("home.agent.max").label.contains("Codex, GPT-6.3 Astra"))
         shoot("home-closed")
         scrollTo("home.agent.max").tap()
         waitFor("resume.max", timeout: 5)
