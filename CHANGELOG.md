@@ -1,5 +1,12 @@
 # @smooai/smooth
 
+## 0.113.3
+
+### Patch Changes
+
+- 67fff9d: SmoothFlow for Mac shows a small card under System Settings with the app to drag into the list, says which app needs what, and warns when SmoothFlow itself holds a permission that only SmoothFlow Guard should have.
+- 67fff9d: Splitting in an agent's tab in SmoothFlow for Mac opens the terminal beside the agent, in its folder, and lists it under the agent in the sidebar.
+
 ## 0.113.2
 
 ### Patch Changes
