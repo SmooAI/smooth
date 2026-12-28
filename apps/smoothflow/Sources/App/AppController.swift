@@ -333,6 +333,7 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
             self.client.send(.resize(id: id, cols: cols, rows: rows))
         }
         v.onFocus = { [weak self] focused in if focused { self?.markRead(id) } }
+        v.opensFilesHere = { [weak self] in self?.store.sessions[id]?.remote == nil }
         v.fallbackDirectory = { [weak self] in self?.store.sessions[id]?.worktree }
         v.performLink = { [weak self] in self?.performLink($0) }
         v.onPwd = { [weak self] _ in

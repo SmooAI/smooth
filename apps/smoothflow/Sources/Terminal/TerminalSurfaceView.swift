@@ -370,6 +370,24 @@ final class TerminalSurfaceView: NSView, NSTextInputClient {
         return action.withCString { ghostty_surface_binding_action(surface, $0, UInt(action.utf8.count)) }
     }
 
+    // MARK: paste
+
+    /// False for a session on another computer, which can't open a file here.
+    var opensFilesHere: () -> Bool = { true }
+
+    /// Edit ▸ Paste and ⌘V.
+    @objc func paste(_ sender: Any?) { paste(from: .general) }
+
+    func paste(from board: NSPasteboard, folder: URL = TerminalPaste.folder) {
+        guard let surface else { return }
+        guard let paths = TerminalPaste.paths(on: board, folder: folder) else {
+            bindingAction("paste_from_clipboard")
+            return
+        }
+        guard opensFilesHere() else { NSSound.beep(); return }
+        paths.withCString { ghostty_surface_text(surface, $0, UInt(paths.utf8.count)) }
+    }
+
     // MARK: links (SMOODEV-4266)
 
     /// Where a relative path resolves when the program never announced a

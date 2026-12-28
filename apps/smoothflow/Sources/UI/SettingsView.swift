@@ -862,6 +862,12 @@ struct PermissionsPane: View {
                         .font(Theme.TextStyle.caption)
                         .foregroundStyle(Color(Theme.muted))
                         .fixedSize(horizontal: false, vertical: true)
+                    if kind == .automation, let note = permissions.messagesNote {
+                        Text(note)
+                            .font(Theme.TextStyle.caption)
+                            .foregroundStyle(Color(Theme.ink))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: Theme.Space.sm)
                 if st != .granted {
@@ -873,6 +879,7 @@ struct PermissionsPane: View {
                         Button(kind.actionLabel) { permissions.request(kind) }
                             .buttonStyle(PresenceSecondaryButtonStyle())
                             .controlSize(.small)
+                            .disabled(kind == .automation && permissions.isAskingMessages)
                     }
                 }
             }
@@ -1019,6 +1026,12 @@ struct OnboardingView: View {
                             .foregroundStyle(Color(Theme.muted))
                     }
 
+                    if current == .automation, let note = permissions.messagesNote {
+                        Text(note)
+                            .font(Theme.TextStyle.callout)
+                            .foregroundStyle(Color(Theme.ink))
+                    }
+
                     HStack {
                         if status == .denied || current == .fullDiskAccess {
                             Button("Open System Settings") { permissions.openSettings(current) }
@@ -1026,6 +1039,7 @@ struct OnboardingView: View {
                         } else {
                             Button(current.actionLabel) { permissions.request(current) }
                                 .buttonStyle(PresencePrimaryButtonStyle())
+                                .disabled(current == .automation && permissions.isAskingMessages)
                         }
                         Spacer()
                     }
