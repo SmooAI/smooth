@@ -1,5 +1,11 @@
 # @smooai/smooth
 
+## 0.113.1
+
+### Patch Changes
+
+- 89a5090: SmoothFlow for Mac opens even when macOS's permission service is stuck. It used to freeze at launch with no window.
+
 ## 0.113.0
 
 ### Minor Changes
