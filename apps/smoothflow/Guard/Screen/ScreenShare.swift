@@ -70,13 +70,20 @@ final class ScreenShare: ObservableObject, @unchecked Sendable {
             // Only the face opens the key this was sealed with. Nobody is asked before that.
             guard try heard() == .whole else { return }
             do {
+                // Before the question: the phone keeps its key once it hears the displays, so a yes
+                // followed by "switch on See the screen" was asked for again every time.
+                func ready() throws -> (any ScreenSource, [ScreenTalk.Display]) {
+                    let source = try self.source(), displays = try source.displays
+                    guard !displays.isEmpty else { throw Problem("Your Mac has no display on right now.") }
+                    return (source, displays)
+                }
+                var (source, displays) = try ready()
                 if !phones.knows(phone.reveal) {
                     send(.said(.asking))
                     try ask(phone.reveal, phone.digits, wire)
+                    // Displays may have come or gone since.
+                    (source, displays) = try ready()
                 }
-                let source = try source()
-                let displays = try source.displays
-                guard !displays.isEmpty else { throw Problem("Your Mac has no display on right now.") }
                 let id = UUID(), shown = PhoneApproval.shownName(phone.reveal.name, "A phone")
                 take(id, wire, shown) { why in send(.said(.ended(why))) }
                 defer { leave(id) }

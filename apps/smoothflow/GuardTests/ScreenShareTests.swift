@@ -146,6 +146,15 @@ final class ScreenShareTests: XCTestCase {
         XCTAssertEqual(again.hear(), .said(.displays(source.displays)))
     }
 
+    @MainActor func testNobodyIsAskedWhileTheScreenCantBeSeen() throws {
+        let shut = ScreenShare(drawer: box, name: "Studio") { throw ScreenShare.Problem("Switch it on.") }
+        let phone = try Phone(shut, face: face)
+        XCTAssertEqual(phone.hear(), .said(.ended("Switch it on.")))
+        RunLoop.main.run(until: Date() + 0.1)
+        XCTAssertNil(shut.question)
+        XCTAssertTrue(shut.allowed.isEmpty)
+    }
+
     @MainActor func testNobodyThereIsNo() throws {
         share.patience = 0.1
         let phone = try Phone(share, face: face)
