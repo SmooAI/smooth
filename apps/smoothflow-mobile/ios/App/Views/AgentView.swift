@@ -180,7 +180,7 @@ struct AgentView: View {
 
             HStack(spacing: FlowTheme.Space.xs) {
                 if let agent {
-                    Text("\(agent.harnessName) · \(agent.doing)")
+                    Text("\(agent.runsOn) · \(agent.doing)")
                         .font(FlowTheme.TextStyle.caption)
                         .foregroundStyle(agent.needsYou ? FlowTheme.amber : FlowTheme.muted)
                 }

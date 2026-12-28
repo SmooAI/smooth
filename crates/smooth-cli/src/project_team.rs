@@ -87,7 +87,7 @@ impl Seat {
 
 /// `claude-opus-5-6` is Opus 5.6, `gpt-6.3-astra` is GPT-6.3 Astra. The web app
 /// has the same in `flow.ts`.
-fn model_name(id: &str) -> String {
+pub fn model_name(id: &str) -> String {
     if id.contains('/') {
         return id.to_string();
     }

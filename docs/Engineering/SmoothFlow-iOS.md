@@ -58,6 +58,9 @@ Mac's own Tailscale address. There is no account and no server in between.
   Each look reads on from where the last one stopped, which is kept in
   `~/.smooth/agent-sessions/work/`. OpenCode is read from its database
   (`crates/smooth-cli/src/agent_work.rs`).
+- Every agent says what it runs on ("Claude Code, Opus 5.6"). The model is the one its
+  log names for the last answer (`model` in `th board all`, read in `mail_roster.rs`),
+  so it follows a switch. Before the first answer only the harness shows.
 - An agent's Terminal tab uses the frames of a session's terminal, with
   `agent:<name>` as the session. It shows what `th board terminal <name>` does: the
   agent's own screen, or **Watching** for one that runs in another window on the Mac.

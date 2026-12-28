@@ -1,5 +1,10 @@
 # SmoothFlow for iPhone
 
+## 0.22.0
+
+- Every agent says what it runs on, like "Claude Code, Opus 5.6". It is the model that gave the last answer, so it follows when you switch.
+- Needs SmoothFlow 0.2.20 on the Mac. With an older one you see only the harness.
+
 ## 0.21.0
 
 - Approve sign-ins with Face ID: when an agent on your Mac needs one of your logins, the question comes to this phone too, while SmoothFlow is open. The first answer counts, here or on the Mac.

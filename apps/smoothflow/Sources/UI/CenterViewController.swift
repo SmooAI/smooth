@@ -1185,7 +1185,7 @@ final class SessionPane: NSView {
     @objc private func only() { onOnly?() }
 
     func setHeader(_ a: Agent, isOnly: Bool?) {
-        header.stringValue = "\(a.name) · \(a.harnessName) · \(a.doing)"
+        header.stringValue = "\(a.name) · \(a.runsOn) · \(a.doing)"
         indicator.kind = a.needsYou ? .ask : a.isWorking ? .on : .quiet
         onlyPill.isHidden = isOnly == nil
         onlyButton.title = isOnly == true ? "Show all" : "Only this"

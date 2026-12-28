@@ -220,7 +220,7 @@ struct ProjectView: View {
     private func crewRole(_ agent: Agent) -> String {
         if agent.needsYou { return "asks you" }
         if agent.name == project?.lead { return "leads" }
-        return agent.harnessName
+        return agent.modelName ?? agent.harnessName
     }
 
     // MARK: - Tabs

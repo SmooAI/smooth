@@ -32,7 +32,9 @@ final class BoardTests: XCTestCase {
          "repos":[{"root":"/r","project":"r","more":{"done":3},"cards":[{"id":"th-1","kind":"project","lane":"projects","title":"SMOODEV-1: Login","who":null,"project":null,"helpers":["ada"],"waits_for":[],"ago":"1m","done":0,"total":2}]}]}
         """#
         let b = try Board.decode(Data(json.utf8))
-        XCTAssertEqual(b.agents[0].harnessName, "Codex")
+        XCTAssertEqual(b.agents[0].runsOn, "Codex", "an older th doesn't say the model")
+        let newer = try Board.decode(Data(json.replacingOccurrences(of: #""harness":"codex""#, with: #""harness":"codex","model":"gpt-6.3-astra""#).utf8))
+        XCTAssertEqual(newer.agents[0].runsOn, "Codex, GPT-6.3 Astra")
         XCTAssertEqual(b.agents[0].doing, "waiting for you")
         XCTAssertEqual(b.projects.map(\.title), ["Login"])
         XCTAssertEqual(b.projects[0].crew.map(\.name), ["ada"], "a helper without a task is on the project")
