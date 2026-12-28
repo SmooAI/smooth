@@ -273,7 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// friends must reach the terminal, which a live menu item would prevent.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let action = (item.representedObject as? String).flatMap(FlowAction.init(rawValue:)) else { return true }
-        if action.needsSession { return app.shown == .session }
+        if action.needsSession { return app.shown == .session || app.shownChild != nil }
         guard action.needsFocusedBrowser else { return true }
         return app.mainWindow?.center.focusedBrowser != nil
     }
@@ -281,7 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func run(_ action: FlowAction, tag: Int = 0) {
         let center = app.mainWindow?.center
         // A rebound chord can get here past the menu.
-        guard !action.needsSession || app.shown == .session else { return NSSound.beep() }
+        guard !action.needsSession || app.shown == .session || app.shownChild != nil else { return NSSound.beep() }
         switch action {
         case .overview: app.showBoard(.home)
         case .pearls: app.showBoard(.pearls)

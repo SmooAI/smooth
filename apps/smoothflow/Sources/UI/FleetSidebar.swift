@@ -18,10 +18,13 @@ struct FleetSidebar: View {
                 // picked row growing at the bottom edge kept changing the guess
                 // until the app stopped answering.
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    BoardSidebar(store: app.board, app: app, shownSessions: Set(store.ordered.filter { $0.state != .done && $0.state != .dead }.compactMap(\.agentSessionId))) { typed = $0.name; renaming = $0 }
+                    let own = Set(store.ordered.filter { $0.state != .done && $0.state != .dead }.compactMap(\.agentSessionId))
+                    let below = childrenByAgent(own)
+                    let nested = Set(below.values.flatMap { $0 }.map(\.id))
+                    BoardSidebar(store: app.board, app: app, shownSessions: own, terminals: below, terminal: { AnyView(sessionRow($0)) }) { typed = $0.name; renaming = $0 }
                     let ended = store.ended()
                     ForEach(store.grouped, id: \.project) { group in
-                        let sessions = group.sessions.filter { s in !ended.contains { $0.id == s.id } }
+                        let sessions = group.sessions.filter { s in !nested.contains(s.id) && !ended.contains { $0.id == s.id } }
                         if !sessions.isEmpty {
                             title(group.project == "shells" ? "terminals" : group.project)
                             ForEach(sessions) { sessionRow($0) }
@@ -54,6 +57,16 @@ struct FleetSidebar: View {
         }
     }
 
+    /// An agent's terminals stand under it, as long as it has a row above.
+    private func childrenByAgent(_ own: Set<String>) -> [String: [Session]] {
+        var found: [String: [Session]] = [:]
+        for c in app.liveChildren(of: nil) {
+            guard let s = store.sessions[c.session], let a = app.board.board?.agent(c.agent), a.session.map(own.contains) != true else { continue }
+            found[c.agent, default: []].append(s)
+        }
+        return found
+    }
+
     private func title(_ text: String) -> some View {
         Text(text.uppercased())
             .font(Theme.TextStyle.sectionHeader)
@@ -66,7 +79,7 @@ struct FleetSidebar: View {
 
     private func sessionRow(_ s: Session) -> some View {
         FleetSessionRow(session: s,
-                        isSelected: app.shown == .session && store.focusedId == s.id,
+                        isSelected: app.shownChild == s.id || (app.shown == .session && store.focusedId == s.id),
                         store: store,
                         app: app,
                         onRename: { title in

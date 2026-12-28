@@ -523,6 +523,14 @@ build, so a rebuilt Debug app is asked again); after Allow the pane reads
 FDA the other way round. Attribution follows the app through the real
 engine's daemon → tmux → pane chain, exactly as the matrix predicted.
 
+## Terminals beside agents
+
+A split in a project's or agent's tab puts a terminal beside the focused agent, in that agent's
+folder. It belongs to the agent: it stands under it in the sidebar, is shown with it when the agent
+has the tab to itself, and comes back when the agent is opened again, also after a relaunch
+(`AppController.children`, `SurfaceTab.sync`). When the agent ends, its terminals run on and move to
+the terminals at the bottom of the sidebar.
+
 ## Pasting pictures and files
 
 ⌘V pastes text as before. A picture with no text is saved as a PNG in the app's temporary folder

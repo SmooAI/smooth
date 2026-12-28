@@ -67,6 +67,11 @@ indirect enum PaneNode: Equatable, Sendable {
         }
     }
 
+    /// Only these leaves, standing as they stood. Nil when none is in it.
+    func keeping(_ ids: Set<PaneID>) -> PaneNode? {
+        leaves.filter { !ids.contains($0) }.reduce(self as PaneNode?) { tree, gone in tree?.removing(gone) }
+    }
+
     /// Set the divider fraction of the split that directly separates `a` from
     /// `b` — how a dragged divider is written back.
     func settingFraction(_ value: Double, between a: PaneID, and b: PaneID) -> PaneNode {
@@ -190,8 +195,8 @@ struct SurfaceTab: Identifiable, Equatable, Sendable {
     /// Which panes are browser panes, and the URL each shows ("" until the
     /// first page). A pane is a browser or shows a session, never both.
     var browsers: [PaneID: String] = [:]
-    /// Set on a tab that shows a project's agents. It holds no sessions and no
-    /// browsers.
+    /// Set on a tab that shows a project's agents. Its sessions are the
+    /// terminals split off from them, and it holds no browsers.
     var board: BoardView?
 
     init(id: Int, pane: PaneID) {
@@ -235,7 +240,8 @@ struct SurfaceTab: Identifiable, Equatable, Sendable {
         let next = ordered.firstIndex(of: gone).map { ordered[$0 == 0 ? 1 : $0 - 1] } ?? ordered[0]
         guard let root2 = root.removing(gone) else { return false }
         root = root2
-        sessions.removeValue(forKey: gone)
+        let session = sessions.removeValue(forKey: gone)
+        if board?.terminals.removeValue(forKey: gone) != nil, let session { board?.closedTerminals.insert(session) }
         browsers.removeValue(forKey: gone)
         focused = root.contains(next) ? next : (root.leaves.first ?? next)
         if zoomed == gone { zoomed = nil }

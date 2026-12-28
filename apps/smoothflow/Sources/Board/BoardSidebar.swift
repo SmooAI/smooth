@@ -8,6 +8,9 @@ struct BoardSidebar: View {
     @State private var showsEarlier = false
     /// Harness sessions that have a row of their own below.
     var shownSessions: Set<String> = []
+    /// The terminals split off from an agent, and how one looks.
+    var terminals: [String: [Session]] = [:]
+    var terminal: (Session) -> AnyView = { _ in AnyView(EmptyView()) }
     var rename: (Renaming) -> Void
 
     var body: some View {
@@ -192,6 +195,7 @@ struct BoardSidebar: View {
     private func agent(_ a: Agent, note: String) -> some View {
         if a.isLive {
             running(a, note: note)
+            if let mine = terminals[a.name] { below { ForEach(mine) { terminal($0) } } }
         } else {
             // Beside the row, not in it: a button inside a button never gets the click.
             HStack(spacing: Theme.Space.xxs) {
@@ -210,7 +214,7 @@ struct BoardSidebar: View {
     }
 
     private func running(_ a: Agent, note: String) -> some View {
-        let isOn = app.shown == .agent(a.name)
+        let isOn = app.shown == .agent(a.name) && app.shownChild == nil
         return row(id: "agent.\(a.name)", isOn: isOn, accentAmber: a.needsYou) { app.open(agent: a.name) } label: {
             StateGlyph(!a.isLive ? .done : a.needsYou ? .ask : a.isWorking ? .on : .quiet)
             VStack(alignment: .leading, spacing: 1) {

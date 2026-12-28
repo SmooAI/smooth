@@ -69,6 +69,12 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     private var agentTerminals: [String: AgentTerminal] = [:]
     /// What the window shows; the center says so when it changes.
     @Published private(set) var shown: Shown = .session
+    /// The agent's terminal the keyboard is in, on a tab of agents.
+    @Published private(set) var shownChild: String?
+    /// Terminals split off from an agent: session → agent. Kept across
+    /// relaunches, as the terminals are.
+    @Published private(set) var children: [String: String] = UserDefaults.standard.dictionary(forKey: AppController.childrenKey) as? [String: String] ?? [:]
+    static let childrenKey = "agentTerminals"
 
     enum Shown: Equatable {
         case home, pearls, new
@@ -393,9 +399,25 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     func showBoard(_ page: CenterViewController.Page) { mainWindow.center.show(page: page) }
 
     /// The center moved to something else, or the daemon did.
-    func shownChanged(_ next: Shown) {
+    func shownChanged(_ next: Shown, child: String? = nil) {
         if shown != next { shown = next }
+        if shownChild != child { shownChild = child }
         mainWindow?.showBeside(next)
+    }
+
+    func keep(_ session: String, under agent: String) {
+        // One that is gone for good needs no place any more.
+        if !store.sessions.isEmpty { children = children.filter { store.sessions[$0.key] != nil } }
+        children[session] = agent
+        UserDefaults.standard.set(children, forKey: Self.childrenKey)
+    }
+
+    /// The running terminals of these agents (of any, for nil), oldest first.
+    func liveChildren(of agents: Set<String>?) -> [(session: String, agent: String)] {
+        store.ordered.compactMap { s in
+            guard s.isLive, let agent = children[s.id], agents?.contains(agent) != false else { return nil }
+            return (s.id, agent)
+        }
     }
 
     func agentTerminal(_ name: String) -> AgentTerminal {
