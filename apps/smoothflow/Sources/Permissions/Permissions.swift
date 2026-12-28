@@ -122,6 +122,10 @@ final class Permissions: ObservableObject {
     @Published private(set) var status: [PermissionKind: PermissionStatus] = [:]
     /// What a CHILD process sees for Calendar (proves inheritance).
     @Published private(set) var childCalendarReport: String = "not checked"
+    /// macOS's question about Messages is open.
+    @Published private(set) var isAskingMessages = false
+    /// Why the last ask about Messages got no answer.
+    @Published private(set) var messagesNote: String?
 
     private let eventStore = EKEventStore()
     /// Holds "Use Mac apps" and "See the screen", which agents must not inherit from us.
@@ -134,10 +138,18 @@ final class Permissions: ObservableObject {
     private var checking = false
     private var checkAgain = false
 
+    /// Asks macOS about Messages and returns once the person has answered.
+    private let askMessages: () async -> PermissionStatus
+    private let defaults: UserDefaults
+    static let messagesKey = "messagesPermission"
+    nonisolated static let messagesApp = "com.apple.MobileSMS"
+
     init(slowChecks: @escaping @Sendable () -> [PermissionKind: PermissionStatus] = {
-        [.fullDiskAccess: Permissions.fullDiskAccessProbe(), .automation: Permissions.automationProbe(bundleId: "com.apple.MobileSMS")]
-    }) {
+        [.fullDiskAccess: Permissions.fullDiskAccessProbe(), .automation: Permissions.automationProbe(bundleId: Permissions.messagesApp)]
+    }, askMessages: @escaping () async -> PermissionStatus = { await Permissions.askForMessages() }, defaults: UserDefaults = .standard) {
         self.slowChecks = slowChecks
+        self.askMessages = askMessages
+        self.defaults = defaults
     }
 
     private func refreshSlow() {
@@ -147,12 +159,38 @@ final class Permissions: ObservableObject {
         DispatchQueue.global(qos: .utility).async {
             let found = checks()
             Task { @MainActor in
+                var found = found
+                if let messages = found[.automation] { found[.automation] = self.remembered(messages) }
                 self.status.merge(found) { _, new in new }
                 self.checking = false
                 if self.checkAgain {
                     self.checkAgain = false
                     self.refreshSlow()
                 }
+            }
+        }
+    }
+
+    /// macOS only says whether Messages is allowed while Messages is open, so
+    /// its last answer stands until the next one.
+    private func remembered(_ found: PermissionStatus) -> PermissionStatus {
+        guard found == .unknown else {
+            defaults.set(found.rawValue, forKey: Self.messagesKey)
+            return found
+        }
+        return defaults.string(forKey: Self.messagesKey).flatMap(PermissionStatus.init) ?? .unknown
+    }
+
+    private func requestMessages() {
+        guard !isAskingMessages else { return }
+        isAskingMessages = true
+        messagesNote = nil
+        Task {
+            let answer = await askMessages()
+            isAskingMessages = false
+            status[.automation] = remembered(answer)
+            if answer != .granted, answer != .denied {
+                messagesNote = "macOS didn't answer. Open Messages, then try again."
             }
         }
     }
@@ -207,11 +245,7 @@ final class Permissions: ObservableObject {
             // No API to prompt. Open the pane; `refresh()` re-probes on activate.
             NSWorkspace.shared.open(kind.settingsURL)
         case .automation:
-            // The first real Apple Event prompts. Send a harmless one.
-            let script = NSAppleScript(source: "tell application \"Messages\" to get name")
-            var err: NSDictionary?
-            script?.executeAndReturnError(&err)
-            refresh()
+            requestMessages()
         }
     }
 
@@ -284,17 +318,40 @@ final class Permissions: ObservableObject {
     }
 
     /// `AEDeterminePermissionToAutomateTarget` with askUserIfNeeded=false does
-    /// not prompt. -600 (procNotFound) when the target is not running.
-    nonisolated static func automationProbe(bundleId: String) -> PermissionStatus {
+    /// not prompt; with true it waits for the person's answer, so never on the
+    /// main thread. -600 (procNotFound) when the target is not running.
+    nonisolated static func automationProbe(bundleId: String, asking: Bool = false) -> PermissionStatus {
         let target = NSAppleEventDescriptor(bundleIdentifier: bundleId)
         guard let ptr = target.aeDesc else { return .unknown }
         var desc = ptr.pointee
-        let err = AEDeterminePermissionToAutomateTarget(&desc, typeWildCard, typeWildCard, false)
+        let err = AEDeterminePermissionToAutomateTarget(&desc, typeWildCard, typeWildCard, asking)
         switch Int(err) {
         case 0: return .granted
         case -1743: return .denied
         case -1744: return .notDetermined
         default: return .unknown
         }
+    }
+
+    /// macOS only asks about an app that is open, so Messages is opened first,
+    /// behind the other windows.
+    static func askForMessages() async -> PermissionStatus {
+        if NSRunningApplication.runningApplications(withBundleIdentifier: messagesApp).isEmpty {
+            guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: messagesApp) else { return .unknown }
+            let quietly = NSWorkspace.OpenConfiguration()
+            quietly.activates = false
+            _ = try? await NSWorkspace.shared.openApplication(at: app, configuration: quietly)
+        }
+        // A just opened app needs a moment before macOS finds it.
+        for _ in 0 ..< 20 {
+            let answer = await withCheckedContinuation { done in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    done.resume(returning: automationProbe(bundleId: messagesApp, asking: true))
+                }
+            }
+            if answer != .unknown { return answer }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return .unknown
     }
 }

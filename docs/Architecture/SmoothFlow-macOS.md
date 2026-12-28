@@ -380,13 +380,13 @@ Probe: `scripts/tcc-probe.sh` — prints the responsible pid
 unlike `launchctl procinfo`), an FDA read (`open()` on TCC.db — `stat()` is not
 gated), and `smooth-daemon tcc calendar`.
 
-| Permission            | Who asks                                                           | Who inherits                                     | How verified                                                                                                                                    |
-| --------------------- | ------------------------------------------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Notifications         | app (`UNUserNotificationCenter.requestAuthorization`)              | n/a — only the app posts                         | `Permissions.refresh()` reads `getNotificationSettings`                                                                                         |
-| Calendar              | app main executable (`EKEventStore.requestFullAccessToEvents`)     | daemon, tmux server, every pane, grandchild tmux | prompt appears (screenshot below); pane in app's tmux: `calendar: granted`, `ical calendars` lists calendars; terminal shell: `not-determined`  |
-| Reminders             | app (`requestFullAccessToReminders`)                               | same as Calendar                                 | same code path; `smooth-daemon tcc reminders`                                                                                                   |
-| Full Disk Access      | nobody can prompt — Settings pane deep link + re-probe on activate | daemon, tmux, panes                              | pane in app's tmux: `fda=denied` while the same probe from the terminal (cmux has FDA) is `granted` — attribution follows the app, not the user |
-| Automation (Messages) | first Apple Event from the app (`NSAppleEventsUsageDescription`)   | children                                         | `AEDeterminePermissionToAutomateTarget(askUserIfNeeded: false)` reads status without prompting                                                  |
+| Permission            | Who asks                                                                   | Who inherits                                     | How verified                                                                                                                                                        |
+| --------------------- | -------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Notifications         | app (`UNUserNotificationCenter.requestAuthorization`)                      | n/a — only the app posts                         | `Permissions.refresh()` reads `getNotificationSettings`                                                                                                             |
+| Calendar              | app main executable (`EKEventStore.requestFullAccessToEvents`)             | daemon, tmux server, every pane, grandchild tmux | prompt appears (screenshot below); pane in app's tmux: `calendar: granted`, `ical calendars` lists calendars; terminal shell: `not-determined`                      |
+| Reminders             | app (`requestFullAccessToReminders`)                                       | same as Calendar                                 | same code path; `smooth-daemon tcc reminders`                                                                                                                       |
+| Full Disk Access      | nobody can prompt — Settings pane deep link + re-probe on activate         | daemon, tmux, panes                              | pane in app's tmux: `fda=denied` while the same probe from the terminal (cmux has FDA) is `granted` — attribution follows the app, not the user                     |
+| Automation (Messages) | **Allow Messages** opens Messages if needed, then asks off the main thread | children                                         | `AEDeterminePermissionToAutomateTarget`: `askUserIfNeeded: true` asks, `false` only reads. It answers only while Messages is open, so the last answer is remembered |
 
 **Attribution findings (the question the lane was asked):**
 
@@ -513,6 +513,13 @@ build, so a rebuilt Debug app is asked again); after Allow the pane reads
 `granted`, while the same probe from the terminal is `not-determined` and reads
 FDA the other way round. Attribution follows the app through the real
 engine's daemon → tmux → pane chain, exactly as the matrix predicted.
+
+## Pasting pictures and files
+
+⌘V pastes text as before. A picture with no text is saved as a PNG in the app's temporary folder
+(readable only by you, cleared by macOS) and its path is pasted, which coding agents turn into an
+attachment. Copied files paste their paths. In a terminal on another computer both only beep,
+because that computer can't open the file (`TerminalPaste.swift`).
 
 ## Terminal font (th-bcd819)
 
