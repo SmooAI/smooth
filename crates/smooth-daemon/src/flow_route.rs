@@ -1564,7 +1564,9 @@ mod tests {
             ws.send(say(r#"{"channel":"flow","type":"flow.attach","id":"agent:bob","cols":50,"rows":20}"#))
                 .await
                 .unwrap();
-            let seen = until(&mut ws, "20 50").await;
+            // The whole line: its end can come in a frame of its own, which
+            // the next attach would then read first.
+            let seen = until(&mut ws, "20 50\r\n").await;
             assert!(seen.starts_with("\x1bc") && seen.contains("terminal -- bob"), "{seen:?}");
         }
         ws.send(say(r#"{"channel":"flow","type":"flow.resize","id":"agent:bob","cols":60,"rows":21}"#))
