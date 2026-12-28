@@ -127,17 +127,46 @@ final class Permissions: ObservableObject {
     /// Holds "Use Mac apps" and "See the screen", which agents must not inherit from us.
     let helper = GuardLink()
 
+    /// The checks that macOS may keep waiting, for hours when its permission
+    /// service is stuck. Never run on the main thread: the app must still open.
+    private let slowChecks: @Sendable () -> [PermissionKind: PermissionStatus]
+    /// At most one runs, so a stuck service holds one thread and no more.
+    private var checking = false
+    private var checkAgain = false
+
+    init(slowChecks: @escaping @Sendable () -> [PermissionKind: PermissionStatus] = {
+        [.fullDiskAccess: Permissions.fullDiskAccessProbe(), .automation: Permissions.automationProbe(bundleId: "com.apple.MobileSMS")]
+    }) {
+        self.slowChecks = slowChecks
+    }
+
+    private func refreshSlow() {
+        guard !checking else { checkAgain = true; return }
+        checking = true
+        let checks = slowChecks
+        DispatchQueue.global(qos: .utility).async {
+            let found = checks()
+            Task { @MainActor in
+                self.status.merge(found) { _, new in new }
+                self.checking = false
+                if self.checkAgain {
+                    self.checkAgain = false
+                    self.refreshSlow()
+                }
+            }
+        }
+    }
+
     func refresh() {
         status[.calendar] = Self.map(EKEventStore.authorizationStatus(for: .event))
         status[.reminders] = Self.map(EKEventStore.authorizationStatus(for: .reminder))
-        status[.fullDiskAccess] = Self.fullDiskAccessProbe()
+        refreshSlow()
         Task {
             await helper.refresh()
             // macOS doesn't say whether it was ever asked.
             status[.useApps] = helper.status?.canUseApps == true ? .granted : .notDetermined
             status[.seeScreen] = helper.status?.canSeeScreen == true ? .granted : .notDetermined
         }
-        status[.automation] = Self.automationProbe(bundleId: "com.apple.MobileSMS")
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             let s: PermissionStatus = switch settings.authorizationStatus {
             case .authorized, .provisional, .ephemeral: .granted
@@ -234,7 +263,7 @@ final class Permissions: ObservableObject {
     /// FDA has no query API. Reading a TCC-protected file either works
     /// (granted) or fails with EPERM (denied). Files that do not exist prove
     /// nothing, so we try several.
-    static func fullDiskAccessProbe(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> PermissionStatus {
+    nonisolated static func fullDiskAccessProbe(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> PermissionStatus {
         let probes = ["Library/Safari/Bookmarks.plist", "Library/Mail", "Library/Messages/chat.db", "Library/Application Support/com.apple.TCC/TCC.db"]
         for rel in probes {
             let path = home.appendingPathComponent(rel).path
@@ -256,7 +285,7 @@ final class Permissions: ObservableObject {
 
     /// `AEDeterminePermissionToAutomateTarget` with askUserIfNeeded=false does
     /// not prompt. -600 (procNotFound) when the target is not running.
-    static func automationProbe(bundleId: String) -> PermissionStatus {
+    nonisolated static func automationProbe(bundleId: String) -> PermissionStatus {
         let target = NSAppleEventDescriptor(bundleIdentifier: bundleId)
         guard let ptr = target.aeDesc else { return .unknown }
         var desc = ptr.pointee
