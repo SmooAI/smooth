@@ -3,14 +3,14 @@ import Combine
 import SwiftUI
 
 /// A small panel over everything, top right: the question whether an agent may use an
-/// app or sign in somewhere, or who is using what, with Stop. It never takes the keyboard.
+/// app or sign in somewhere, or a phone see the screen, or who is using what, with Stop. It never takes the keyboard.
 @MainActor
 final class ComputerPanel {
     private let use: ComputerUse
     private let panel: NSPanel
     private var watching: AnyCancellable?
 
-    init(use: ComputerUse, vault: VaultKeeper) {
+    init(use: ComputerUse, vault: VaultKeeper, screen: ScreenShare) {
         self.use = use
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .statusBar
@@ -20,11 +20,13 @@ final class ComputerPanel {
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.setAccessibilityIdentifier("computer.panel")
-        let host = NSHostingView(rootView: ComputerPanelView(use: use, vault: vault))
+        let host = NSHostingView(rootView: ComputerPanelView(use: use, vault: vault, screen: screen))
         host.sizingOptions = [.intrinsicContentSize]
         panel.contentView = host
-        watching = use.$question.combineLatest(use.$work, vault.$question).receive(on: DispatchQueue.main).sink { [weak self] q, w, v in
-            self?.place(isShown: q != nil || w != nil || v != nil, isAsking: q != nil || v != nil)
+        let agents = use.$question.combineLatest(use.$work, vault.$question), phone = screen.$question.combineLatest(screen.$watcher)
+        watching = agents.combineLatest(phone).receive(on: DispatchQueue.main).sink { [weak self] a, p in
+            let isAsking = a.0 != nil || a.2 != nil || p.0 != nil
+            self?.place(isShown: isAsking || a.1 != nil || p.1 != nil, isAsking: isAsking)
         }
     }
 
@@ -42,15 +44,23 @@ final class ComputerPanel {
 struct ComputerPanelView: View {
     @ObservedObject var use: ComputerUse
     @ObservedObject var vault: VaultKeeper
+    @ObservedObject var screen: ScreenShare
+
+    private var isAsking: Bool { use.question != nil || vault.question != nil || screen.question != nil }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
         Group {
-            if let q = vault.question { VaultQuestionView(keeper: vault, q: q).id(q.id) } else if let q = use.question { asking(q) } else if let w = use.work { working(w) }
+            if let q = vault.question { VaultQuestionView(keeper: vault, q: q).id(q.id) } else if let q = screen.question { phone(q) } else if let q = use.question { asking(q) } else {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    if let name = screen.watcher { watched(name) }
+                    if let w = use.work { working(w) }
+                }
+            }
         }
         .padding(Theme.Space.md)
         .background(Color(Theme.surface), in: shape)
-        .overlay(shape.strokeBorder(Color(use.question == nil && vault.question == nil ? Theme.borderStrong : Theme.amberBorder), lineWidth: 1))
+        .overlay(shape.strokeBorder(Color(isAsking ? Theme.amberBorder : Theme.borderStrong), lineWidth: 1))
         .fixedSize()
     }
 
@@ -80,6 +90,46 @@ struct ComputerPanelView: View {
             }
         }
         .frame(width: 400, alignment: .leading)
+    }
+
+    private func phone(_ q: ScreenShare.Question) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            HStack(alignment: .top, spacing: Theme.Space.sm) {
+                StateIndicator(kind: .ask, size: 14).padding(.top, 3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Let \(q.name) see this Mac's screen?")
+                        .font(Theme.TextStyle.cardTitle)
+                        .foregroundStyle(Color(Theme.ink))
+                    Text("Only if your phone shows the same number. After this it needs just your face.")
+                        .font(Theme.TextStyle.callout)
+                        .foregroundStyle(Color(Theme.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text(q.digits)
+                .font(.system(size: 28, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color(Theme.ink))
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("screen.digits")
+            HStack(spacing: Theme.Space.sm) {
+                Button("It's the same, allow") { screen.answer(true, to: q) }.buttonStyle(PresencePrimaryButtonStyle())
+                    .accessibilityIdentifier("screen.allow")
+                Button("Don't allow") { screen.answer(false, to: q) }.buttonStyle(PresenceSecondaryButtonStyle())
+                    .accessibilityIdentifier("screen.no")
+            }
+        }
+        .frame(width: 400, alignment: .leading)
+    }
+
+    private func watched(_ name: String) -> some View {
+        HStack(spacing: Theme.Space.sm) {
+            StateIndicator(kind: .on)
+            Text("\(name) sees this screen")
+                .font(Theme.TextStyle.callout)
+                .foregroundStyle(Color(Theme.ink))
+            Button("Stop") { screen.stop("Stopped on your Mac.") }.buttonStyle(PresenceSecondaryButtonStyle()).controlSize(.small)
+                .accessibilityIdentifier("screen.stop")
+        }
     }
 
     private func working(_ w: ComputerUse.Work) -> some View {

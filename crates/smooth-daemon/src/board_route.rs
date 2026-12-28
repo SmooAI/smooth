@@ -224,6 +224,8 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
             "team" => team(st, Json(read(with)?)).await,
             "template" => template(st, Json(read(with)?)).await,
             "vault" => vault(&st.guard, with).await,
+            // The screen itself has its own socket: `flow_screen`.
+            "screen" => Ok(Json(json!({"ticket": crate::flow_screen::issue_ticket()}))),
             _ => Err(failure(StatusCode::NOT_FOUND, "This Mac can't do that yet. Update Smooth on it.")),
         }
     };

@@ -31,6 +31,7 @@ use tokio::sync::mpsc;
 
 use crate::flow_e2e::{self, Inbound, PairingState};
 use crate::flow_nearby::{Answer, Nearby, KNOCK_TTL};
+use crate::flow_screen;
 use crate::relay::{spawn_bridge_with, FlowGuard};
 
 /// How long a new socket may take to say who it is.
@@ -49,6 +50,8 @@ struct PhoneState {
 #[derive(Deserialize)]
 struct Who {
     device: String,
+    /// A ticket for the Mac's screen instead of the flow frames, see `flow_screen`.
+    screen: Option<String>,
 }
 
 /// The router. Deliberately without the token gate: see the module docs.
@@ -62,6 +65,14 @@ async fn upgrade(State(st): State<PhoneState>, Query(who): Query<Who>, ws: WebSo
     let ok = (1..=80).contains(&who.device.len()) && who.device.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     if !ok {
         return (StatusCode::BAD_REQUEST, "bad device id").into_response();
+    }
+    if let Some(ticket) = who.screen {
+        if !st.pairing.is_paired(&who.device) || !flow_screen::take_ticket(&ticket) {
+            return (StatusCode::FORBIDDEN, "ask again").into_response();
+        }
+        return ws
+            .max_message_size(MAX_FRAME)
+            .on_upgrade(|socket| async move { flow_screen::carry(socket, &flow_screen::guard_socket()).await });
     }
     let Some(engine_ws) = st.engine_ws.get().cloned() else {
         return (StatusCode::SERVICE_UNAVAILABLE, "still starting").into_response();
