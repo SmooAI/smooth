@@ -1,5 +1,13 @@
 # @smooai/smooth
 
+## 0.113.2
+
+### Patch Changes
+
+- 2e8fc9c: SmoothFlow for Mac: **Allow Messages** in Settings now really asks macOS, and the setting stays on while Messages is closed.
+  ⌘V in a terminal now pastes pictures and copied files.
+- 6c457d9: SmoothFlow for Mac asks about a phone in the middle of the display you are using, and an abandoned question no longer blocks the next try. It checks that the screen can be seen before it asks, so one approval is enough. Settings lists the phones that may see the screen, and SmoothFlow starts at login unless you switch it off.
+
 ## 0.113.1
 
 ### Patch Changes
