@@ -388,6 +388,15 @@ gated), and `smooth-daemon tcc calendar`.
 | Full Disk Access      | nobody can prompt — Settings pane deep link + re-probe on activate         | daemon, tmux, panes                              | pane in app's tmux: `fda=denied` while the same probe from the terminal (cmux has FDA) is `granted` — attribution follows the app, not the user                     |
 | Automation (Messages) | **Allow Messages** opens Messages if needed, then asks off the main thread | children                                         | `AEDeterminePermissionToAutomateTarget`: `askUserIfNeeded: true` asks, `false` only reads. It answers only while Messages is open, so the last answer is remembered |
 
+**The card.** For Use Mac apps, See the screen and Full Disk Access, the button opens the right list
+in System Settings with a small card under the window (`PermissionCard.swift`). It holds the icon of
+the app to add, to drag into the list. It follows the window and closes when the permission is on or
+Settings is closed. From macOS 27.3 on, only the Accessibility list is assumed to take a dropped app;
+for the others the card says to use the switch or **+**.
+
+Only **SmoothFlow Guard** needs Use Mac apps and See the screen. If the plain SmoothFlow is allowed
+too, Settings says to switch it off, because everything it starts inherits it.
+
 **Attribution findings (the question the lane was asked):**
 
 | Process                                                                    | Responsible pid                   | Notes                                                                                                                                      |

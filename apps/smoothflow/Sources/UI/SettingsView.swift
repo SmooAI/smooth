@@ -871,7 +871,7 @@ struct PermissionsPane: View {
                 }
                 Spacer(minLength: Theme.Space.sm)
                 if st != .granted {
-                    if st == .denied || kind == .fullDiskAccess {
+                    if st == .denied, kind != .fullDiskAccess {
                         Button("Open System Settings") { permissions.openSettings(kind) }
                             .buttonStyle(PresenceSecondaryButtonStyle())
                             .controlSize(.small)
@@ -882,6 +882,20 @@ struct PermissionsPane: View {
                             .disabled(kind == .automation && permissions.isAskingMessages)
                     }
                 }
+            }
+
+            if permissions.heldTooMuch.contains(kind) {
+                HStack(alignment: .top, spacing: Theme.Space.sm) {
+                    Text("Switch the plain SmoothFlow off in this list. Only SmoothFlow Guard needs it. While SmoothFlow has it, agents can use it without asking you.")
+                        .font(Theme.TextStyle.caption)
+                        .foregroundStyle(Color(Theme.ink))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Theme.Space.sm)
+                    Button("Show the list") { permissions.openSettings(kind) }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                        .controlSize(.small)
+                }
+                .padding(.leading, 20)
             }
 
             if st != .granted, !kind.settingsSteps.isEmpty {
@@ -1033,7 +1047,7 @@ struct OnboardingView: View {
                     }
 
                     HStack {
-                        if status == .denied || current == .fullDiskAccess {
+                        if status == .denied, current != .fullDiskAccess {
                             Button("Open System Settings") { permissions.openSettings(current) }
                                 .buttonStyle(PresencePrimaryButtonStyle())
                         } else {

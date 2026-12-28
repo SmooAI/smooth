@@ -236,4 +236,14 @@ final class ComputerTests: XCTestCase {
         next.patience = 0.1
         XCTAssertThrowsError(try next.allow("sam", app: "Notes", bundleId: "com.apple.Notes", isActing: true))
     }
+
+    func testWindowNamesOfOtherAppsShowThatTheScreenIsAllowed() {
+        func window(_ pid: Int32, _ name: String?, layer: Int = 0) -> [String: Any] {
+            var w: [String: Any] = [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer]
+            w[kCGWindowName as String] = name
+            return w
+        }
+        XCTAssertFalse(ComputerUse.seesWindowNames([window(1, "mine"), window(2, nil), window(2, ""), window(3, "Menubar", layer: 24)], me: 1))
+        XCTAssertTrue(ComputerUse.seesWindowNames([window(2, "Notes")], me: 1))
+    }
 }
