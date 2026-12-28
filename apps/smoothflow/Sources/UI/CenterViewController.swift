@@ -259,6 +259,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// Sessions a restored pane shows that the engine has not named yet.
     private var awaitingSessions: Set<String> = []
     private var pendingSave: DispatchWorkItem?
+    private var knownChildren: Set<String> = []
 
     /// The tabs changed: write them out soon, coalescing a burst of edits.
     private func layoutChanged() {
@@ -279,6 +280,12 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// The fleet changed: a restored pane whose session just arrived gets its
     /// surface. Nothing to do once every restored session has been seen.
     func sessionsChanged() {
+        // An agent's terminal can arrive after its agent, or be closed out.
+        let children = Set(app.children.keys.filter { app.store.sessions[$0] != nil })
+        if children != knownChildren {
+            knownChildren = children
+            boardChanged()
+        }
         guard !awaitingSessions.isEmpty else { return }
         let arrived = awaitingSessions.filter { app.store.sessions[$0] != nil }
         guard !arrived.isEmpty else { return }
@@ -342,7 +349,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         stage.mark("tree")
         for id in t.panes {
             let pane = treeView.pane(id)
-            if t.board != nil {
+            if t.board != nil, t.board?.terminals[id] == nil {
                 hostAgent(t.board?.agents[id], in: pane)
             } else if let url = t.browsers[id] {
                 let tabId = t.id
@@ -377,6 +384,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         replaceActiveTab(t, relayout: false)
         treeView.apply(root: t.root, focused: t.focused, zoomed: t.zoomed)
         if let sid = t.sessions[id] { app.store.focusedId = sid }
+        tellShown()
     }
 
     // MARK: tab actions
@@ -439,18 +447,31 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
             guard let self else { return }
             let made = await self.app.openShell(source: source, picked: picked, remote: remote)
             self.launching.remove(pane)
-            guard let made, let i = self.surfaceTabs.firstIndex(where: { $0.id == tabId }),
-                  self.surfaceTabs[i].root.contains(pane), self.surfaceTabs[i].sessions[pane] == nil, self.surfaceTabs[i].browsers[pane] == nil else {
+            guard let i = self.surfaceTabs.firstIndex(where: { $0.id == tabId }) else { return self.renderTabs() }
+            let parent = self.surfaceTabs[i].board?.terminals[pane]
+            guard let made else {
+                // Beside an agent there is no use for an empty pane.
+                if parent != nil { self.drop(terminal: pane, fromTab: i) }
+                return self.renderTabs()
+            }
+            guard self.surfaceTabs[i].root.contains(pane) || parent != nil, self.surfaceTabs[i].sessions[pane] == nil, self.surfaceTabs[i].browsers[pane] == nil else {
                 self.renderTabs()
                 return
             }
             self.surfaceTabs[i].sessions[pane] = made.id
+            if let parent, !parent.isEmpty { self.app.keep(made.id, under: parent) }
             self.renderTabs()
             if i == self.activeTabIndex, self.surfaceTabs[i].focused == pane {
                 self.app.store.focusedId = made.id
                 self.focusActiveSurface()
             }
         }
+    }
+
+    private func drop(terminal pane: PaneID, fromTab i: Int) {
+        surfaceTabs[i].board?.terminals[pane] = nil
+        if let rest = surfaceTabs[i].root.removing(pane) { surfaceTabs[i].root = rest }
+        sync(&surfaceTabs[i])
     }
 
     // MARK: browser panes (SMOODEV-4270)
@@ -504,7 +525,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// empty pane.
     func renameTab() {
         guard !renamer.isShown else { return }
-        if let board = activeTab?.board, page == nil, case .project = board.place {
+        if let board = activeTab?.board, page == nil, focusedPaneSession == nil, case .project = board.place {
             renamer.show(current: board.title, over: tabBar.cell(at: activeTabIndex) ?? view) { [weak self] name in
                 if let name { Task { await self?.app.board.rename(board.place, to: name) } }
             }
@@ -562,14 +583,18 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// (SMOODEV-4111). The pane model still starts the new pane on the old
     /// session (Client Spec §5); the controller swaps in the shell.
     func split(_ direction: SplitDirection) {
-        // The panes here are the project's agents; a shell gets a tab, in its folder.
-        if let place = activeTab?.board?.place {
-            if case let .project(root, _) = place { newShell(in: root) } else { newShell() }
-            return
-        }
         guard page == nil else { return newShell() }
         guard var t = activeTab else { return }
         let source = focusedPaneSession
+        if let board = t.board {
+            // Beside an agent: in its folder, and belonging to it.
+            var folder = t.focusedParent.flatMap { app.board.board?.known($0)?.root }
+            if folder == nil, case let .project(root, _) = board.place { folder = root }
+            let fresh = t.splitTerminal(direction)
+            sync(&t)
+            replaceActiveTab(t)
+            return launchShell(tab: t.id, pane: fresh, source: source, picked: source == nil ? folder : nil)
+        }
         let fresh = t.split(direction)
         t.sessions[fresh] = nil
         replaceActiveTab(t)
@@ -587,7 +612,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     func closeFocusedPane() {
         guard page == nil else { return selectTab(activeTabIndex) }
         guard let t = activeTab else { return }
-        if t.board != nil { return closeAgentPane(t) }
+        if t.board != nil, t.board?.terminals[t.focused] == nil { return closeAgentPane(t) }
         let scope = PaneCloseScope.of(panes: t.panes.count, tabs: surfaceTabs.count)
         let sid = t.sessions[t.focused]
         let session = sid.flatMap { app.store.sessions[$0] }
@@ -653,6 +678,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         case .pane:
             guard var t = activeTab else { return }
             _ = t.closeFocused()
+            if t.board != nil { sync(&t) }
             replaceActiveTab(t)
             // A closed web view hands the keyboard to nobody.
             focusActiveSurface()
@@ -663,6 +689,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
             // (th-96fcb7): the last pane empties instead. The session keeps
             // running in the fleet; pick it in the sidebar to see it again.
             guard var t = activeTab else { return }
+            if t.board != nil { return closeTab() }
             t.sessions[t.focused] = nil
             t.browsers[t.focused] = nil
             replaceActiveTab(t)
@@ -688,15 +715,18 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         replaceActiveTab(t, relayout: false)
         treeView.apply(root: t.root, focused: t.focused, zoomed: t.zoomed)
         if let sid = t.sessions[t.focused] { app.store.focusedId = sid }
+        tellShown()
         focusActiveSurface()
     }
 
     func toggleZoom() {
         guard page == nil, var t = activeTab else { return }
-        if let board = t.board {
-            let next = board.only == nil && t.panes.count > 1 ? board.agents[t.focused] : nil
+        if let board = t.board, let name = t.focusedAgent, crew(of: t).count > 1 {
+            // The agent with its terminals, or everybody.
+            let next = board.only == nil ? name : nil
             t.board?.only = next
-            t.sync(crew: crew(of: t))
+            t.zoomed = nil
+            sync(&t)
         } else {
             t.toggleZoom()
         }
@@ -754,7 +784,7 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         }
         guard var t = activeTab else { return }
         t.show(only: name)
-        if app.board.board != nil { t.sync(crew: crew(of: t)) }
+        if app.board.board != nil { sync(&t) }
         replaceActiveTab(t)
         focusShownTab()
     }
@@ -787,13 +817,27 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         for (i, old) in surfaceTabs.enumerated() where old.board != nil {
             var t = old
             t.board?.title = title(of: old.board!.place)
-            t.sync(crew: crew(of: t))
+            sync(&t)
             if t != old { surfaceTabs[i] = t }
         }
         guard let t = activeTab, t.board != nil else { return refreshStrip() }
         renderTabs()
         // The one that had the keyboard left.
         if t.focusedAgent != was?.focusedAgent, page == nil { focusActiveSurface() }
+    }
+
+    private func sync(_ t: inout SurfaceTab) {
+        // A terminal that was closed out leaves no empty pane behind.
+        if app.store.connection.isConnected {
+            for pane in (t.board?.terminals ?? [:]).keys {
+                guard let id = t.sessions[pane], app.store.sessions[id] == nil else { continue }
+                t.board?.terminals[pane] = nil
+                t.sessions[pane] = nil
+                if let rest = t.root.removing(pane) { t.root = rest }
+            }
+        }
+        let crew = crew(of: t)
+        t.sync(crew: crew, children: app.liveChildren(of: Set(crew.map(\.name))))
     }
 
     private func crew(of t: SurfaceTab) -> [Agent] {
@@ -834,10 +878,11 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     /// ⌘W on an agent's pane. The agent runs on, so there is nothing to ask.
     private func closeAgentPane(_ old: SurfaceTab) {
         var t = old
-        if t.board?.only != nil, t.panes.count > 1 { return toggleZoom() }
+        if t.board?.only != nil, crew(of: t).count > 1 { return toggleZoom() }
         guard t.panes.count > 1, let name = t.focusedAgent else { return closeTab() }
+        t.board?.only = nil
         t.board?.closed.insert(name)
-        t.sync(crew: crew(of: t))
+        sync(&t)
         replaceActiveTab(t)
         focusActiveSurface()
     }
@@ -860,11 +905,34 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
         } else {
             shown = .session
         }
-        app.shownChanged(shown)
+        app.shownChanged(shown, child: page == nil && board != nil ? activeTab.flatMap { $0.sessions[$0.focused] } : nil)
+    }
+
+    /// A terminal that belongs to an agent comes on screen beside it. False
+    /// when it belongs to none that is here.
+    private func reveal(child id: String) -> Bool {
+        if let i = surfaceTabs.firstIndex(where: { $0.board != nil && $0.sessions.values.contains(id) }) {
+            leavePage()
+            activeTabIndex = i
+        } else if let parent = app.children[id], app.board.board?.agent(parent) != nil {
+            app.open(agent: parent)
+        } else {
+            return false
+        }
+        guard var t = activeTab, t.board != nil, let pane = t.sessions.first(where: { $0.value == id })?.key else { return false }
+        if !t.panes.contains(pane) || (t.zoomed != nil && t.zoomed != pane) {
+            t.show(only: nil)
+            sync(&t)
+        }
+        t.focused = pane
+        replaceActiveTab(t)
+        focusShownTab()
+        return true
     }
 
     /// The person picked this session, so it comes on screen, whatever is there.
     func reveal(session id: String) {
+        if reveal(child: id) { return }
         guard page != nil || activeTab?.board != nil else { return }
         leavePage()
         if activeTab?.board != nil {
@@ -901,16 +969,16 @@ final class CenterViewController: NSViewController, NSTextFieldDelegate {
     func refreshHeaders() {
         guard let t = activeTab else { return }
         if let board = t.board {
-            for (id, name) in board.agents {
+            for (id, name) in board.agents where t.panes.contains(id) {
                 guard let a = app.board.board?.agent(name) else { continue }
-                treeView.pane(id).setHeader(a, isOnly: t.panes.count > 1 ? board.only == name : nil)
+                treeView.pane(id).setHeader(a, isOnly: crew(of: t).count > 1 ? board.only == name : nil)
             }
-            return
         }
         for id in t.panes {
             guard let sid = t.sessions[id], let s = app.store.sessions[sid] else { continue }
             treeView.pane(id).setHeader(s, kindLabel: app.store.displayName(forKind: s.kind))
         }
+        if t.board != nil { return }
         // argv changes under a session (`claude --resume …` after a kill/resume).
         // The directory is where the terminal says it is, when it has said.
         if let s = app.store.focused { pathLabel.stringValue = "\(s.whereItRuns(reportedPwd: app.reportedPwd(s.id))) · \(s.argv.joined(separator: " "))" }

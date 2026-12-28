@@ -53,26 +53,31 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The app macOS must allow. Agents can use whatever SmoothFlow itself is
+    /// allowed, without anyone being asked, so using apps and seeing the screen
+    /// belong to SmoothFlow Guard, which does ask.
+    var holder: (name: String, url: URL) {
+        switch self {
+        case .useApps, .seeScreen: ("SmoothFlow Guard", GuardLink.bundle)
+        default: ("SmoothFlow", Bundle.main.bundleURL)
+        }
+    }
+
+    /// macOS 27.3 stopped taking a dropped app in some of its lists.
+    var takesDrop: Bool { takesDrop(on: ProcessInfo.processInfo.operatingSystemVersion) }
+
+    func takesDrop(on os: OperatingSystemVersion) -> Bool {
+        self == .useApps || (os.majorVersion, os.minorVersion) < (27, 3)
+    }
+
     /// Plain-English steps when macOS requires flipping the switch in System Settings.
     var settingsSteps: [String] {
         switch self {
-        case .fullDiskAccess:
+        case .fullDiskAccess, .useApps, .seeScreen:
             [
-                "Click Open System Settings below.",
-                "Click + and choose SmoothFlow, or switch it on if it is already listed.",
-                "Come back here — this step finishes on its own.",
-            ]
-        case .useApps:
-            [
-                "Click Open System Settings below.",
-                "Switch SmoothFlow Guard on under Accessibility.",
-                "Come back here — this step finishes on its own.",
-            ]
-        case .seeScreen:
-            [
-                "Click Open System Settings below.",
-                "Switch SmoothFlow Guard on under Screen & System Audio Recording.",
-                "Come back here. The agents keep running.",
+                "Click Open System Settings. A small card appears with it.",
+                takesDrop ? "Drag \(holder.name) from the card into the list, or switch it on if it is already there." : "Switch on \(holder.name) in the list, or click + and choose it.",
+                "That's all: this page notices by itself.",
             ]
         default:
             []
@@ -122,6 +127,10 @@ final class Permissions: ObservableObject {
     @Published private(set) var status: [PermissionKind: PermissionStatus] = [:]
     /// What a CHILD process sees for Calendar (proves inheritance).
     @Published private(set) var childCalendarReport: String = "not checked"
+    /// What SmoothFlow itself holds although only its Guard should: agents get
+    /// it too, without a question.
+    @Published private(set) var heldTooMuch: Set<PermissionKind> = []
+    private lazy var card = PermissionCard(permissions: self)
     /// macOS's question about Messages is open.
     @Published private(set) var isAskingMessages = false
     /// Why the last ask about Messages got no answer.
@@ -158,7 +167,10 @@ final class Permissions: ObservableObject {
         let checks = slowChecks
         DispatchQueue.global(qos: .utility).async {
             let found = checks()
+            // Only reads: SmoothFlow must never ask for these two itself.
+            let held = Self.tooMuch(apps: AXIsProcessTrusted(), screen: CGPreflightScreenCaptureAccess())
             Task { @MainActor in
+                if self.heldTooMuch != held { self.heldTooMuch = held }
                 var found = found
                 if let messages = found[.automation] { found[.automation] = self.remembered(messages) }
                 self.status.merge(found) { _, new in new }
@@ -236,17 +248,32 @@ final class Permissions: ObservableObject {
                     self.refresh()
                 }
             }
-        case .useApps:
-            // macOS asks once; after that only its settings help.
-            Task { await helper.permit(screen: false); openSettings(kind) }
-        case .seeScreen:
-            Task { await helper.permit(screen: true); openSettings(kind) }
-        case .fullDiskAccess:
-            // No API to prompt. Open the pane; `refresh()` re-probes on activate.
-            NSWorkspace.shared.open(kind.settingsURL)
+        case .useApps, .seeScreen, .fullDiskAccess:
+            guide(kind)
         case .automation:
             requestMessages()
         }
+    }
+
+    /// System Settings at the right list, with the card to drag from.
+    /// macOS's own question would cover the list, so it stays the way out.
+    func guide(_ kind: PermissionKind) {
+        openSettings(kind)
+        card.show(kind)
+        if !kind.takesDrop { askMacOS(kind) }
+    }
+
+    /// Lets macOS ask, which also puts the Guard in its list.
+    func askMacOS(_ kind: PermissionKind) {
+        guard kind == .useApps || kind == .seeScreen else { return }
+        Task { await helper.permit(screen: kind == .seeScreen) }
+    }
+
+    nonisolated static func tooMuch(apps: Bool, screen: Bool) -> Set<PermissionKind> {
+        var held: Set<PermissionKind> = []
+        if apps { held.insert(.useApps) }
+        if screen { held.insert(.seeScreen) }
+        return held
     }
 
     func openSettings(_ kind: PermissionKind) { NSWorkspace.shared.open(kind.settingsURL) }

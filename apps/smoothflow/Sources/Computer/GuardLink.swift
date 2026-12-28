@@ -8,12 +8,15 @@ final class GuardLink: ObservableObject {
     struct Status: Equatable {
         var canUseApps = false
         var canSeeScreen = false
+        /// Allowed by now, but the running Guard can't use it yet.
+        var canSeeAfterRestart = false
         var always: [String] = []
 
         init() {}
         init(_ answer: [String: Any]) {
             canUseApps = answer["access"] as? Bool ?? false
             canSeeScreen = answer["screen"] as? Bool ?? false
+            canSeeAfterRestart = answer["screenAfterRestart"] as? Bool ?? false
             always = answer["always"] as? [String] ?? []
         }
     }
@@ -37,6 +40,8 @@ final class GuardLink: ObservableObject {
     private var minding: Timer?
     /// macOS tells an app that it may see the screen only when the app starts.
     private var isWaitingForScreen = false
+    /// Once is enough: a restart also locks the vault.
+    private var hasRestartedForScreen = false
 
     nonisolated static var bundle: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SmoothFlow Guard.app") }
 
@@ -70,11 +75,18 @@ final class GuardLink: ObservableObject {
         }
     }
 
+    private var isRestarting = false
+
     func refresh() async {
+        guard !isRestarting else { return }
         status = await ask("status").map(Status.init)
+        guard !isRestarting else { return }
         if status?.canSeeScreen == true { isWaitingForScreen = false }
-        if isWaitingForScreen, status != nil {
+        if let s = status, !s.canSeeScreen, isWaitingForScreen || (s.canSeeAfterRestart && !hasRestartedForScreen) {
+            hasRestartedForScreen = hasRestartedForScreen || s.canSeeAfterRestart
             isWaitingForScreen = false
+            isRestarting = true
+            defer { isRestarting = false }
             running?.terminate()
             try? await Task.sleep(for: .seconds(1))
             open()

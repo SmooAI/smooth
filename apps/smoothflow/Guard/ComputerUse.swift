@@ -60,13 +60,27 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
 
     // MARK: requests
 
+    /// macOS tells a running app nothing new about the screen permission, but
+    /// it shows the names of other apps' windows as soon as it is given.
+    private static func seesWindowNames() -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return seesWindowNames(windows, me: getpid())
+    }
+
+    static func seesWindowNames(_ windows: [[String: Any]], me: pid_t) -> Bool {
+        windows.contains {
+            guard let pid = $0[kCGWindowOwnerPID as String] as? pid_t, pid != me, $0[kCGWindowLayer as String] as? Int == 0 else { return false }
+            return ($0[kCGWindowName as String] as? String)?.isEmpty == false
+        }
+    }
+
     private static let acting: Set<String> = ["click", "type", "key", "scroll", "menu"]
 
     func handle(_ method: String, agent: String, _ p: ComputerServer.Params) throws -> Any {
         let stopsBefore = lock.withLock { stops }
         switch method {
         case "status":
-            return ["access": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess(), "always": lock.withLock { policy.always.sorted() }] as [String: Any]
+            return ["access": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess(), "screenAfterRestart": Self.seesWindowNames(), "always": lock.withLock { policy.always.sorted() }] as [String: Any]
         // Both are open to any program: one only makes macOS ask the person, the other takes a permission away.
         case "permit":
             if p["what"] as? String == "screen" {

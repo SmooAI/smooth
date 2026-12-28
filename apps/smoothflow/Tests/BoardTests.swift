@@ -337,6 +337,83 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(shown(t), ["eve"])
     }
 
+    // MARK: terminals beside agents
+
+    private func frame(_ t: SurfaceTab, _ pane: PaneID) -> CGRect { t.root.frames(in: CGRect(x: 0, y: 0, width: 100, height: 100))[pane] ?? .zero }
+
+    func testASplitStaysInTheTabBesideItsAgent() {
+        let crew = [agent("ada"), agent("bob")]
+        var t = tab(crew)
+        let ada = t.panes[0]
+        let shell = t.splitTerminal(.right)
+        t.sessions[shell] = "fs-1"
+        t.sync(crew: crew)
+        XCTAssertEqual(t.panes.count, 3)
+        XCTAssertEqual(t.focused, shell, "the keyboard goes to the new terminal")
+        XCTAssertEqual(t.focusedParent, "ada")
+        XCTAssertEqual(frame(t, shell).minX, frame(t, ada).maxX, accuracy: 0.01)
+        let root = t.root
+        t.sync(crew: crew, children: [("fs-1", "ada")])
+        XCTAssertEqual(t.root, root, "a look at the board moves nothing")
+        // Split off from a terminal: the same agent's.
+        let second = t.splitTerminal(.down)
+        XCTAssertEqual(t.board?.terminals[second], "ada")
+    }
+
+    func testOneAgentIsShownWithItsTerminalsAndTheOthersComeBack() {
+        let crew = [agent("ada"), agent("bob")]
+        var t = tab(crew)
+        t.show(only: "bob")
+        t.sync(crew: crew)
+        let shell = t.splitTerminal(.down)
+        t.sessions[shell] = "fs-1"
+        t.sync(crew: crew)
+        XCTAssertEqual(shown(t), ["bob"])
+        XCTAssertEqual(t.panes.count, 2)
+        XCTAssertNil(t.zoomed)
+        XCTAssertEqual(t.focused, shell)
+        t.show(only: nil)
+        t.sync(crew: crew)
+        XCTAssertEqual(shown(t), ["ada", "bob"])
+        XCTAssertTrue(t.panes.contains(shell))
+        t.show(only: "ada")
+        t.sync(crew: crew)
+        XCTAssertEqual(t.board?.agents[t.zoomed!], "ada", "ada has no terminals, so nobody moves")
+        XCTAssertEqual(t.focusedAgent, "ada")
+    }
+
+    func testTerminalsOutliveTheirAgentAndComeBackWithIt() {
+        var t = tab([agent("ada")])
+        let shell = t.splitTerminal(.right)
+        t.sessions[shell] = "fs-1"
+        t.sync(crew: [])
+        XCTAssertEqual(t.panes, [shell])
+        t.sync(crew: [agent("ada")])
+        XCTAssertEqual(shown(t), ["ada"])
+        XCTAssertEqual(t.panes.count, 2)
+
+        // After a relaunch, or in a new tab.
+        var again = tab([agent("ada")])
+        again.sync(crew: [agent("ada")], children: [("fs-1", "ada"), ("fs-2", "ada")])
+        XCTAssertEqual(again.panes.count, 3)
+        XCTAssertEqual(Set(again.sessions.values), ["fs-1", "fs-2"])
+        XCTAssertEqual(again.focusedAgent, "ada")
+    }
+
+    func testAClosedTerminalStaysClosedUntilItsAgentIsOpenedAgain() {
+        let crew = [agent("ada")], children = [(session: "fs-1", agent: "ada")]
+        var t = tab(crew)
+        t.sync(crew: crew, children: children)
+        t.focused = t.sessions.first!.key
+        XCTAssertTrue(t.closeFocused())
+        t.sync(crew: crew, children: children)
+        XCTAssertEqual(t.panes.count, 1)
+        XCTAssertEqual(t.focusedAgent, "ada")
+        t.show(only: "ada")
+        t.sync(crew: crew, children: children)
+        XCTAssertEqual(t.panes.count, 2)
+    }
+
     func testAProjectsTabComesBackAfterARelaunch() throws {
         var t = tab([agent("ada"), agent("bob")])
         t.show(only: "bob")
