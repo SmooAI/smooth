@@ -1,5 +1,11 @@
 # @smooai/smooth
 
+## 0.112.0
+
+### Minor Changes
+
+- 1bec0f6: Agents say which model they run on, next to their harness, in SmoothFlow and in `th board`. It is read from the agent's own log, so it follows when the model is switched. Works for Claude Code, Codex, OpenCode and Antigravity.
+
 ## 0.111.0
 
 ### Minor Changes
