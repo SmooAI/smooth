@@ -21,7 +21,7 @@
 	<string>SmoothFlow scans the pairing QR shown on your Mac so the two can talk privately.</string>
 	<!-- A yes to a sign-in on the Mac (SMOODEV-4325). -->
 	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID confirms that it is you before an agent on your Mac signs in with one of your logins.</string>
+	<string>Face ID confirms that it is you before you see your Mac's screen, or an agent on it signs in with one of your logins.</string>
 	<!-- smoothflow://pair?… (the code on the Mac) and smoothflow://session/<id>
 	     (a tapped notification). -->
 	<key>CFBundleURLTypes</key>

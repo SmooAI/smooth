@@ -144,6 +144,94 @@ final class SmoothFlowUITests: XCTestCase {
         add(shot)
     }
 
+    /// The mock does the Guard's half on its own (mock/board/screen.mjs), with a real picture.
+    func testTheMacsScreenIsAllowedOnceThenSeenAndMoved() throws {
+        let mac = try MockObserver(url: mockURL)
+        defer { mac.close() }
+        var told: [String: Any] = [:], asked = 0
+        func ask(_ with: [String: Any] = [:]) {
+            asked += 1
+            mac.send(["channel": "flow", "type": "flow.mock.screen", "ref": asked].merging(with) { $1 })
+            XCTAssertTrue(mac.wait(timeout: 10) { m in
+                guard m["type"] as? String == "flow.mock.screen.ok", m["ref"] as? Int == asked else { return false }
+                told = m
+                return true
+            })
+        }
+        func looks() -> [[String: Any]] { ask(); return told["looks"] as? [[String: Any]] ?? [] }
+
+        /// The buttons and the pointer aren't the picture, so only a part without them.
+        func isShown(_ canvas: XCUIElement) -> Bool {
+            guard let all = canvas.screenshot().image.cgImage, let part = all.cropping(to: CGRect(x: all.width / 4, y: all.height / 2, width: all.width / 2, height: all.height / 8)) else { return false }
+            var grey = [UInt8](repeating: 0, count: 64 * 64)
+            guard let c = CGContext(data: &grey, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 64, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            c.draw(part, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+            return grey.filter { $0 > 12 }.count > 64 * 64 / 2
+        }
+
+        waitFor("home.screen").tap()
+        let digits = waitFor("screen.digits").label
+        ask()
+        XCTAssertEqual(told["digits"] as? String, digits, "both have to show the same")
+        XCTAssertFalse(element("screen.canvas").exists)
+        keepShot("screen-digits")
+        ask(["allow": true])
+        let canvas = waitFor("screen.canvas")
+        XCTAssertTrue(waitUntil(timeout: 10) { isShown(canvas) }, "the Mac sent a picture, but it isn't on the screen")
+        XCTAssertTrue(waitUntil(timeout: 5) { !looks().isEmpty && told["drew"] as? Int ?? 0 > 0 })
+        keepShot("screen-live")
+        // It goes after the pointer by itself.
+        let start = looks().count
+        XCTAssertTrue(waitUntil(timeout: 15) { looks().count > start + 5 }, "it doesn't follow the pointer")
+
+        let follow = waitFor("screen.follow")
+        XCTAssertTrue(follow.isSelected)
+        canvas.swipeLeft()
+        XCTAssertTrue(waitUntil(timeout: 5) { !follow.isSelected }, "moving it by hand has to stop the following")
+        let wide = { ((looks().last?["rect"] as? [[Double]])?.last?.first) ?? 0 }
+        let before = wide()
+        canvas.pinch(withScale: 2.5, velocity: 2)
+        XCTAssertTrue(waitUntil(timeout: 5) { wide() < before * 0.8 }, "a pinch shows less of it, larger")
+        keepShot("screen-close-up")
+        canvas.doubleTap()
+        XCTAssertTrue(waitUntil(timeout: 5) { wide() >= 1919 }, "a double tap shows all of it")
+        keepShot("screen-whole")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(waitUntil(timeout: 5) { canvas.frame.width > canvas.frame.height })
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let turned = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        (turned.name, turned.lifetime) = ("screen-landscape", .keepAlways)
+        add(turned)
+        waitFor("screen.displays").tap()
+        app.buttons["Studio Display"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { looks().last?["display"] as? Int == 2 })
+        XCTAssertTrue(waitUntil(timeout: 5) { isShown(canvas) })
+        waitFor("screen.close").tap()
+        XCUIDevice.shared.orientation = .portrait
+
+        // Next time nobody at the Mac is asked.
+        waitFor("home.screen").tap()
+        let again = waitFor("screen.canvas")
+        XCTAssertFalse(element("screen.digits").exists)
+        XCTAssertTrue(waitUntil(timeout: 5) { isShown(again) })
+        waitFor("screen.close").tap()
+        _ = waitFor("sessions.list")
+    }
+
+    func testANoAtTheMacIsSaid() throws {
+        let mac = try MockObserver(url: mockURL)
+        defer { mac.close() }
+        waitFor("home.screen").tap()
+        _ = waitFor("screen.digits")
+        mac.send(["channel": "flow", "type": "flow.mock.screen", "allow": false])
+        waitForText(containing: "said no")
+        keepShot("screen-no")
+        waitFor("screen.again").tap()
+        _ = waitFor("screen.digits")
+        waitFor("screen.close").tap()
+    }
+
     /// The fixture fleet (mock/server.mjs seedSessions) renders with each row's
     /// state in its identifier, needs-you pinned first, and the limit/usage rows
     /// carry their subtitles. Rows below the fold are lazy (not in the tree), so

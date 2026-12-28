@@ -11,12 +11,21 @@ final class ComputerServer: @unchecked Sendable {
 
     let path: String
     private let handler: Handler
+    /// Takes a connection as it is, instead of answering lines.
+    private let taking: (@Sendable (Int32) -> Void)?
     private var listener: Int32 = -1
     private static let maxLine = 1 << 20
 
     init(path: String = ComputerServer.defaultPath, handler: @escaping Handler) {
         self.path = path
         self.handler = handler
+        taking = nil
+    }
+
+    init(path: String, taking: @escaping @Sendable (Int32) -> Void) {
+        self.path = path
+        handler = { _, _, _ in throw ComputerError("not here") }
+        self.taking = taking
     }
 
     static var defaultPath: String { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".smooth/computer/app.sock").path }
@@ -66,6 +75,7 @@ final class ComputerServer: @unchecked Sendable {
 
     private func serve(_ fd: Int32) {
         defer { close(fd) }
+        if let taking { return taking(fd) }
         var pending = Data(), chunk = [UInt8](repeating: 0, count: 65536)
         while true {
             let n = read(fd, &chunk, chunk.count)

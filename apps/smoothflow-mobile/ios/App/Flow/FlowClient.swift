@@ -26,6 +26,24 @@ final class FlowClient {
         guard let self else { throw CancellationError() }
         return try await askBoard("vault", .object(with))
     })
+    /// The Mac's screen, for one time looking at it.
+    func screen() -> MacScreen {
+        var face: any FaceKey = ChipKey(), backing: any PairingBacking = KeychainPairingBacking(service: "ai.smoo.smoothflow.screen")
+        #if DEBUG
+            if ProcessInfo.processInfo.environment["SMOOTHFLOW_UI_TEST"] == "1" { (face, backing) = (PretendKey(), pretendScreens) }
+        #endif
+        return MacScreen(phone: env.settings.deviceId, mac: tailnet?.device ?? "mock", face: face, backing: backing) { [weak self] in
+            struct Ticket: Decodable { var ticket: String }
+            guard let self else { throw CancellationError() }
+            let t = try await JSONDecoder().decode(Ticket.self, from: askBoard("screen", .object([:])))
+            let base = tailnet != nil ? tailnet?.socket : URL(string: env.settings.mockURL)
+            guard let url = base.flatMap({ MacSocket.phoneURL($0, device: self.env.settings.deviceId) }) else { throw CancellationError() }
+            return url.appending(queryItems: [URLQueryItem(name: "screen", value: t.ticket)])
+        }
+    }
+    #if DEBUG
+        @ObservationIgnored private let pretendScreens = MemoryPairingBacking()
+    #endif
     private let env: FlowEnvironment
     private let pairingStore: PairingStore
     private var socket: MacSocket?

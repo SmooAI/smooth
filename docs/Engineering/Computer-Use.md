@@ -34,7 +34,7 @@ th computer … / MCP computer_*  ──►  ~/.smooth/computer/app.sock  ──
 
 ## Setting it up
 
-SmoothFlow, Settings, Permissions: switch on **Use Mac apps**. macOS lists it as **SmoothFlow Guard**. **See the screen** is only needed for `computer_screenshot`. `th computer status` says what is on.
+SmoothFlow, Settings, Permissions: switch on **Use Mac apps**. macOS lists it as **SmoothFlow Guard**. **See the screen** is only needed for `computer_screenshot` and to see this screen on your iPhone ([[../Decisions/ADR-022-mac-screen-on-the-phone]]). `th computer status` says what is on.
 
 ## How an agent uses it
 
@@ -60,6 +60,18 @@ A click prefers the element's own press action. Only when it has none is a mouse
 - Pictures go to `~/.smooth/computer/<app>.png`, readable only by you, one per app.
 
 The name in the question is what the agent's session calls itself. Another program running as you could give a false one, just as it could read your files: the rules keep agents honest, they don't contain malware. An agent running in a terminal app that you gave Accessibility yourself has that app's permission, and needs no question.
+
+## This screen on the iPhone
+
+The Guard also shows the Mac's screen to a phone you allowed (SMOODEV-4327). Agents have no part in it.
+
+| Piece                 | Where                                          | Notes                                                                         |
+| --------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------- |
+| Who may look          | `Guard/Screen/ScreenShare.swift`               | The question with the digits, Stop, one phone at a time.                      |
+| Allowed phones        | `Guard/Screen/ScreenPhones.swift`              | In the Keychain, with the Guard's own key.                                    |
+| Capture and encoding  | `Guard/Screen/ScreenCapture.swift`             | ScreenCaptureKit, cut to what the phone looks at, HEVC.                       |
+| Between Mac and phone | `Guard/Shared/ScreenLink.swift`, `ScreenTalk…` | The handshake, the sealed messages, the view that follows. Used by both apps. |
+| In the daemon         | `crates/smooth-daemon/src/flow_screen.rs`      | Tickets, and carrying sealed bytes to `~/.smooth/computer/screen.sock`.       |
 
 ## Limits
 

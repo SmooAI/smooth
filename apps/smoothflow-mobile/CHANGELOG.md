@@ -1,5 +1,12 @@
 # SmoothFlow for iPhone
 
+## 0.23.0
+
+- See your Mac's screen: tap the display button at the top of Home. The view follows the pointer, so you can read a big screen on the phone. Pinch, drag, or double tap to see all of it.
+- The first time, your Mac asks, and both show the same six digits. After that it takes only Face ID.
+- Looking only for now. Clicking and typing come next.
+- Needs SmoothFlow 0.2.21 on the Mac, with See the screen switched on in Settings, Permissions.
+
 ## 0.22.0
 
 - Every agent says what it runs on, like "Claude Code, Opus 5.6". It is the model that gave the last answer, so it follows when you switch.

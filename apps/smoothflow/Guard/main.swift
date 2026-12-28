@@ -10,6 +10,7 @@ import AppKit
 final class GuardDelegate: NSObject, NSApplicationDelegate {
     private let vault = VaultKeeper()
     private lazy var computer = ComputerUse(vault: vault)
+    private let screen = ScreenShare { try ScreenCapture.make() }
     private var window: VaultWindow?
     private var panel: ComputerPanel?
     private var ending: DispatchSourceProcess?
@@ -27,13 +28,20 @@ final class GuardDelegate: NSObject, NSApplicationDelegate {
         self.window = window
         vault.openWindow = { window.show() }
         // Nobody is at the Mac: an agent asks again.
-        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [vault] _ in vault.lockUp() }
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [vault, screen] _ in
+            vault.lockUp()
+            screen.stop("Your Mac was locked.")
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [vault] _ in vault.lockUp() }
-        panel = ComputerPanel(use: computer, vault: vault)
+        panel = ComputerPanel(use: computer, vault: vault, screen: screen)
         computer.start()
+        screen.start()
     }
 
-    func applicationWillTerminate(_: Notification) { computer.end() }
+    func applicationWillTerminate(_: Notification) {
+        computer.end()
+        screen.end()
+    }
 
     /// The SmoothFlow this one lies in: they come and go together.
     static func owner(of bundle: URL, among apps: [NSRunningApplication]) -> NSRunningApplication? {
