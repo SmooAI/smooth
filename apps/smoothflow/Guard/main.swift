@@ -9,7 +9,7 @@ import AppKit
 /// else's code, and takes no setting from a file or its surroundings that an agent could change.
 final class GuardDelegate: NSObject, NSApplicationDelegate {
     private let vault = VaultKeeper()
-    private lazy var computer = ComputerUse(vault: vault)
+    private lazy var computer = ComputerUse(vault: vault, screen: screen)
     private let screen = ScreenShare { try ScreenCapture.make() }
     private var window: VaultWindow?
     private var panel: ComputerPanel?

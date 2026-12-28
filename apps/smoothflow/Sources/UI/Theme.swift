@@ -415,12 +415,17 @@ struct PresenceCheckboxToggleStyle: ToggleStyle {
 
 /// Neutral warm switch toggle style — no system blue track.
 struct PresenceSwitchToggleStyle: ToggleStyle {
+    /// `labelsHidden()` doesn't reach a style of our own. VoiceOver still says it.
+    var hidesLabel = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: Theme.Space.sm) {
+        HStack(spacing: hidesLabel ? 0 : Theme.Space.sm) {
+            // Not opacity 0: that hides it from VoiceOver too.
             configuration.label
+                .frame(width: hidesLabel ? 0 : nil, height: hidesLabel ? 0 : nil)
+                .clipped()
             ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                 Capsule()
                     .fill(configuration.isOn ? Color(Theme.ink) : Color(Theme.surfaceElevated))

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 private enum SettingsPage: String, CaseIterable, Identifiable {
+    case general = "General"
     case permissions = "Permissions"
     case vault = "Vault"
     case attention = "Attention"
@@ -15,6 +16,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .general: "gearshape"
         case .permissions: "lock.shield"
         case .vault: "key"
         case .attention: "bell"
@@ -27,7 +29,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
     }
 }
 
-/// ⌘, — Resizable warm sidebar settings: Permissions, Vault, Attention, Harnesses,
+/// ⌘, — Resizable warm sidebar settings: General, Permissions, Vault, Attention, Harnesses,
 /// Terminal, Keyboard, Phones, Daemon.
 struct SettingsView: View {
     @ObservedObject var app: AppController
@@ -106,6 +108,10 @@ struct SettingsView: View {
                             .padding(.horizontal, Theme.Space.md)
                             .padding(.bottom, Theme.Space.md)
                     }
+                case .general:
+                    GeneralPane(login: app.login)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("settings.pane.general")
                 case .phones:
                     PhonesPane(app: app)
                         .accessibilityElement(children: .contain)
@@ -537,8 +543,7 @@ struct PhonesPane: View {
                 if app.isSharingWithPhones { ProgressView().controlSize(.small) }
                 if tailnet != "all" {
                     Toggle("Reach this Mac over Tailscale", isOn: Binding(get: { on }, set: { v in Task { await app.shareWithPhones(v) } }))
-                        .toggleStyle(PresenceSwitchToggleStyle())
-                        .labelsHidden()
+                        .toggleStyle(PresenceSwitchToggleStyle(hidesLabel: true))
                         .disabled(app.isSharingWithPhones)
                         .accessibilityIdentifier("settings.phones.tailnet")
                 }
@@ -579,6 +584,7 @@ struct PhonesPane: View {
                 if let list = app.pairedPhones, let tailnet = list.tailnet {
                     tailnetCard(tailnet)
                 }
+                ScreenPhonesList(link: app.permissions.helper)
 
                 // The other way in. Only worth a word when it works, or when it is the only one.
                 if let list = app.pairedPhones, let relay = list.relay, list.relayEnabled, relay.reachable || !list.overTailnet {
@@ -921,7 +927,9 @@ struct PermissionsPane: View {
 struct OnboardingView: View {
     @ObservedObject var permissions: Permissions
     @ObservedObject var daemon: DaemonManager
+    let login: LoginItem
     var dismiss: () -> Void = {}
+    @State private var startsAtLogin = true
 
     private let steps = PermissionKind.allCases
     @State private var index = 0
@@ -1028,12 +1036,18 @@ struct OnboardingView: View {
             .background(Color(Theme.surface), in: cardShape)
             .overlay(cardShape.strokeBorder(Color(Theme.border), lineWidth: 1))
 
+            Toggle("Start SmoothFlow when you log in", isOn: $startsAtLogin)
+                .toggleStyle(PresenceCheckboxToggleStyle())
+                .font(Theme.TextStyle.body)
+                .foregroundStyle(Color(Theme.ink))
+                .accessibilityIdentifier("onboarding.login")
+
             HStack(spacing: Theme.Space.sm) {
                 if index > 0 {
                     Button("Back") { index -= 1 }
                         .buttonStyle(PresenceSecondaryButtonStyle())
                 } else {
-                    Button("Later") { dismiss() }
+                    Button("Later") { finish() }
                         .buttonStyle(PresenceSecondaryButtonStyle())
                         .keyboardShortcut(.cancelAction)
                 }
@@ -1058,7 +1072,12 @@ struct OnboardingView: View {
     }
 
     private func advance() {
-        if isLast { dismiss() } else { index += 1 }
+        if isLast { finish() } else { index += 1 }
+    }
+
+    private func finish() {
+        if ProcessInfo.processInfo.environment["SMOOTHFLOW_UI_TEST"] != "1" { Task { [startsAtLogin] in await login.decide(startsAtLogin) } }
+        dismiss()
     }
 
     private func stepDotColor(at i: Int, status: PermissionStatus) -> Color {

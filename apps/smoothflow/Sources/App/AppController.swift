@@ -30,6 +30,7 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     /// The live keyboard map (Settings ▸ Keyboard + ~/.smooth/smoothflow/keybindings.toml).
     let keymap = KeymapStore()
     let permissions = Permissions()
+    let login = LoginItem()
     private(set) lazy var client = FlowClient(store: store)
 
     /// Opens the search over everything; the menus own it.
@@ -155,7 +156,10 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
 
         if !UserDefaults.standard.bool(forKey: Self.onboardedKey) {
             UserDefaults.standard.set(true, forKey: Self.onboardedKey)
-            mainWindow.contentViewController?.presentSheet { dismiss in OnboardingView(permissions: self.permissions, daemon: self.daemon, dismiss: dismiss) }
+            mainWindow.contentViewController?.presentSheet { dismiss in OnboardingView(permissions: self.permissions, daemon: self.daemon, login: self.login, dismiss: dismiss) }
+        } else if ProcessInfo.processInfo.environment["SMOOTHFLOW_UI_TEST"] != "1" {
+            // Set up before this existed.
+            Task { await login.decide(true) }
         }
     }
 

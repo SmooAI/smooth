@@ -119,6 +119,53 @@ final class ScreenShareTests: XCTestCase {
         XCTAssertEqual(other.hear(), .said(.ended("Your Mac said no.")))
     }
 
+    @MainActor func testAPhoneThatWentAwayDoesntBlockTheNext() throws {
+        let gone = try Phone(share, face: face)
+        XCTAssertEqual(gone.hear(), .said(.asking))
+        until("the question") { share.question != nil }
+        gone.wire.hangUp()
+        let other = try Phone(share, face: .init())
+        XCTAssertEqual(other.hear(), .said(.asking))
+        until("the other's question") { share.question?.digits == other.digits }
+        share.answer(true, to: share.question!)
+        XCTAssertEqual(other.hear(), .said(.displays(source.displays)))
+    }
+
+    @MainActor func testTheSamePhoneAskingAgainReplacesItsQuestion() throws {
+        let first = try Phone(share, face: face)
+        XCTAssertEqual(first.hear(), .said(.asking))
+        until("the question") { share.question != nil }
+        let old = share.question!
+        let again = try Phone(share, face: face)
+        XCTAssertEqual(first.hear(), .said(.ended("This iPhone asked again.")))
+        until("the new question") { share.question?.digits == again.digits }
+        share.answer(true, to: old)
+        XCTAssertTrue(share.allowed.isEmpty, "an answer to the old digits allows nothing")
+        share.answer(true, to: share.question!)
+        XCTAssertEqual(again.hear(), .said(.asking))
+        XCTAssertEqual(again.hear(), .said(.displays(source.displays)))
+    }
+
+    @MainActor func testNobodyIsAskedWhileTheScreenCantBeSeen() throws {
+        let shut = ScreenShare(drawer: box, name: "Studio") { throw ScreenShare.Problem("Switch it on.") }
+        let phone = try Phone(shut, face: face)
+        XCTAssertEqual(phone.hear(), .said(.ended("Switch it on.")))
+        RunLoop.main.run(until: Date() + 0.1)
+        XCTAssertNil(shut.question)
+        XCTAssertTrue(shut.allowed.isEmpty)
+    }
+
+    @MainActor func testThePhonesAreListedWithoutTheirKeysAndForgotten() throws {
+        try ScreenPhones(drawer: box).add(.init(phone: "p1", name: "iPhone", key: face.publicKey.x963Representation, once: face.publicKey), now: Date(timeIntervalSince1970: 5))
+        let use = ComputerUse(screen: share)
+        let listed = try XCTUnwrap((use.handle("phones", agent: "SmoothFlow", [:]) as? [String: Any])?["phones"] as? [[String: Any]])
+        XCTAssertEqual(listed.map(\.keys.count), [3])
+        XCTAssertEqual(listed.first?["name"] as? String, "iPhone")
+        XCTAssertEqual(listed.first?["since"] as? Double, 5)
+        _ = try use.handle("phones.forget", agent: "SmoothFlow", ["phone": "p1"])
+        XCTAssertTrue(share.allowed.isEmpty)
+    }
+
     @MainActor func testNobodyThereIsNo() throws {
         share.patience = 0.1
         let phone = try Phone(share, face: face)
