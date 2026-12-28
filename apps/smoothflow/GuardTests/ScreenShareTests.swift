@@ -119,6 +119,33 @@ final class ScreenShareTests: XCTestCase {
         XCTAssertEqual(other.hear(), .said(.ended("Your Mac said no.")))
     }
 
+    @MainActor func testAPhoneThatWentAwayDoesntBlockTheNext() throws {
+        let gone = try Phone(share, face: face)
+        XCTAssertEqual(gone.hear(), .said(.asking))
+        until("the question") { share.question != nil }
+        gone.wire.hangUp()
+        let other = try Phone(share, face: .init())
+        XCTAssertEqual(other.hear(), .said(.asking))
+        until("the other's question") { share.question?.digits == other.digits }
+        share.answer(true, to: share.question!)
+        XCTAssertEqual(other.hear(), .said(.displays(source.displays)))
+    }
+
+    @MainActor func testTheSamePhoneAskingAgainReplacesItsQuestion() throws {
+        let first = try Phone(share, face: face)
+        XCTAssertEqual(first.hear(), .said(.asking))
+        until("the question") { share.question != nil }
+        let old = share.question!
+        let again = try Phone(share, face: face)
+        XCTAssertEqual(first.hear(), .said(.ended("This iPhone asked again.")))
+        until("the new question") { share.question?.digits == again.digits }
+        share.answer(true, to: old)
+        XCTAssertTrue(share.allowed.isEmpty, "an answer to the old digits allows nothing")
+        share.answer(true, to: share.question!)
+        XCTAssertEqual(again.hear(), .said(.asking))
+        XCTAssertEqual(again.hear(), .said(.displays(source.displays)))
+    }
+
     @MainActor func testNobodyThereIsNo() throws {
         share.patience = 0.1
         let phone = try Phone(share, face: face)

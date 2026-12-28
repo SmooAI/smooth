@@ -7,6 +7,8 @@ protocol ScreenWire: AnyObject, Sendable {
     func read() -> Data?
     func write(_ d: Data) -> Bool
     func hangUp()
+    /// Whether the other side hung up, without reading or waiting.
+    var isGone: Bool { get }
 }
 
 final class SocketWire: ScreenWire, @unchecked Sendable {
@@ -52,4 +54,12 @@ final class SocketWire: ScreenWire, @unchecked Sendable {
     }
 
     func hangUp() { shutdown(fd, SHUT_RDWR) }
+
+    var isGone: Bool {
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        guard poll(&p, 1, 0) > 0 else { return false }
+        if p.revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0 { return true }
+        var byte: UInt8 = 0
+        return recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0
+    }
 }

@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// A small panel over everything, top right: the question whether an agent may use an
+/// A small panel over everything, top right (a phone's question in the middle, as the person looks up from it): the question whether an agent may use an
 /// app or sign in somewhere, or a phone see the screen, or who is using what, with Stop. It never takes the keyboard.
 @MainActor
 final class ComputerPanel {
@@ -26,15 +26,18 @@ final class ComputerPanel {
         let agents = use.$question.combineLatest(use.$work, vault.$question), phone = screen.$question.combineLatest(screen.$watcher)
         watching = agents.combineLatest(phone).receive(on: DispatchQueue.main).sink { [weak self] a, p in
             let isAsking = a.0 != nil || a.2 != nil || p.0 != nil
-            self?.place(isShown: isAsking || a.1 != nil || p.1 != nil, isAsking: isAsking)
+            self?.place(isShown: isAsking || a.1 != nil || p.1 != nil, isAsking: isAsking, isPhone: p.0 != nil && a.2 == nil)
         }
     }
 
-    private func place(isShown: Bool, isAsking: Bool) {
-        guard isShown, let screen = NSScreen.main, let host = panel.contentView else { return panel.orderOut(nil) }
+    private func place(isShown: Bool, isAsking: Bool, isPhone: Bool) {
+        // The display with the pointer is the one in use.
+        let pointed = isPhone ? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } : nil
+        guard isShown, let screen = pointed ?? NSScreen.main, let host = panel.contentView else { return panel.orderOut(nil) }
         host.layoutSubtreeIfNeeded()
         let size = host.fittingSize, area = screen.visibleFrame
-        panel.setFrame(NSRect(x: area.maxX - size.width - 16, y: area.maxY - size.height - 16, width: size.width, height: size.height), display: true)
+        let at = isPhone ? NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2) : NSPoint(x: area.maxX - size.width - 16, y: area.maxY - size.height - 16)
+        panel.setFrame(NSRect(origin: at, size: size), display: true)
         let wasShown = panel.isVisible
         panel.orderFrontRegardless()
         if isAsking, !wasShown { NSSound(named: "Ping")?.play() }

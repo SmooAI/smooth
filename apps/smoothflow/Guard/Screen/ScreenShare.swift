@@ -32,7 +32,7 @@ final class ScreenShare: ObservableObject, @unchecked Sendable {
     private let source: @Sendable () throws -> any ScreenSource
     /// Guards what follows; signalled by an answer.
     private let lock = NSCondition()
-    private var asked: (q: Question, answer: Bool?)?
+    private var asked: (q: Question, key: Data, answer: Bool?, isOld: Bool)?
     private var current: (id: UUID, wire: any ScreenWire, bye: (String) -> Void)?
     private var server: ComputerServer?
     var patience: TimeInterval = 120
@@ -114,17 +114,30 @@ final class ScreenShare: ObservableObject, @unchecked Sendable {
     private func ask(_ r: ScreenLink.Reveal, _ digits: String, _ wire: any ScreenWire) throws {
         lock.lock()
         defer { lock.unlock() }
-        // A second one would hide the digits of the first.
+        // The same phone tries again: its new digits count. Another one would hide the digits of the first.
+        if asked?.key == r.key {
+            asked?.isOld = true
+            lock.broadcast()
+        }
+        // A question whose phone is gone takes a moment to go.
+        let free = Date() + 1
+        while asked != nil, lock.wait(until: free) {}
         guard asked == nil else { throw Problem("Your Mac is already asking about a phone. Answer that first.") }
         let q = Question(name: PhoneApproval.shownName(r.name, "A phone"), digits: digits)
-        asked = (q, nil)
+        asked = (q, r.key, nil, false)
         DispatchQueue.main.async { self.question = q }
         defer {
             asked = nil
+            lock.broadcast()
             DispatchQueue.main.async { if self.question == q { self.question = nil } }
         }
         let until = Date() + patience
-        while asked?.answer == nil { guard lock.wait(until: until) else { throw Problem("Nobody answered on your Mac.") } }
+        while asked?.answer == nil {
+            if asked?.isOld == true { throw Problem("This iPhone asked again.") }
+            if wire.isGone { throw Problem("gone") }
+            guard Date() < until else { throw Problem("Nobody answered on your Mac.") }
+            _ = lock.wait(until: min(until, Date() + 0.25))
+        }
         guard asked?.answer == true else { throw Problem("Your Mac said no.") }
         do { try phones.add(r, now: Date()) } catch { throw Problem("Your Mac couldn't remember this phone: \(error.localizedDescription)") }
     }
