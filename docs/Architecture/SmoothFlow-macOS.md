@@ -260,6 +260,10 @@ daemon it did not start:
   (binary: bundled `Contents/MacOS/smooth-daemon` → `~/.cargo/bin` → `PATH`),
   restarts it with backoff if it dies, and kills it on quit. The daemon writes
   `~/.smooth/daemon.addr` as usual so `th flow` finds it.
+- **Start at login (Settings ▸ General):** `LoginItem` registers the app itself
+  with `SMAppService.mainApp`. It is on unless the person unticks it in the
+  first-run setup; that first answer is given once, and only by an app in an
+  Applications folder. Later changes here or in macOS's Login Items stay.
 - **LaunchAgent mode (Settings ▸ Daemon):** `SMAppService.agent` registers
   `Contents/Library/LaunchAgents/ai.smoo.smoothflow.daemon.plist` (fixed port
   8791). Only offered when the daemon is bundled, i.e. release builds.

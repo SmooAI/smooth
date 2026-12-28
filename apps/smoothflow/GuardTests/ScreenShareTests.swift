@@ -155,6 +155,17 @@ final class ScreenShareTests: XCTestCase {
         XCTAssertTrue(shut.allowed.isEmpty)
     }
 
+    @MainActor func testThePhonesAreListedWithoutTheirKeysAndForgotten() throws {
+        try ScreenPhones(drawer: box).add(.init(phone: "p1", name: "iPhone", key: face.publicKey.x963Representation, once: face.publicKey), now: Date(timeIntervalSince1970: 5))
+        let use = ComputerUse(screen: share)
+        let listed = try XCTUnwrap((use.handle("phones", agent: "SmoothFlow", [:]) as? [String: Any])?["phones"] as? [[String: Any]])
+        XCTAssertEqual(listed.map(\.keys.count), [3])
+        XCTAssertEqual(listed.first?["name"] as? String, "iPhone")
+        XCTAssertEqual(listed.first?["since"] as? Double, 5)
+        _ = try use.handle("phones.forget", agent: "SmoothFlow", ["phone": "p1"])
+        XCTAssertTrue(share.allowed.isEmpty)
+    }
+
     @MainActor func testNobodyThereIsNo() throws {
         share.patience = 0.1
         let phone = try Phone(share, face: face)

@@ -46,3 +46,10 @@ The Mac shows who is watching, with Stop, the whole time. Locking the Mac ends i
 - [[ADR-021-vault-yes-from-the-phone]]
 - [[../Engineering/Computer-Use]]
 - [[../Engineering/SmoothFlow-iOS]]
+
+## After the first real try (0.2.23)
+
+- The question about a phone shows in the middle of the display with the pointer. In the corner of a 4K display it was missed.
+- The Mac checks that the screen can be seen before it asks. The phone keeps its key once it hears the displays, so a yes while the permission was off was asked for again every time.
+- A question whose phone hung up goes away, and the same phone asking again replaces its own.
+- Settings ▸ Phones on the Mac lists the phones that may see the screen, each with Forget.

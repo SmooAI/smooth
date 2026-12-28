@@ -39,8 +39,11 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
 
     private let vault: VaultKeeper?
 
-    init(vault: VaultKeeper? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
+    private let screen: ScreenShare?
+
+    init(vault: VaultKeeper? = nil, screen: ScreenShare? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
         self.vault = vault
+        self.screen = screen
         self.now = now
     }
 
@@ -75,6 +78,12 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
         case "forget":
             let id = try text(p, "app")
             lock.withLock { _ = policy.always.remove(id) }
+            return ["forgotten": true]
+        // Names only, and taking a permission away: open to any program, as above.
+        case "phones":
+            return ["phones": (screen?.allowed ?? []).map { ["id": $0.id, "name": $0.name, "since": $0.since.timeIntervalSince1970] as [String: Any] }]
+        case "phones.forget":
+            try screen?.forget(text(p, "phone"))
             return ["forgotten": true]
         case "apps":
             return ComputerEngine.running().map { a -> String in

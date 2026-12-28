@@ -18,6 +18,20 @@ final class GuardLink: ObservableObject {
         }
     }
 
+    /// A phone that sees this Mac's screen with only a face.
+    struct Phone: Identifiable, Equatable {
+        var id: String
+        var name: String
+        var since: Date
+
+        init?(_ a: [String: Any]) {
+            guard let id = a["id"] as? String, let name = a["name"] as? String, let since = a["since"] as? Double else { return nil }
+            (self.id, self.name, self.since) = (id, name, Date(timeIntervalSince1970: since))
+        }
+    }
+
+    @Published private(set) var phones: [Phone] = []
+
     /// nil: it doesn't answer.
     @Published private(set) var status: Status?
     private var minding: Timer?
@@ -80,6 +94,15 @@ final class GuardLink: ObservableObject {
         await refresh()
     }
 
+    func refreshPhones() async {
+        phones = (await ask("phones")?["phones"] as? [[String: Any]] ?? []).compactMap(Phone.init)
+    }
+
+    func forgetPhone(_ id: String) async {
+        _ = await ask("phones.forget", ["phone": id])
+        await refreshPhones()
+    }
+
     /// The vault's window is the Guard's: nothing of it passes through here.
     func openVault() async {
         NSApp.yieldActivation(toApplicationWithBundleIdentifier: "ai.smoo.smoothflow.guard")
@@ -119,6 +142,43 @@ final class GuardLink: ObservableObject {
             got.append(contentsOf: chunk[0 ..< n])
         }
         return (try? JSONSerialization.jsonObject(with: got) as? [String: Any])?["result"] as? [String: Any]
+    }
+}
+
+/// Settings ▸ Phones: who sees this Mac's screen without being asked about again.
+struct ScreenPhonesList: View {
+    @ObservedObject var link: GuardLink
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            Text("Phones that may see this screen").font(Theme.TextStyle.callout.weight(.medium)).foregroundStyle(Color(Theme.ink))
+            if link.phones.isEmpty {
+                Text("None yet. Tap the display button at the top of SmoothFlow on your phone, then allow it here once.")
+                    .font(Theme.TextStyle.caption)
+                    .foregroundStyle(Color(Theme.muted))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(link.phones) { p in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.name).font(Theme.TextStyle.body).foregroundStyle(Color(Theme.ink))
+                        Text("Allowed \(p.since.formatted(date: .abbreviated, time: .shortened))").font(Theme.TextStyle.caption).foregroundStyle(Color(Theme.muted))
+                    }
+                    Spacer()
+                    Button("Forget") { Task { await link.forgetPhone(p.id) } }
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                        .controlSize(.small)
+                        .help("Your Mac asks again the next time this phone wants to see the screen.")
+                }
+            }
+        }
+        .padding(Theme.Space.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(Theme.surface), in: shape)
+        .overlay(shape.strokeBorder(Color(Theme.border), lineWidth: 1))
+        .task { await link.refreshPhones() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await link.refreshPhones() } }
     }
 }
 
