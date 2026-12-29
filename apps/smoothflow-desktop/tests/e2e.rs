@@ -203,6 +203,9 @@ impl Daemon {
             .env("SMOOTH_RELAY", "0")
             .env("SMOOTH_TAILSCALE_SERVE", "0")
             .env("SMOOTH_FLOW_HARNESS_DOCTOR", "0")
+            // A daemon built with `pty-host` would host them itself;
+            // tests/installed.rs has that one.
+            .env("SMOOTH_FLOW_HOST", "tmux")
             .env("SMOOTH_WORKSPACE", &ws)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("RUST_LOG", "info,smooth_flow=debug,smooth_daemon::flow_route=debug")
