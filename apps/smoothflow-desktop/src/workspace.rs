@@ -150,7 +150,7 @@ pub struct Workspace {
     /// The font size `metrics` were measured at.
     pub(crate) measured_at: f32,
     /// The Diff body's virtualized list.
-    pub(crate) diff_scroll: UniformListScrollHandle,
+    pub(crate) diff_scroll: gpui_kit::component::VirtualListScrollHandle,
     /// The pane area's top-left in the window (sidebar and bars above it).
     pub(crate) pane_origin: (f32, f32),
     /// The panes as they were laid out last.
@@ -258,6 +258,7 @@ impl Workspace {
         let saved_at = smooth_dir.join("smoothflow/desktop.json");
         if let Ok(text) = std::fs::read_to_string(&saved_at) {
             core.saved = Saved::read(&text);
+            core.diff.split = core.saved.diff_split;
         }
         let menus = crate::menus::bar(cx);
         let ws = cx.entity().downgrade();
@@ -268,7 +269,7 @@ impl Workspace {
             focus: cx.focus_handle(),
             metrics: None,
             measured_at: 0.0,
-            diff_scroll: UniformListScrollHandle::new(),
+            diff_scroll: gpui_kit::component::VirtualListScrollHandle::new(),
             pane_origin: (0.0, 0.0),
             frames: Vec::new(),
             typing: Typing::default(),

@@ -7,6 +7,7 @@
 //! click 100 200        dclick 100 200      rclick 100 200    move 100 200
 //! drag 10 20 300 20    scroll 100 200 -5   key secondary-k   type some words
 //! hold cmd           drop 100 200 /a/file  compose text   picture /a.tiff (to paste)
+//! diff /a/payload.json (shown in the Diff tab)
 //! size 1000 700       shot /tmp/a.png   say done
 //! ```
 
@@ -126,6 +127,17 @@ fn play(line: &str, window: &mut Window, cx: &mut App) {
             window.draw(cx).clear(cx);
             // As `Submit` does it, without bringing the window to the front.
             up(at, MouseButton::Left, 1, window, cx);
+        }
+        "diff" => {
+            let view = gpui_kit::component::Root::read(window, cx).view().clone();
+            let read = std::fs::read_to_string(rest).ok().and_then(|s| serde_json::from_str(&s).ok());
+            if let (Ok(ws), Some(payload)) = (view.downcast::<crate::workspace::Workspace>(), read) {
+                ws.update(cx, |ws, cx| {
+                    let (id, base) = (ws.diff.session.clone().unwrap_or_default(), ws.diff.base);
+                    ws.diff.received(&id, base, None, payload);
+                    ws.changed(cx);
+                });
+            }
         }
         "say" => println!("{rest}"),
         other => eprintln!("drive: {other}?"),

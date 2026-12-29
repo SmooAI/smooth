@@ -515,6 +515,8 @@ pub struct Saved {
     pub sidebar_visible: bool,
     pub confirm_close: bool,
     pub font_size: f32,
+    /// Diffs side by side.
+    pub diff_split: bool,
     /// Terminals opened beside an agent: session → agent.
     pub children: BTreeMap<String, String>,
 }
@@ -528,6 +530,7 @@ impl Default for Saved {
             sidebar_visible: true,
             confirm_close: true,
             font_size: 13.0,
+            diff_split: false,
             children: BTreeMap::new(),
         }
     }
@@ -829,6 +832,7 @@ mod tests {
         let s = Saved {
             appearance: Appearance::Light,
             font_size: 15.0,
+            diff_split: true,
             children: BTreeMap::from([("fs-1".to_string(), "Rust".to_string())]),
             ..Saved::default()
         };

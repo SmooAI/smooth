@@ -1240,7 +1240,8 @@ impl Viewer {
     pub fn ask_revert(&self, fi: usize, hi: usize) -> Option<RevertAsk> {
         let id = self.session.clone()?;
         let f = self.diff.as_ref()?.files.get(fi)?;
-        let h = f.hunks.get(hi)?;
+        // Nobody can agree to lose lines that aren't shown.
+        let h = f.hunks.get(hi).filter(|h| !h.truncated)?;
         Some(RevertAsk {
             session: id,
             base: self.base,
@@ -1698,6 +1699,20 @@ mod tests {
         p.files[0].hunks[0].id = "h1b".into();
         v.received("fs-1", Base::Turn, None, p);
         assert!(!v.file_viewed(0) && !v.is_collapsed(0));
+    }
+
+    #[test]
+    fn a_hunk_that_is_not_shown_whole_cannot_be_reverted() {
+        let (mut v, mut rx) = shown(Base::Turn);
+        assert!(v.ask_revert(0, 0).is_some());
+        let mut p = payload("turn");
+        p.files[0].hunks[0].truncated = true;
+        v.received("fs-1", Base::Turn, None, p);
+        assert!(v.ask_revert(0, 0).is_none(), "nobody saw all the lines it would lose");
+        assert!(v.ask_revert(0, 1).is_some(), "the others can be");
+        v.move_to(4, false);
+        assert!(!matches!(v.key("r", Some("r"), false, false), KeyOutcome::Revert(_)));
+        assert!(sent(&mut rx).is_empty());
     }
 
     #[test]

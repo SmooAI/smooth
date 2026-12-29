@@ -200,6 +200,8 @@ impl Core {
     /// What to keep for the next run, when it changed.
     #[must_use]
     pub fn take_unsaved(&mut self) -> Option<Saved> {
+        let is_split = self.diff.split;
+        self.save(|s| s.diff_split = is_split);
         std::mem::take(&mut self.is_unsaved).then(|| self.saved.clone())
     }
 
@@ -1046,6 +1048,15 @@ mod tests {
         assert!(c.surfaces.tab().board.is_none(), "and then the tab");
         c.open_agent("Solo");
         assert_eq!(c.surfaces.tab().board.as_ref().map(|b| b.place.clone()), Some(Place::Agent("Solo".into())));
+    }
+
+    #[test]
+    fn diffs_side_by_side_are_kept_for_the_next_run() {
+        let (mut c, _rx) = core("");
+        let _ = c.take_unsaved();
+        c.diff.toggle_split();
+        assert!(c.take_unsaved().is_some_and(|s| s.diff_split));
+        assert!(c.take_unsaved().is_none(), "once");
     }
 
     #[test]

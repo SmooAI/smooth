@@ -107,6 +107,11 @@ replays.
   being composed is shown at the cursor.
 - **Menus**: a menu bar in the window on Linux and Windows, the system's own on
   a Mac. Every menu entry is an action of the keymap.
+- **Diffs**: what an agent changed in its last turn, on its branch or since the
+  last commit, unified or side by side, with syntax colours and the changed
+  words marked. A comment on a line goes to the agent with the others as one
+  review. Hunks can be staged, unstaged and, after a question, reverted. A hunk
+  too large to show whole can't be reverted. Files marked as viewed fold.
 - **Settings** (Ctrl+, or the gear): light or dark, the terminals' text size,
   asking before a pane closes, the daemon's address, the harnesses' order and
   which are offered (shared with every client), and the list of shortcuts.
