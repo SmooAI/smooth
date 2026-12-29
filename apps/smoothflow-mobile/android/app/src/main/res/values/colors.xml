@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The ground of ui/Theme.kt, for the window before the app draws. -->
+    <color name="flow_ground">#F5F2EC</color>
+    <color name="flow_coral">#BE4424</color>
+</resources>

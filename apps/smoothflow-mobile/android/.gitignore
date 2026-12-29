@@ -1,0 +1,23 @@
+# Gradle
+.gradle/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android / IDE
+local.properties
+.idea/
+*.iml
+captures/
+.cxx/
+
+# OS
+.DS_Store
+
+# Signing material — never commit an upload key
+*.keystore
+*.jks
+
+.kotlin/
+
+# libghostty-vt build (scripts/build-ghostty-vt.sh): zig, ghostty source, .so outputs
+.ghostty-vt/
