@@ -26,6 +26,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -166,7 +168,7 @@ class MockBoardUiTest : MockTest() {
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
         }))
         try {
-            resolver.openOutputStream(photo)!!.use { Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFC04020.toInt()) }.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            resolver.openOutputStream(photo)!!.use { grainy().compress(Bitmap.CompressFormat.JPEG, 90, it) }
             scrollToTag("home.agent.ivy")
             tap("home.agent.ivy")
             pickAPhoto("agent.composer.attach")
@@ -178,7 +180,16 @@ class MockBoardUiTest : MockTest() {
             waitForText("Look at this")
             waitForText("phone-files")
             tap("agent.tab.terminal")
+            // The connection is lost halfway, and the photo gets there all the same.
+            MockObserver(mockUrl).use { mac ->
+                mac.send("""{"channel":"flow","type":"flow.mock.lose"}""")
+                assertTrue(mac.summary(), mac.waitFor { it.str("type") == "flow.mock.lose.ok" })
+            }
+            val seen = CopyOnWriteArrayList<FlowConnection>()
+            val watching = graph.scope.launch { graph.store.state.collect { seen += it.connection } }
             pickAPhoto("session.terminal.attach")
+            watching.cancel()
+            assertTrue("the connection was never lost: ${seen.distinct()}", seen.any { it != FlowConnection.Connected })
             until("the terminal") { says("session.terminal.screen", "Watching ivy") }
             Thread.sleep(700)
             snap("attach-terminal")
@@ -188,6 +199,13 @@ class MockBoardUiTest : MockTest() {
         } finally {
             resolver.delete(photo, null, null)
         }
+    }
+
+    /** Grain doesn't get smaller as a JPEG, so this goes in several pieces. */
+    private fun grainy(): Bitmap {
+        val random = java.util.Random(1)
+        val dots = IntArray(1600 * 1200) { 0xFF000000.toInt() or (random.nextInt() and 0xFFFFFF) }
+        return Bitmap.createBitmap(dots, 1600, 1200, Bitmap.Config.ARGB_8888)
     }
 
     private fun pickAPhoto(button: String) {

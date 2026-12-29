@@ -358,6 +358,23 @@ class MockFlowUiTest : MockTest() {
         waitForTag("sessions.row.fs-d3e842aa.needs_you")
     }
 
+    /** What was just drawn is still being read when the terminal goes: that must not reach a freed one. */
+    @Test
+    fun leavingATerminalRightAfterOutputIsSafe() {
+        scrollToTag("sessions.row.fs-1b8e05cc.working", "fs-1b8e05cc")
+        MockObserver(mockUrl).use { mac ->
+            repeat(12) { round ->
+                tap("sessions.row.fs-1b8e05cc.working")
+                tap("session.tab.terminal")
+                until("a live terminal, round $round", 20_000) { has(hasTestTag("session.terminal.screen") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "live")) }
+                repeat(20) { mac.send("""{"channel":"flow","type":"flow.input","id":"fs-1b8e05cc","data_b64":"eA=="}""") }
+                tap("nav.back")
+                waitForTag("sessions.list")
+            }
+        }
+        waitForTag("sessions.row.fs-1b8e05cc.working")
+    }
+
     /** Back closes the file, then the session, and never the app before that. */
     @Test
     fun backGoesOnePageAtATime() {

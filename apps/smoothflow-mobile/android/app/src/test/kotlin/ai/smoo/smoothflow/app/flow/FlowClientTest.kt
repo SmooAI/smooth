@@ -266,6 +266,20 @@ class FlowClientTest {
     }
 
     @Test
+    fun `a piece of a photo may take minutes, and then the connection is to blame`() = runTest {
+        val f = fixture(saved(paired), toMac)
+        sealed(f)
+        val asked = backgroundScope.async { runCatching { f.client.askBoard("attach", JsonNull) }.exceptionOrNull() }
+        advanceTimeBy(179_000)
+        assertFalse(asked.isCompleted)
+        advanceTimeBy(2_000)
+        assertTrue(asked.await() is NotConnected)
+        val clone = FlowClient.limit("start", buildJsonObject { put("clone", "x") })
+        assertEquals(310L, clone.first.inWholeSeconds)
+        assertEquals(Refusal(FlowClient.TOO_OLD), clone.second)
+    }
+
+    @Test
     fun `looking again dials right away, but not while pairing`() = runTest {
         val f = fixture(saved(paired), toMac)
         f.client.reconnect()

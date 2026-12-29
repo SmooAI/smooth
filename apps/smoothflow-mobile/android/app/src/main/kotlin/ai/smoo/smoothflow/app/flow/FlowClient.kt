@@ -5,6 +5,7 @@ import ai.smoo.smoothflow.app.store.PairingRepository
 import ai.smoo.smoothflow.app.store.TailnetMac
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -381,9 +382,8 @@ class FlowClient(
         boardAsks[mine] = answer
         try {
             send(FlowOutbound.Board(what, with, mine))
-            // A Mac from before `flow.board` never answers; `th` itself has 30 s, and five minutes for a clone.
-            val limit = if ((with as? JsonObject)?.containsKey("clone") == true) 310.seconds else 35.seconds
-            withTimeoutOrNull(limit) { answer.await() } ?: throw Refusal(TOO_OLD)
+            val (limit, tooLate) = limit(what, with)
+            withTimeoutOrNull(limit) { answer.await() } ?: throw tooLate
         } finally {
             boardAsks -= mine
         }
@@ -584,6 +584,17 @@ class FlowClient(
         const val TOO_OLD = "Your Mac doesn't answer about projects. Update Smooth on it."
         private const val SCAN = "Scan the code on your Mac: Settings, Phones."
         private const val UNREADABLE = "This phone can't read its pairings right now. Restart it, or scan the code on your Mac again."
+
+        /**
+         * How long an answer may take, and what it means when none came. A Mac from before
+         * `flow.board` never answers; `th` itself has 30 s, and five minutes for a clone. A piece of
+         * a photo is half a megabyte, which a phone with one bar needs minutes for.
+         */
+        fun limit(what: String, with: JsonElement): Pair<Duration, Exception> = when {
+            what == "attach" -> 180.seconds to NotConnected()
+            (with as? JsonObject)?.containsKey("clone") == true -> 310.seconds to Refusal(TOO_OLD)
+            else -> 35.seconds to Refusal(TOO_OLD)
+        }
 
         /** The answer to one `flow.board`, or what went wrong in the Mac's own words. */
         fun unwrapBoard(status: Int, data: JsonElement): JsonElement {

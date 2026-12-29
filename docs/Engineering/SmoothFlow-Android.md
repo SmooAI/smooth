@@ -108,6 +108,8 @@ Seen only on an emulator, or not at all. Each needs a real phone:
 - [ ] The key is in StrongBox on a phone that has it, and a phone without it works too.
 - [ ] A sign-in approved with a real finger. The UI tests use a pretend key there.
 - [ ] Attaching: Take Photo, Files and Paste Picture. The tests cover only Photos.
+- [ ] A large photo while the phone goes from Wi-Fi to mobile data: it goes on where it was, for up to 30 s
+      without a connection. The tests lose the connection to the mock only once.
 - [ ] Share to the apps people use. The test shares with an app of its own.
 - [ ] Autocorrect and suggestions in the writing line, with more than one keyboard.
 - [ ] The pearls with some thousands of them: smooth, and not hot.

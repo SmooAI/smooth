@@ -1,11 +1,14 @@
 package ai.smoo.smoothflow.app.board
 
+import ai.smoo.smoothflow.app.flow.NotConnected
 import ai.smoo.smoothflow.app.flow.Refusal
 import ai.smoo.smoothflow.app.flow.str
 import java.io.File
-import java.io.IOException
 import java.io.InputStream
 import java.util.Base64
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -43,7 +46,7 @@ class PhoneFilesTest {
         val bytes get() = pieces.fold(ByteArray(0)) { all, p -> all + Base64.getDecoder().decode(p.str("data")) }
     }
 
-    private fun CoroutineScope.files(mac: Mac, piece: Int = 4, photo: (File) -> Photo.Ready? = { null }) = PhoneFiles(this, tmp.root, piece, photo, mac::take)
+    private fun CoroutineScope.files(mac: Mac, piece: Int = 4, patience: Duration = 20.milliseconds) = PhoneFiles(this, tmp.root, piece, { null }, patience, mac::take)
     private fun PhoneFiles.add(name: String, text: String, kind: PhoneFiles.Kind = PhoneFiles.Kind.FILE) = add(name, kind) { text.byteInputStream() }
     private suspend fun PhoneFiles.settle() {
         repeat(500) { if (isSending) delay(5) }
@@ -87,7 +90,7 @@ class PhoneFilesTest {
     fun whatWentWrongIsSaidAndItCanBeTriedAgain() = runBlocking {
         val mac = Mac()
         val files = files(mac)
-        mac.answer = { if (it == 1) throw IOException("gone") }
+        mac.answer = { if (it == 1) throw NotConnected() }
         files.add("a.txt", "01234567")
         files.settle()
         val id = files.items[0].id
@@ -106,6 +109,56 @@ class PhoneFilesTest {
         assertEquals(PhoneFiles.State.Sent("/m/a.txt"), files.items[0].state)
         files.retry(id)
         assertEquals("what is there isn't sent twice", 2, mac.pieces.size)
+    }
+
+    @Test
+    fun aLostConnectionGoesOnAtThePieceItWasAt() = runBlocking {
+        val mac = Mac()
+        val files = files(mac, patience = 5.seconds)
+        var lost = 0
+        mac.answer = { if (it == 1 && lost < 2) throw NotConnected().also { lost += 1 } }
+        files.add("a.txt", "0123456789")
+        files.settle()
+        assertEquals(2, lost)
+        assertEquals(PhoneFiles.State.Sent("/m/a.txt"), files.items[0].state)
+        assertEquals("nothing twice, nothing missing", listOf(0L, 4L, 8L), mac.pieces.map { it.getValue("at").jsonPrimitive.long })
+        assertEquals("0123456789", String(mac.bytes))
+    }
+
+    @Test
+    fun aRefusalIsNotAskedAgain() = runBlocking {
+        val mac = Mac()
+        val files = files(mac, patience = 5.seconds)
+        var asked = 0
+        mac.answer = { asked += 1; throw Refusal("Is its disk full?") }
+        files.add("a.txt", "0123")
+        files.settle()
+        assertEquals(1, asked)
+        assertEquals(failed("Is its disk full?"), files.items[0].state)
+    }
+
+    @Test
+    fun whatIsRemovedWhileTheConnectionIsLostIsNotSentAgain() = runBlocking {
+        val mac = Mac()
+        val files = files(mac, patience = 5.seconds)
+        var asked = 0
+        mac.answer = { asked += 1; files.clear(); throw NotConnected() }
+        files.add("a.txt", "0123")
+        delay(1_200)
+        assertEquals(1, asked)
+        assertTrue(files.items.isEmpty())
+        assertEquals(0, tmp.root.list()!!.size)
+    }
+
+    @Test
+    fun aPhotosNameKeepsItsSeconds() {
+        assertEquals("Photo-07.59.12", Photo.stem("Photo-07.59.12.jpg"))
+        assertEquals("Photo-07.59.12", Photo.stem("Photo-07.59.12"))
+        assertEquals("IMG_1", Photo.stem("IMG_1.HEIC"))
+        assertEquals("a.b", Photo.stem("a.b.png"))
+        assertEquals("plain", Photo.stem("plain"))
+        assertEquals(".jpg", Photo.stem(".jpg"))
+        assertEquals("end.", Photo.stem("end."))
     }
 
     @Test

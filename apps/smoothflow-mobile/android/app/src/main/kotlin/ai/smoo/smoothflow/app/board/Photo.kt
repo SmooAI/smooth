@@ -9,6 +9,7 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.os.Build
 import java.io.File
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -19,8 +20,16 @@ object Photo {
     const val LARGEST = 5L * 1024 * 1024
     private const val SMALL = 200
 
+    private val kinds = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff", "dng")
+
     /** What [type] the file is now, and a small picture of it to show. */
     class Ready(val type: String, val small: Bitmap)
+
+    /** The name without what kind of picture it was: the seconds in "Photo-07.59.12" are no kind. */
+    fun stem(name: String): String {
+        val dot = name.lastIndexOf('.')
+        return if (dot > 0 && name.substring(dot + 1).lowercase(Locale.ROOT) in kinds) name.take(dot) else name
+    }
 
     /** Makes the picture in [file] one that agents can read, in place. Null when this phone can't read it itself. */
     fun forAgents(file: File): Ready? = try {

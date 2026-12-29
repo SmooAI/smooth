@@ -1,5 +1,6 @@
 package ai.smoo.smoothflow.app.board
 
+import ai.smoo.smoothflow.app.flow.NotConnected
 import ai.smoo.smoothflow.app.flow.Refusal
 import ai.smoo.smoothflow.app.flow.str
 import android.graphics.Bitmap
@@ -12,9 +13,14 @@ import java.io.InputStream
 import java.io.RandomAccessFile
 import java.util.Base64
 import java.util.UUID
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,13 +34,15 @@ import kotlinx.serialization.json.JsonPrimitive
  * thread; twin of the iPhone's `PhoneFiles`.
  *
  * What is added is first copied to [folder]: another app lends a file only for a while, and 100 MB
- * would not fit an Android app's memory.
+ * would not fit an Android app's memory. [patience] is how long a lost connection may take to come
+ * back before the person is told.
  */
 class PhoneFiles(
     private val scope: CoroutineScope,
     private val folder: File,
     private val piece: Int = PIECE,
     private val photo: (File) -> Photo.Ready? = Photo::forAgents,
+    private val patience: Duration = 30.seconds,
     private val ask: suspend (what: String, with: JsonElement) -> JsonElement,
 ) {
     sealed interface State {
@@ -88,7 +96,7 @@ class PhoneFiles(
             if (why != null) return@launch fail(id, why)
             if (kind != Kind.FILE) {
                 val ready = withContext(Dispatchers.Default) { photo(copyOf(id)) }
-                if (ready != null) change(id) { it.copy(name = "${name.substringBeforeLast('.')}.${ready.type}", picture = ready.small) }
+                if (ready != null) change(id) { it.copy(name = "${Photo.stem(name)}.${ready.type}", picture = ready.small) }
                 else if (kind == Kind.PHOTO) return@launch fail(id, "This phone can't read that picture.")
             }
             send(id)
@@ -140,8 +148,8 @@ class PhoneFiles(
                     }
                 }
                 val end = at + part.size
-                val said = ask(
-                    "attach",
+                val said = deliver(
+                    id,
                     JsonObject(
                         mapOf(
                             "id" to JsonPrimitive(id), "name" to JsonPrimitive(item.name), "at" to JsonPrimitive(at),
@@ -164,6 +172,21 @@ class PhoneFiles(
             currentCoroutineContext().ensureActive()
             val isThere = copyOf(id).exists()
             fail(id, if (isThere) LOST else "It can't be opened.", canRetry = isThere)
+        }
+    }
+
+    /** One piece, again when the connection was lost on the way: the Mac puts a piece it has already in the same place. */
+    private suspend fun deliver(id: String, with: JsonObject): JsonElement {
+        val since = TimeSource.Monotonic.markNow()
+        while (true) {
+            try {
+                return ask("attach", with)
+            } catch (lost: NotConnected) {
+                if (since.elapsedNow() >= patience) throw lost
+                delay(minOf(patience, 500.milliseconds))
+                // Taken out of the message meanwhile.
+                if (items.none { it.id == id }) throw lost
+            }
         }
     }
 
