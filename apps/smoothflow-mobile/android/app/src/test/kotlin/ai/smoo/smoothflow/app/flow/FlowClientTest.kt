@@ -181,6 +181,12 @@ class FlowClientTest {
         assertEquals(address, kept.address)
         assertEquals("phone-new", kept.phoneDevice)
         assertFalse("a pairing in a log shows no key", kept.toString().contains(kept.keyHex))
+
+        // Forgotten on the same page: it no longer says that they are paired.
+        assertTrue(f.client.pairing.value.message!!.startsWith("Paired with"))
+        f.client.unpair("daemon-a")
+        runCurrent()
+        assertFalse(f.client.pairing.value.message.orEmpty().startsWith("Paired with"))
     }
 
     @Test

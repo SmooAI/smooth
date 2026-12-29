@@ -30,9 +30,12 @@ page is composed, so what has to outlast opening another page belongs there.
   phone's secure hardware when there is no StrongBox.
 - **A touch opens that key for three seconds.** Android has no public way to tie one key agreement to
   one touch, as the Secure Enclave does. The app always asks before it uses the key and never
-  relies on those seconds. Without its screen lock the phone has to be set up again. The app also asks
-  Android to drop the key when a finger or face is added; the emulator didn't do that, and it is yet to
-  be seen on a real phone. It needs Android 12. On an older phone the display button and the approvals card are not shown.
+  relies on those seconds. It needs Android 12. On an older phone the display button and the approvals
+  card are not shown.
+- **A new finger or face, or no screen lock.** The app asks Android for a key that only a strong
+  biometric opens and that is dropped when one is added (`setInvalidatedByBiometricEnrollment`). On
+  the emulator the key was gone after the screen lock was removed, but not after a second finger was
+  added. Until a real phone has shown otherwise, don't count on the second.
 - **The Mac's screen** is decoded by `MediaCodec`. `Hevc.inOrder` tells the decoder that pictures come
   in order, or some phones hold several back.
 - **Files that were opened or attached** are copies in the app's cache, wiped later. HTML files open
@@ -93,6 +96,21 @@ UI tests on every pull request that touches the app, the mock or the shared data
 
 Not set up. `./gradlew :app:assembleRelease` makes an unsigned app; there is no signing key, no store
 listing and no workflow for it.
+
+### Before the first release
+
+Seen only on an emulator, or not at all. Each needs a real phone:
+
+- [ ] **A second finger, then a face, is added:** the key for the Mac's screen and for sign-ins has to be
+      gone, and the app has to say so. The emulator kept it.
+- [ ] A real Mac over Tailscale: pairing, terminals, the Mac's screen, a sign-in, each with SmoothFlow on
+      that Mac and not the mock. The connection drops and comes back.
+- [ ] The key is in StrongBox on a phone that has it, and a phone without it works too.
+- [ ] A sign-in approved with a real finger. The UI tests use a pretend key there.
+- [ ] Attaching: Take Photo, Files and Paste Picture. The tests cover only Photos.
+- [ ] Share to the apps people use. The test shares with an app of its own.
+- [ ] Autocorrect and suggestions in the writing line, with more than one keyboard.
+- [ ] The pearls with some thousands of them: smooth, and not hot.
 
 ## Not there yet
 

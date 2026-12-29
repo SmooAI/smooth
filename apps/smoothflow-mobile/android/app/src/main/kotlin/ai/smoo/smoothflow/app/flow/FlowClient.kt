@@ -351,6 +351,7 @@ class FlowClient(
     fun unpair(daemonDevice: String) {
         scope.launch {
             pairings.remove(daemonDevice)
+            say(null) // It may still say that they are paired.
             if (settings.value.tailnetMac?.device == daemonDevice) {
                 forgetTailnetMac(SCAN)
             } else if (e2e.pairing?.daemonDevice == daemonDevice) {
