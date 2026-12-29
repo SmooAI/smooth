@@ -51,6 +51,7 @@ final class TerminalSurfaceView: NSView, NSTextInputClient {
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
+        registerForDraggedTypes(TerminalPaste.droppable)
         createSurface()
     }
 
@@ -385,7 +386,34 @@ final class TerminalSurfaceView: NSView, NSTextInputClient {
             return
         }
         guard opensFilesHere() else { NSSound.beep(); return }
-        paths.withCString { ghostty_surface_text(surface, $0, UInt(paths.utf8.count)) }
+        type(paths)
+    }
+
+    /// As one paste, so a program can tell it from typing.
+    private func type(_ text: String) {
+        guard let surface else { return }
+        text.withCString { ghostty_surface_text(surface, $0, UInt(text.utf8.count)) }
+    }
+
+    // MARK: files dropped here
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        opensFilesHere() && TerminalPaste.canDrop(sender.draggingPasteboard) && sender.draggingSourceOperationMask.contains(.copy) ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { drop(from: sender.draggingPasteboard) }
+
+    func drop(from board: NSPasteboard, folder: URL = TerminalPaste.folder) -> Bool {
+        guard surface != nil, opensFilesHere() else { return false }
+        if let paths = TerminalPaste.paths(on: board, folder: folder) {
+            type(paths)
+        } else if !TerminalPaste.receive(from: board, in: folder, done: { [weak self] in self?.type($0) }) {
+            return false
+        }
+        // What is typed next belongs behind it.
+        window?.makeFirstResponder(self)
+        NSApp.activate(ignoringOtherApps: true)
+        return true
     }
 
     // MARK: links (SMOODEV-4266)

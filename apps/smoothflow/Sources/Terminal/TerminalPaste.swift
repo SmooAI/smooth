@@ -16,6 +16,32 @@ enum TerminalPaste {
         return save(png, in: folder).map { escaped($0.path) }
     }
 
+    // MARK: dropped
+
+    /// Some apps (Photos, Mail, the picture of a fresh screenshot) drag a file they write only on arrival.
+    static let droppable: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) }
+
+    static func canDrop(_ board: NSPasteboard) -> Bool {
+        guard let first = board.availableType(from: droppable) else { return false }
+        // Dragged text can bring a picture along, as copied text can.
+        return ![.png, .tiff].contains(first) || board.string(forType: .string)?.isEmpty != false
+    }
+
+    /// Has promised files written, then tells their paths. False when none is promised.
+    static func receive(from board: NSPasteboard, in folder: URL = folder, done: @escaping @MainActor (String) -> Void) -> Bool {
+        let promised = board.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
+        // A folder of its own: two drops may bring files of the same name.
+        let own = folder.appendingPathComponent(UUID().uuidString.prefix(8).description, isDirectory: true)
+        guard !promised.isEmpty,
+              (try? FileManager.default.createDirectory(at: own, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else { return false }
+        for p in promised {
+            p.receivePromisedFiles(atDestination: own, operationQueue: .main) { url, error in
+                MainActor.assumeIsolated { if error == nil { done(escaped(url.path) + " ") } else { NSSound.beep() } }
+            }
+        }
+        return true
+    }
+
     private static func png(on board: NSPasteboard) -> Data? {
         if let png = board.data(forType: .png) { return png }
         guard let image = NSImage(pasteboard: board), let tiff = image.tiffRepresentation else { return nil }

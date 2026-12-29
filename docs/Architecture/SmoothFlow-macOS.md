@@ -536,7 +536,8 @@ the terminals at the bottom of the sidebar.
 ⌘V pastes text as before. A picture with no text is saved as a PNG in the app's temporary folder
 (readable only by you, cleared by macOS) and its path is pasted, which coding agents turn into an
 attachment. Copied files paste their paths. In a terminal on another computer both only beep,
-because that computer can't open the file (`TerminalPaste.swift`).
+because that computer can't open the file (`TerminalPaste.swift`). Files and pictures dropped on a
+terminal do the same, also from apps that write the file only when it is dropped (Photos, Mail).
 
 ## Terminal font (th-bcd819)
 

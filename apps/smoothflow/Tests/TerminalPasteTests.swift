@@ -51,6 +51,36 @@ final class TerminalPasteTests: XCTestCase {
         XCTAssertEqual(TerminalPaste.paths(on: board, folder: folder), "/tmp/My\\ \\$\\(x\\)\\ shot.png /tmp/b.png")
     }
 
+    func testFilesAndPicturesCanBeDroppedButTextCannot() throws {
+        board.writeObjects([URL(fileURLWithPath: "/tmp/b.png") as NSURL])
+        XCTAssertTrue(TerminalPaste.canDrop(board))
+        board.clearContents()
+        board.setData(try XCTUnwrap(try picture().tiffRepresentation), forType: .tiff)
+        XCTAssertTrue(TerminalPaste.canDrop(board))
+        board.setString("words", forType: .string)
+        XCTAssertFalse(TerminalPaste.canDrop(board))
+        board.clearContents()
+        board.setString("words", forType: .string)
+        XCTAssertFalse(TerminalPaste.canDrop(board))
+    }
+
+    func testAFileDroppedOnARealTerminalIsOnePaste() throws {
+        try XCTSkipIf(GhosttyRuntime.shared.app == nil, "no ghostty app in this host")
+        let surface = TerminalSurfaceView(sessionId: "drop-test")
+        XCTAssertTrue(surface.registeredDraggedTypes.contains(.fileURL))
+        var typed = Data()
+        surface.onInput = { typed.append($0) }
+        surface.feed(Data("\u{1b}[?2004h".utf8))
+        board.writeObjects([URL(fileURLWithPath: "/tmp/my file.png") as NSURL])
+        surface.opensFilesHere = { false }
+        XCTAssertFalse(surface.drop(from: board, folder: folder), "its files are not on the other machine")
+        surface.opensFilesHere = { true }
+        XCTAssertTrue(surface.drop(from: board, folder: folder))
+        let end = Date().addingTimeInterval(5)
+        while !typed.contains(Data("\u{1b}[201~".utf8)), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(String(decoding: typed, as: UTF8.self), "\u{1b}[200~/tmp/my\\ file.png\u{1b}[201~")
+    }
+
     func testARealTerminalGetsItAsOnePaste() throws {
         try XCTSkipIf(GhosttyRuntime.shared.app == nil, "no ghostty app in this host")
         let surface = TerminalSurfaceView(sessionId: "paste-test")
