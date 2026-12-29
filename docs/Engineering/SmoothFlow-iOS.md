@@ -12,6 +12,9 @@ Mac's own Tailscale address. There is no account and no server in between.
   that both show the same number, and press Allow on the Mac. Or scan the code the Mac
   shows. Either way the phone ends up with a `smoothflow://pair?…` link that carries the
   Mac's address, and makes a key with the Mac that only the two of them have.
+  A link opened outside the app (the camera app, a web page) shows the Mac's name and
+  address first and does nothing until you tap Connect. Forgetting a Mac also forgets
+  that it let this phone see its screen.
 - **Every frame is encrypted** with that key (`FlowCrypto.swift`, `flow_e2e.rs` on the
   Mac's side). The key is in the phone's Keychain and never leaves the device. The app
   sends nothing readable to a Mac's address, and the Mac turns readable frames away.
