@@ -381,6 +381,11 @@
             "display": "⌘0"
           },
           {
+            "action": "pearls",
+            "wire": "opt+cmd+0",
+            "display": "⌥⌘0"
+          },
+          {
             "action": "inbox",
             "wire": "cmd+i",
             "display": "⌘I"
@@ -631,6 +636,11 @@
             "action": "overview",
             "wire": "opt+0",
             "display": "Alt+0"
+          },
+          {
+            "action": "pearls",
+            "wire": "ctrl+opt+0",
+            "display": "Ctrl+Alt+0"
           },
           {
             "action": "inbox",

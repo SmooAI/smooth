@@ -19,6 +19,7 @@ use smoothflow_desktop::board_store::START;
 use smoothflow_desktop::pages::{self, Page, SpotKind};
 
 use crate::panel::link;
+use crate::pearls_view::{waiting, PearlsView};
 use crate::sidebar::eid;
 use crate::team_view::{trust_toggle, FolderField, TRUST_WARNING};
 use crate::ui::{self, *};
@@ -68,6 +69,9 @@ impl Workspace {
     pub(crate) fn page_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = t();
         let Some(page) = self.page.clone() else { return div().into_any_element() };
+        if page == Page::Pearls {
+            return self.pearls_page(window, cx);
+        }
         let base = column(0.0).size_full().bg(c(p.ground));
         if self.store.board.is_none() && page != Page::Settings {
             let why = self.store.problem.clone().unwrap_or_else(|| "Reading your projects…".into());
@@ -83,12 +87,14 @@ impl Workspace {
             Page::New => (self.start_page(window, cx), Some(self.start_bar(cx))),
             Page::Folder(root) => (self.folder_page(root, cx), None),
             Page::Settings => (self.settings_page(cx), None),
+            Page::Pearls => return div().into_any_element(),
         };
         let id = match &page {
             Page::Home => eid("page", "home"),
             Page::New => eid("page", "new"),
             Page::Folder(root) => eid("page", root),
             Page::Settings => eid("page", "settings"),
+            Page::Pearls => eid("page", "pearls"),
         };
         let body = body.w_full().max_w(px(PAGE_MAX)).px(px(32.0)).py(px(28.0));
         base.child(
@@ -101,6 +107,18 @@ impl Workspace {
         )
         .children(foot)
         .into_any_element()
+    }
+
+    fn pearls_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let view = self.pearls_view(window, cx);
+        if let Some(graph) = &self.store.graph {
+            view.update(cx, |v, cx| v.place(graph, &self.store.asking_pearls(), cx));
+        } else if let Some(why) = &self.store.graph_problem {
+            return waiting(why.clone()).bg(c(t().ground)).into_any_element();
+        }
+        view.update(cx, PearlsView::follow_theme);
+        // It draws itself again when it moves, not whenever an agent does something.
+        AnyView::from(view).cached(StyleRefinement::default().size_full()).into_any_element()
     }
 
     // ── the overview ────────────────────────────────────────────────────

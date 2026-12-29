@@ -15,6 +15,7 @@ use smooth_flow_client::team::{Start, Team, Teams};
 
 use crate::discovery::Endpoint;
 use crate::http;
+use crate::pearls::space::Graph;
 
 /// How often the board and a story are read while the window can be seen.
 const OFTEN: Duration = Duration::from_secs(3);
@@ -28,6 +29,8 @@ const PATIENCE: Duration = Duration::from_secs(35);
 /// Stories kept, so a project that was open before is there at once.
 const STORIES: usize = 40;
 
+/// Before any pearl there is.
+pub const NO_PEARLS: &str = "No pearls yet. They show up here as agents work.";
 const UNREADABLE: &str = "Can't read what th says. Update SmoothFlow or th.";
 const SILENT: &str = "Smooth is not answering. Try again.";
 const NOT_CONNECTED: &str = "Not connected to Smooth.";
@@ -66,6 +69,8 @@ pub enum Question {
     Board,
     Story(StoryKey),
     Folder(String),
+    /// Every pearl, for the Pearls page.
+    Graph,
     File {
         root: String,
         path: String,
@@ -124,6 +129,7 @@ pub enum Said {
     Board(Box<Board>),
     Story(Box<Story>),
     Folder(Box<FolderBrief>),
+    Graph(Box<Graph>),
     File(String),
     Teams(Box<Teams>),
     Done(Done),
@@ -181,6 +187,7 @@ impl Question {
             Self::Board => "/api/board".into(),
             Self::Story(k) => format!("/api/board/card?root={}&id={}", q(&k.root), q(&k.id)),
             Self::Folder(root) => format!("/api/board/folder?root={}", q(root)),
+            Self::Graph => "/api/board/graph".into(),
             Self::File { root, path } => format!("/api/board/file?root={}&path={}", q(root), q(path)),
             Self::Teams(None) => "/api/board/teams".into(),
             Self::Teams(Some(root)) => format!("/api/board/teams?root={}", q(root)),
@@ -193,6 +200,7 @@ impl Question {
             Self::Board => Said::Board(Box::new(Board::decode(data).ok()?)),
             Self::Story(_) => Said::Story(Box::new(Story::decode(data).ok()?)),
             Self::Folder(_) => Said::Folder(Box::new(serde_json::from_slice(data).ok()?)),
+            Self::Graph => Said::Graph(Box::new(serde_json::from_slice(data).ok()?)),
             Self::File { .. } => {
                 let v: Value = serde_json::from_slice(data).ok()?;
                 let bytes = base64::engine::general_purpose::STANDARD.decode(v.get("data")?.as_str()?).ok()?;
@@ -246,6 +254,8 @@ impl Reading {
 pub struct Following {
     pub stories: Vec<StoryKey>,
     pub folder: Option<String>,
+    /// Until it is there; it doesn't change under who flies through it.
+    pub graph: bool,
 }
 
 /// The lists every page and the sidebar draw, made once per change of the
@@ -269,6 +279,10 @@ pub struct BoardStore {
     pub stories: HashMap<StoryKey, Story>,
     pub story_problem: Option<String>,
     pub folders: HashMap<String, FolderBrief>,
+    /// What the Pearls page shows, while it is open.
+    pub graph: Option<Graph>,
+    /// Why it shows nothing yet.
+    pub graph_problem: Option<String>,
     /// Files opened on a folder's page, by path; `Err` says why not.
     pub files: HashMap<String, Result<String, String>>,
     /// Which models and templates there are, by the repo asked for.
@@ -286,6 +300,7 @@ enum Fresh {
     Board,
     Story(StoryKey),
     Folder(String),
+    Graph,
 }
 
 impl Fresh {
@@ -294,6 +309,7 @@ impl Fresh {
             Question::Board => Some(Self::Board),
             Question::Story(k) => Some(Self::Story(k.clone())),
             Question::Folder(r) => Some(Self::Folder(r.clone())),
+            Question::Graph => Some(Self::Graph),
             _ => None,
         }
     }
@@ -303,6 +319,7 @@ impl Fresh {
             Self::Board => Question::Board,
             Self::Story(k) => Question::Story(k.clone()),
             Self::Folder(r) => Question::Folder(r.clone()),
+            Self::Graph => Question::Graph,
         }
     }
 }
@@ -352,6 +369,9 @@ impl BoardStore {
             if is_visible || !self.folders.contains_key(root) {
                 wanted.push((Fresh::Folder(root.clone()), FOLDER));
             }
+        }
+        if following.graph && self.graph.is_none() {
+            wanted.push((Fresh::Graph, OFTEN));
         }
         wanted
             .into_iter()
@@ -450,6 +470,15 @@ impl BoardStore {
             (Question::Folder(root), Ok(Said::Folder(b))) => {
                 self.folders.insert(root, *b);
             }
+            (Question::Graph, Ok(Said::Graph(g))) => {
+                if g.pearls.is_empty() {
+                    self.graph_problem = Some(NO_PEARLS.into());
+                } else {
+                    self.graph_problem = None;
+                    self.graph = Some(*g);
+                }
+            }
+            (Question::Graph, Err(f)) => self.graph_problem = Some(f.text().into()),
             (Question::File { path, .. }, Ok(Said::File(text))) => {
                 self.files.insert(path, Ok(text));
             }
@@ -526,6 +555,31 @@ impl BoardStore {
     #[must_use]
     pub fn root_of(&self, job: &Job) -> Option<String> {
         job.root.clone().or_else(|| Some(self.board.as_ref()?.repos.first()?.root.clone()))
+    }
+
+    /// The pearls whose agent waits for the person.
+    #[must_use]
+    pub fn asking_pearls(&self) -> Vec<&str> {
+        let cards = self.board.iter().flat_map(|b| &b.repos).flat_map(|r| &r.cards);
+        cards
+            .filter(|c| c.who.as_ref().is_some_and(|w| w.is_live && w.needs_you))
+            .map(|c| c.id.as_str())
+            .collect()
+    }
+
+    /// Where a pearl is on screen already: a project has a page, and a task
+    /// that somebody works on is on theirs.
+    #[must_use]
+    pub fn place_of_pearl(&self, id: &str) -> Option<Place> {
+        let board = self.board.as_ref()?;
+        let (root, card) = board.repos.iter().find_map(|r| Some((&r.root, r.cards.iter().find(|c| c.id == id)?)))?;
+        if card.kind == "project" {
+            return Some(Place::Project {
+                root: root.clone(),
+                id: id.into(),
+            });
+        }
+        card.who.as_ref().filter(|w| w.is_live).map(|w| board.home_of(&w.name))
     }
 
     /// The stories a page about `place` needs: a project's, or an agent's own
@@ -713,6 +767,61 @@ mod tests {
     }
 
     #[test]
+    fn the_pearls_are_read_until_they_are_there() {
+        let mut s = store();
+        let now = Instant::now();
+        let page = Following {
+            graph: true,
+            ..Following::default()
+        };
+        let graph = |s: &mut BoardStore, at: Instant, f: &Following| s.due(at, true, f).into_iter().find(|a| a.question == Question::Graph);
+        assert!(graph(&mut s, now, &Following::default()).is_none(), "only for its page");
+        let ask = graph(&mut s, now, &page).expect("read");
+        assert_eq!(ask.question.path(), "/api/board/graph");
+        s.answered(answer(&ask, Err(Failure::Silent)), now);
+        assert_eq!(s.graph_problem.as_deref(), Some(SILENT));
+        assert!(graph(&mut s, now, &page).is_none(), "not at once again");
+        let ask = graph(&mut s, now + OFTEN, &page).expect("again");
+        let none = Question::Graph.read(br#"{"pearls":[]}"#).expect("empty");
+        s.answered(answer(&ask, Ok(none)), now);
+        assert_eq!((s.graph.is_none(), s.graph_problem.as_deref()), (true, Some(NO_PEARLS)));
+        let ask = graph(&mut s, now + OFTEN * 2, &page).expect("again");
+        let one = br#"{"pearls":[{"id":"a","project":"p","title":"T","status":"open","priority":2,"kind":"task","created":"","updated":""}]}"#;
+        s.answered(answer(&ask, Ok(Question::Graph.read(one).expect("one"))), now);
+        assert!(s.graph.is_some() && s.graph_problem.is_none());
+        assert!(graph(&mut s, now + OFTEN * 9, &page).is_none(), "it is there");
+        assert!(Question::Graph.read(b"{}").is_none());
+    }
+
+    #[test]
+    fn a_pearl_is_where_somebody_works_on_it() {
+        let who = |name: &str, is_live: bool, asks: bool| json!({"name": name, "harness": "claude", "is_live": is_live, "is_working": true, "needs_you": asks, "has_terminal": true, "root": "/r"});
+        let card =
+            |id: &str, kind: &str, project: Value, who: Value| json!({"id": id, "kind": kind, "lane": "doing", "title": id, "project": project, "who": who});
+        let b = json!({
+            "agents": [who("ada", true, true), who("ivy", true, true)],
+            "repos": [{"root": "/r", "project": "shop", "cards": [
+                card("goal", "project", Value::Null, Value::Null),
+                card("task", "task", json!("goal"), who("ada", true, true)),
+                card("own", "task", Value::Null, who("ivy", true, true)),
+                card("left", "task", Value::Null, who("old", false, true)),
+            ]}]
+        });
+        let mut s = store();
+        assert_eq!((s.place_of_pearl("goal"), s.asking_pearls().len()), (None, 0));
+        s.board = Some(Board::decode(b.to_string().as_bytes()).expect("board"));
+        let goal = Place::Project {
+            root: "/r".into(),
+            id: "goal".into(),
+        };
+        assert_eq!(s.place_of_pearl("goal"), Some(goal.clone()));
+        assert_eq!(s.place_of_pearl("task"), Some(goal));
+        assert_eq!(s.place_of_pearl("own"), Some(Place::Agent("ivy".into())));
+        assert_eq!((s.place_of_pearl("left"), s.place_of_pearl("elsewhere")), (None, None));
+        assert_eq!(s.asking_pearls(), ["task", "own"]);
+    }
+
+    #[test]
     fn the_board_is_read_often_while_it_can_be_seen() {
         let (mut s, t) = (store(), Instant::now());
         let none = Following::default();
@@ -741,6 +850,7 @@ mod tests {
         let open = Following {
             stories: vec![StoryKey::new("/r", "th-1")],
             folder: Some("/r".into()),
+            graph: false,
         };
         assert_eq!(s.due(t, false, &open).len(), 3, "once, even behind another window");
         assert_eq!(s.due(t, false, &open).len(), 0);

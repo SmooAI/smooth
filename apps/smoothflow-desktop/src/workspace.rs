@@ -31,6 +31,7 @@ use smoothflow_desktop::net::{Event, Outbox};
 use smoothflow_desktop::pages::{Page, Saved};
 use smoothflow_desktop::sheet::{Effect, Focus};
 
+use crate::pearls_view::PearlsView;
 use crate::typing::Typing;
 use crate::ui;
 
@@ -163,6 +164,9 @@ pub struct Workspace {
     pub(crate) ui: Ui,
     /// None in a copy that can't update itself.
     pub(crate) updates: Option<crate::updating::Updates>,
+    /// While its page is open.
+    pearls: Option<Entity<PearlsView>>,
+    has_seen_pearls: bool,
     parts: HashMap<What, Entity<Part>>,
     fields: HashMap<String, Kept>,
     saved_at: PathBuf,
@@ -185,6 +189,7 @@ struct FocusOn {
     search: bool,
     rename: Option<Rename>,
     modal: bool,
+    pearl: Option<String>,
     sheet: Option<smoothflow_desktop::sheet::Focus>,
     draft: Option<String>,
     shown: Shown,
@@ -278,6 +283,8 @@ impl Workspace {
             menus,
             ui: Ui::default(),
             updates,
+            pearls: None,
+            has_seen_pearls: false,
             parts,
             fields: HashMap::new(),
             saved_at,
@@ -439,6 +446,7 @@ impl Workspace {
             search: self.core.search.is_some(),
             rename: self.ui.renaming.clone(),
             modal: self.core.dialog.is_some() || self.core.sheet.is_some(),
+            pearl: self.core.pearl.as_ref().map(|o| o.pearl.id.clone()),
             sheet: self.core.sheet.as_ref().map(|s| s.focus),
             draft: self.core.diff.draft.as_ref().map(|d| d.target.place()),
             shown: self.core.shown(),
@@ -452,6 +460,11 @@ impl Workspace {
         if was.as_ref().is_none_or(|w| w.shown != on.shown) {
             self.ui.asked_teams.clear();
             self.drop_fields("seat:");
+            if on.shown != Shown::Page(Page::Pearls) {
+                if let Some(view) = self.pearls.take() {
+                    view.update(cx, |v, _| v.rest(window));
+                }
+            }
             if on.shown == Shown::Page(Page::Settings) {
                 self.core.read_harnesses();
                 self.run_queue(cx);
@@ -465,6 +478,13 @@ impl Workspace {
             self.set(SEARCH, "", window, cx);
         }
         cx.defer_in(window, move |ws, window, cx| {
+            let is_flying = on.shown == Shown::Page(Page::Pearls) && !on.modal && !on.search && on.rename.is_none() && on.pearl.is_none();
+            if let Some(view) = ws.pearls.as_ref().filter(|_| is_flying) {
+                let focus = view.read(cx).focus.clone();
+                window.focus(&focus, cx);
+                return;
+            }
+            let start = on.pearl.as_deref().map(smoothflow_desktop::app_core::draft_start);
             let id = if on.modal {
                 match on.sheet {
                     Some(Focus::Directory) => Some(SHEET_DIR),
@@ -475,6 +495,8 @@ impl Workspace {
                 Some(SEARCH)
             } else if on.rename.is_some() {
                 Some(RENAME)
+            } else if start.is_some() {
+                start.as_deref()
             } else if on.shown == Shown::Page(Page::New) {
                 Some(START)
             } else if on.draft.is_some() && ws.core.center == CenterTab::Diff {
@@ -686,6 +708,12 @@ impl Workspace {
     }
 
     pub(crate) fn start_task(&mut self, task: &str, cx: &App) {
+        if self.core.pearl.as_ref().is_some_and(|o| o.pearl.id == task) {
+            let draft = smoothflow_desktop::app_core::draft_start(task);
+            let on = self.ui.on.get(&draft).cloned();
+            self.core.start_pearl(on.as_deref(), &self.value(&draft, cx));
+            return;
+        }
         let place = self.core.subject().and_then(|p| match p {
             // On an agent's page the tasks are its project's.
             Place::Agent(name) => {
@@ -732,11 +760,34 @@ impl Workspace {
         } else if self.core.search.is_some() || self.ui.renaming.is_some() {
             self.core.search = None;
             self.ui.renaming = None;
+        } else if self.core.pearl.is_some() {
+            self.core.pearl = None;
         } else if self.core.center == CenterTab::Diff && self.core.diff.draft.is_some() {
             self.core.diff.draft = None;
         } else {
             self.stop_finding(window, cx);
         }
+        self.changed(cx);
+    }
+
+    /// The space of the Pearls page. Flying out from the middle is for the
+    /// first look, not for every visit.
+    pub(crate) fn pearls_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PearlsView> {
+        let is_first = !std::mem::replace(&mut self.has_seen_pearls, true);
+        if let Some(view) = &self.pearls {
+            return view.clone();
+        }
+        let ws = cx.entity().downgrade();
+        let view = cx.new(|cx| PearlsView::new(ws, is_first, window, cx));
+        self.pearls = Some(view.clone());
+        // The page is drawn after the keyboard was given away.
+        let focus = view.read(cx).focus.clone();
+        cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+        view
+    }
+
+    pub(crate) fn leave_pearls(&mut self, cx: &mut Context<Self>) {
+        self.core.leave_page();
         self.changed(cx);
     }
 

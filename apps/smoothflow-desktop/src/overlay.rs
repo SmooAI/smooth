@@ -5,9 +5,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use smooth_flow_client::directory::abbreviate;
 
+use smoothflow_desktop::board_store::StoryKey;
 use smoothflow_desktop::layout::PANE_HEADER;
 use smoothflow_desktop::sheet::{Effect, Focus};
 
+use crate::panel::{story_lines, work_name, Log};
 use crate::sidebar::eid;
 use crate::ui::{self, *};
 use crate::workspace::{Rename, Workspace, RENAME, SEARCH, SHEET, SHEET_DIR, SHEET_PROMPT};
@@ -94,6 +96,41 @@ impl Workspace {
             .child(text(CALLOUT, p.ink, said).flex_1().min_w_0())
             .child(close);
         Some(div().absolute().top(px(top)).left_0().w_full().px(px(24.0)).flex().justify_center().child(bar))
+    }
+
+    /// One pearl nobody is on: what it is about, what happened, and a way to
+    /// start.
+    pub(crate) fn pearl_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let open = self.pearl.clone()?;
+        let p = t();
+        let story = self.store.stories.get(&StoryKey::new(&open.root, &open.pearl.id));
+        let problem = self.store.story_problem.clone().filter(|_| story.is_none());
+        let log = Log {
+            about: story.map(|s| s.about.clone()).unwrap_or_default(),
+            lines: story.map(|s| s.lines.clone()).or_else(|| problem.is_some().then(Vec::new)),
+        };
+        let done = medium(button("pearl-done", "Done", Kind::Other, cx)).on_click(Self::on(cx, |ws, _, _| ws.pearl = None));
+        let title = column(3.0)
+            .flex_1()
+            .min_w_0()
+            .child(text(PANEL, p.ink, work_name(&open.pearl.title)))
+            .child(text(CAPTION, p.muted, open.note()));
+        let body = story_lines(column(12.0).p(px(16.0)), &log, 0).children(problem.map(|why| text(CALLOUT, p.muted, why)));
+        let mut card = dialog(560.0)
+            .key_context("Pearl")
+            .h(px(560.0))
+            .max_h(relative(0.9))
+            .gap_0()
+            .p_0()
+            .child(row(12.0).items_start().flex_none().p(px(16.0)).child(title).child(done.flex_none()))
+            .child(divider())
+            .child(div().id("pearl-story").flex_1().min_h_0().overflow_y_scroll().child(body));
+        if open.pearl.is_live() {
+            let draft = smoothflow_desktop::app_core::draft_start(&open.pearl.id);
+            let write = self.composer(&draft, &[], None, "Anything it should know? Or just: go", window, cx);
+            card = card.child(divider()).child(div().flex_none().p(px(12.0)).child(write));
+        }
+        Some(scrim().items_center().child(card))
     }
 
     pub(crate) fn search_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {

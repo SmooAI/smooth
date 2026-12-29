@@ -35,7 +35,11 @@ gpui_kit::assets::icon_assets!(
         ChevronDown,
         Settings,
         CircleArrowUp,
-        MessageSquare
+        MessageSquare,
+        List,
+        CircleDot,
+        ArrowRight,
+        Orbit
     ]
 );
 

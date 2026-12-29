@@ -20,6 +20,7 @@ pub mod net;
 pub mod own_daemon;
 pub mod pages;
 pub mod paste;
+pub mod pearls;
 pub mod sheet;
 pub mod terminal;
 pub mod theme;

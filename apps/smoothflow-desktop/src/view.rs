@@ -706,6 +706,7 @@ impl Render for Workspace {
             .children(menus)
             .child(main)
             .child(self.listener(cx))
+            .children(self.pearl_view(window, cx))
             .children(self.search_view(window, cx))
             .children(self.rename_view(window, cx))
             .children(self.sheet_view(window, cx))

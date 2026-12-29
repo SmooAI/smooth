@@ -40,6 +40,16 @@ replays.
       page** has its documents and what happened there.
     - Agents are labelled in words, such as "Claude Code, Opus 5.6".
       Only web links from the board are ever opened.
+- **Pearls** (Ctrl+Alt+0) shows every pearl of this computer in 3D, as the Mac
+  app does: You in the middle, each project a sphere of its own pearls, and the
+  links between them. Drag to look, scroll or use WASD to fly, H to go home, and
+  type to find one. **Open** goes to the project or agent that has a pearl, or
+  shows what it is about, where an agent can be started on it. The rules are in
+  `src/pearls/`, without the toolkit: `space.rs` gives everything its place (the
+  same as on the Mac), `controller.rs` moves the camera, `sprite.rs` draws each
+  kind of body once on the CPU, and `scene.rs` says what a frame consists of.
+  GPUI has no 3D, so a frame is pictures, the far ones first, with the lines cut
+  where something nearer hides them. It draws only while something moves.
 - **Light and dark** follow the system, or what Settings says.
 - **Tabs and splits** (spec §5): a tab strip (shown with two or more tabs) and
   a pane tree per tab. Split right/down/left/up, directional focus, zoom,
@@ -140,8 +150,8 @@ What the app keeps between runs (panel, sidebar, whose terminal is whose, the
 The terminal font is the Mac app's JetBrainsMono Nerd Font, built in from
 `apps/smoothflow/Resources/Fonts` (OFL).
 
-Not yet: the Pearls page, and the steer bar, inbox, PR and activity tabs of the
-older Mac design.
+Not yet: pearls in the general Search (the Pearls page has its own), and the
+steer bar, inbox, PR and activity tabs of the older Mac design.
 
 ## Build
 

@@ -18,9 +18,9 @@ use smooth_flow_client::team::Team;
 use smooth_flow_client::{Session, SessionState};
 
 use super::{Connection, Core, Fetch, OpenIn};
-use crate::board_store::{Answer, Ask, Following, Then, START};
+use crate::board_store::{Answer, Ask, Following, StoryKey, Then, START};
 use crate::frames::{self, NewSession};
-use crate::pages::{Page, Saved, SpotKind};
+use crate::pages::{OpenPearl, Page, Saved, SpotKind};
 
 /// Sessions that ended longer ago than this are folded away.
 const ENDED: i64 = 86_400;
@@ -162,7 +162,14 @@ impl Core {
     /// What the board should keep fresh.
     fn following(&self) -> Following {
         Following {
-            stories: self.subject().map(|p| self.store.keys_of(&p)).unwrap_or_default(),
+            stories: self
+                .subject()
+                .map(|p| self.store.keys_of(&p))
+                .unwrap_or_default()
+                .into_iter()
+                .chain(self.pearl.as_ref().map(|o| StoryKey::new(&o.root, &o.pearl.id)))
+                .collect(),
+            graph: self.page == Some(Page::Pearls),
             folder: match &self.page {
                 Some(Page::Folder(root)) => Some(root.clone()),
                 _ => None,
@@ -226,6 +233,9 @@ impl Core {
         if let Some(draft) = out.cleared {
             if draft == START {
                 self.form.clear();
+            }
+            if self.pearl.as_ref().is_some_and(|o| draft_start(&o.pearl.id) == draft) {
+                self.pearl = None;
             }
             self.cleared.push(draft);
         }
@@ -400,6 +410,12 @@ impl Core {
 
     /// The panes a person sees changed: what goes with them follows.
     fn shown_changed(&mut self) {
+        if self.page != Some(Page::Pearls) {
+            // The next visit reads them again.
+            self.pearl = None;
+            self.store.graph = None;
+            self.store.graph_problem = None;
+        }
         self.sync_center();
         self.relist();
         let following = self.following();
@@ -430,9 +446,12 @@ impl Core {
         }
     }
 
-    /// Back from a page to the tab below it.
+    /// Back from a page to the tab below it, or to the overview if nothing is
+    /// open there.
     pub fn leave_page(&mut self) {
-        self.page = None;
+        let tab = self.surfaces.tab();
+        let is_empty = tab.board.is_none() && tab.sessions.is_empty();
+        self.page = (is_empty && self.page != Some(Page::Home)).then_some(Page::Home);
         self.shown_changed();
     }
 
@@ -783,6 +802,35 @@ impl Core {
         self.queue_all(ask);
     }
 
+    /// Show a pearl of the Pearls page: where it is on screen already, or on a
+    /// sheet.
+    pub fn open_pearl(&mut self, id: &str) {
+        if let Some(place) = self.store.place_of_pearl(id) {
+            self.open_place(&place);
+            return;
+        }
+        let Some(graph) = &self.store.graph else { return };
+        let Some(pearl) = graph.pearls.iter().find(|p| p.id == id).cloned() else {
+            return;
+        };
+        let root = graph.root(&pearl.project).unwrap_or_default().to_string();
+        self.store.story_problem = None;
+        self.pearl = Some(OpenPearl { pearl, root });
+        self.shown_changed();
+    }
+
+    /// Put an agent on the pearl whose sheet is open.
+    pub fn start_pearl(&mut self, on: Option<&str>, said: &str) {
+        let Some(o) = &self.pearl else { return };
+        let then = Then {
+            draft: draft_start(&o.pearl.id),
+            reread: vec![StoryKey::new(&o.root, &o.pearl.id)],
+            ..Then::default()
+        };
+        let ask = self.store.start(Instant::now(), &o.root, &o.pearl.id, said, on, then);
+        self.queue_all(ask);
+    }
+
     pub fn resume(&mut self, name: &str) {
         let ask = self.store.resume(Instant::now(), name);
         self.queue_all(ask);
@@ -980,6 +1028,48 @@ mod tests {
     fn shown_sessions(c: &Core) -> Vec<String> {
         let t = c.surfaces.tab();
         t.panes().iter().filter_map(|p| t.sessions.get(p).cloned()).collect()
+    }
+
+    #[test]
+    fn a_pearl_opens_where_it_is_or_on_a_sheet_and_somebody_can_start_on_it() {
+        let (mut c, _rx) = core("");
+        asked(&mut c);
+        c.act(Action::Pearls);
+        assert_eq!(asked(&mut c), ["/api/board/graph"]);
+        let pearl = |id: &str| serde_json::json!({ "id": id, "project": "shop", "title": id, "status": "open", "priority": 2, "kind": "task", "created": "", "updated": "" });
+        let graph = serde_json::json!({ "projects": [{ "name": "shop", "path": "/r/shop" }], "pearls": [pearl("th-2"), pearl("th-9")] });
+        c.store.graph = serde_json::from_value(graph.clone()).expect("graph");
+
+        c.open_pearl("th-9");
+        assert_eq!(c.shown(), Shown::Page(Page::Pearls));
+        let open = c.pearl.clone().expect("the sheet");
+        assert_eq!((open.root.as_str(), open.note().as_str()), ("/r/shop", "shop · th-9 · open"));
+        assert_eq!(asked(&mut c), ["/api/board/card?root=%2Fr%2Fshop&id=th-9"]);
+        c.start_pearl(None, "go");
+        let Some(Fetch::Board(ask)) = c.take_fetches().pop() else {
+            panic!("somebody starts");
+        };
+        assert_eq!(ask.question.path(), "/api/board/start");
+        c.board_answered(ask.answered_with(Ok(Said::Done(crate::board_store::Done::default()))));
+        assert_eq!(c.pearl, None, "done");
+        assert_eq!(c.take_cleared(), ["start:th-9"]);
+
+        c.open_pearl("th-9");
+        c.key(keys::Key {
+            key: "escape",
+            ..keys::Key::default()
+        });
+        assert_eq!((c.pearl.is_none(), c.shown()), (true, Shown::Page(Page::Pearls)));
+
+        c.leave_page();
+        assert_eq!(c.shown(), Shown::Page(Page::Home), "an empty tab is nothing to come back to");
+        c.show_page(Page::Pearls);
+        c.store.graph = serde_json::from_value(graph).expect("graph");
+
+        // Kim works on this one, for Rust's project.
+        c.open_pearl("th-2");
+        assert_eq!(c.shown(), Shown::Team(project()));
+        assert!(c.store.graph.is_none(), "the next visit reads them again");
     }
 
     #[test]

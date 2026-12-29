@@ -124,12 +124,22 @@ impl Workspace {
             .child(line(BODY_STRONG, p.ink, "Overview").flex_1())
             .children((asks > 0).then(|| needs_you_pill(asks)))
             .on_click(Self::on(cx, |ws, _, _| ws.show_page(Page::Home)));
+        let pearls = side_row("side-pearls", self.shown() == Shown::Page(Page::Pearls), false)
+            .child(ui::icon(IconName::Orbit, 13.0, p.muted))
+            .child(line(BODY_STRONG, p.ink, "Pearls").flex_1())
+            .child(text(MICRO, p.faint, self.chord_hint(Action::Pearls)))
+            .on_click(Self::on(cx, |ws, _, cx| ws.act(Action::Pearls, cx)));
         let search = side_row("side-search", false, false)
             .child(ui::icon(IconName::Search, 13.0, p.muted))
             .child(line(BODY_STRONG, p.ink, "Search").flex_1())
             .child(text(MICRO, p.faint, self.chord_hint(Action::CommandPalette)))
             .on_click(Self::on(cx, |ws, _, cx| ws.act(Action::CommandPalette, cx)));
-        column(2.0).child(medium(start).w_full()).child(div().h(px(6.0))).child(home).child(search)
+        column(2.0)
+            .child(medium(start).w_full())
+            .child(div().h(px(6.0)))
+            .child(home)
+            .child(search)
+            .child(pearls)
     }
 
     // ── projects and agents ─────────────────────────────────────────────

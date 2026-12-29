@@ -11,6 +11,7 @@ mod menus;
 mod overlay;
 mod page_view;
 mod panel;
+mod pearls_view;
 mod settings_view;
 mod sidebar;
 mod team_view;

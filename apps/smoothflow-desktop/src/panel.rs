@@ -39,7 +39,7 @@ fn none(s: impl Into<SharedString>) -> Div {
 }
 
 /// "SMOODEV-1: Fix it" is called "Fix it"; its number stands elsewhere.
-fn work_name(title: &str) -> String {
+pub fn work_name(title: &str) -> String {
     title::split_reference(title).1.to_string()
 }
 
@@ -65,9 +65,9 @@ fn block(asks: bool) -> Div {
 }
 
 /// What a story's log is made of: what it is about, and what was said.
-struct Log {
-    about: String,
-    lines: Option<Vec<Line>>,
+pub struct Log {
+    pub about: String,
+    pub lines: Option<Vec<Line>>,
 }
 
 impl Workspace {
@@ -408,7 +408,7 @@ impl Workspace {
 
     /// Write to who is there, or start somebody. `own`: what the project's own
     /// leader runs on.
-    fn composer(&mut self, draft: &str, crew: &[Agent], own: Option<&str>, start: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn composer(&mut self, draft: &str, crew: &[Agent], own: Option<&str>, start: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let to = pages::addressee(crew, self.ui.to.get(draft).map(String::as_str)).cloned();
         let hint = to.as_ref().map_or_else(|| start.to_string(), |a| format!("Message {}", a.name));
         let field = self.area(draft, &hint, (2, 8), window, cx);
@@ -590,7 +590,7 @@ impl Workspace {
 }
 
 /// What was said and what happened, below what it is all about.
-fn story_lines(mut all: Div, log: &Log, skip: usize) -> Div {
+pub fn story_lines(mut all: Div, log: &Log, skip: usize) -> Div {
     let p = t();
     if !log.about.trim().is_empty() && skip == 0 {
         all = all.child(

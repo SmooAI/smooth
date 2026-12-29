@@ -69,6 +69,7 @@ fn all() -> Vec<Menu> {
     ]);
     let mut view = vec![
         Some(A::Overview),
+        Some(A::Pearls),
         Some(A::CommandPalette),
         None,
         Some(A::ViewTerminal),

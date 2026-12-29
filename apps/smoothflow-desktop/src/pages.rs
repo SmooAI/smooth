@@ -15,6 +15,7 @@ use smooth_flow_client::team::{repo_name, suggested_folder, Spot, Start, Team, T
 use smooth_flow_client::{Session, SessionState};
 
 use crate::app_core::unix_of;
+use crate::pearls::space::{Pearl, Status};
 use crate::theme::Appearance;
 
 /// A page that has the center instead of terminals.
@@ -23,7 +24,30 @@ pub enum Page {
     Home,
     New,
     Folder(String),
+    /// Every pearl of this computer, to fly through.
+    Pearls,
     Settings,
+}
+
+/// A pearl of the Pearls page that has no page of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPearl {
+    pub pearl: Pearl,
+    /// Where its project is; empty when nobody knows.
+    pub root: String,
+}
+
+impl OpenPearl {
+    /// "shop · th-1 · in progress"
+    #[must_use]
+    pub fn note(&self) -> String {
+        let state = match self.pearl.status {
+            Status::Open => "open",
+            Status::InProgress => "in progress",
+            Status::Closed => "finished",
+        };
+        format!("{} · {} · {state}", self.pearl.project, self.pearl.id)
+    }
 }
 
 // ── the panel's tabs ────────────────────────────────────────────────────

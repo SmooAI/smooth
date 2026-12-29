@@ -37,7 +37,7 @@ use crate::http::{self, Inferred, RepoList};
 use crate::keys;
 use crate::layout::{self, CellMetrics};
 use crate::net::{Event, Outbox};
-use crate::pages::{Page, Saved, StartForm};
+use crate::pages::{OpenPearl, Page, Saved, StartForm};
 use crate::sheet::{Effect, Sheet};
 use crate::terminal::TerminalModel;
 use crate::theme;
@@ -330,6 +330,8 @@ pub struct Core {
     /// Projects and agents.
     pub store: BoardStore,
     pub form: StartForm,
+    /// The pearl whose sheet is open.
+    pub pearl: Option<OpenPearl>,
     pub search: Option<Search>,
     /// What the next run starts with; change it with [`Core::save`].
     pub saved: Saved,
@@ -385,6 +387,7 @@ impl Core {
             page: None,
             store: BoardStore::default(),
             form: StartForm::default(),
+            pearl: None,
             search: None,
             saved: Saved::default(),
             is_unsaved: false,
@@ -791,6 +794,12 @@ impl Core {
             let effects = sheet.key(key.key, key.shift);
             return self.run_effects(effects);
         }
+        if self.pearl.is_some() && self.search.is_none() {
+            if key.key == "escape" {
+                self.pearl = None;
+            }
+            return Vec::new();
+        }
         if self.search.is_some() {
             // Its field has the keyboard; what comes here is left over.
             if key.key == "escape" {
@@ -920,6 +929,7 @@ impl Core {
         match action {
             Action::NewProject => self.show_new(None),
             Action::Overview => self.show_page(Page::Home),
+            Action::Pearls => self.show_page(Page::Pearls),
             Action::CommandPalette => self.toggle_search(),
             Action::TogglePearlRail => self.save(|s| s.panel_visible = !s.panel_visible),
             Action::NewSession => return self.open_sheet(),

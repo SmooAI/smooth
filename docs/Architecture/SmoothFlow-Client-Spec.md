@@ -220,6 +220,7 @@ Windows Terminal. The fleet-action family (`⌘⌥` on the Mac) is **Ctrl+Alt**.
 | Focus Pane ←→↑↓                   | ⌘⌥ arrows             | Ctrl+Alt arrows                                               |
 | Zoom Pane / Equalize              | ⌘⇧↩ / ⌘⌥=             | Ctrl+Shift+Enter / Ctrl+Alt+=                                 |
 | Projects Overview                 | ⌘0                    | Alt+0                                                         |
+| Pearls                            | ⌘⌥0                   | Ctrl+Alt+0                                                    |
 | Inbox                             | ⌘I                    | Ctrl+Shift+I                                                  |
 | Terminal / Diff / PR / Activity   | ⌘⌥1–4                 | Ctrl+Alt+1–4                                                  |
 | Toggle Sidebar / Pearl Rail       | ⌃⌘S / ⌃⌘P             | Ctrl+Shift+Alt+S / Ctrl+Shift+Alt+P                           |
@@ -424,9 +425,9 @@ control.
   title without its leading pearl ids and issue keys comes before the pearl id,
   which clients show beside the name as a detail. `title.json` changes the case
   "the pearl wins" to "the work, not the pearl" and gains eight.
-- 2026-12-29: §9 gains Projects Overview and Start Something New on every
-  platform (SMOODEV-4337): Alt+0 and Ctrl+Shift+Alt+N on Linux and Windows. On
-  the Mac New Session has no chord any more, as in its app. `keymap.json`
+- 2026-12-29: §9 gains Projects Overview, Pearls and Start Something New on
+  every platform (SMOODEV-4337): Alt+0, Ctrl+Alt+0 and Ctrl+Shift+Alt+N on Linux
+  and Windows. On the Mac New Session has no chord any more, as in its app. `keymap.json`
   changes accordingly.
 
 ## 14. Diff

@@ -103,6 +103,7 @@ actions! {
     ZoomPane => "zoomPane", "Zoom Pane";
     EqualizePanes => "equalizePanes", "Equalize Panes";
     Overview => "overview", "Projects Overview";
+    Pearls => "pearls", "Pearls";
     Inbox => "inbox", "Inbox";
     ViewTerminal => "viewTerminal", "Terminal";
     ViewDiff => "viewDiff", "Diff";
@@ -165,6 +166,7 @@ impl Action {
             Self::ZoomPane => ("cmd+shift+enter", "ctrl+shift+enter"),
             Self::EqualizePanes => ("cmd+opt+=", "ctrl+alt+="),
             Self::Overview => ("cmd+0", "alt+0"),
+            Self::Pearls => ("cmd+opt+0", "ctrl+alt+0"),
             Self::Inbox => ("cmd+i", "ctrl+shift+i"),
             Self::ViewTerminal => ("cmd+opt+1", "ctrl+alt+1"),
             Self::ViewDiff => ("cmd+opt+2", "ctrl+alt+2"),
@@ -564,6 +566,7 @@ mod tests {
         assert_eq!(k.action_for(&ch("ctrl+alt+y")), Some(Action::Allow));
         assert_eq!(k.chord(Action::NewProject), Some(ch("ctrl+shift+alt+n")));
         assert_eq!(k.chord(Action::Overview), Some(ch("alt+0")));
+        assert_eq!(k.chord(Action::Pearls), Some(ch("ctrl+alt+0")));
         assert!(k.conflicts().is_empty(), "{:?}", k.conflicts());
         let mac = Keymap::defaults(Platform::Mac);
         assert_eq!(mac.chord(Action::NewProject), Some(ch("ctrl+cmd+n")));
