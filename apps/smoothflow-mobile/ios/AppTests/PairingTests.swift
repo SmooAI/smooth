@@ -161,6 +161,30 @@ final class PairingTests: XCTestCase {
         await store.removeAll()
     }
 
+    /// Its screen goes too, so that a Mac that was set up again can be allowed anew.
+    func testForgettingAMacForgetsItsScreenAndWhatWasSaidAboutIt() async throws {
+        let screens = MemoryPairingBacking()
+        let known = MacScreen.Known(mac: Data([1]), blob: Data([2]), key: Data([3]))
+        await screens.write(String(decoding: try JSONEncoder().encode(["daemon-a": known, "daemon-b": known]), as: UTF8.self))
+        let client = FlowClient(env: fresh("pairing-screen-tests"), pairingStore: PairingStore(backing: MemoryPairingBacking()), screens: screens)
+        client.pairingMessage = "Paired with studio."
+        client.unpair("daemon-a")
+        XCTAssertNil(client.pairingMessage)
+        for _ in 0 ..< 100 where await screens.read()?.contains("daemon-a") == true { try await Task.sleep(for: .milliseconds(20)) }
+        let left = try JSONDecoder().decode([String: MacScreen.Known].self, from: Data(await screens.read()!.utf8))
+        XCTAssertEqual(left, ["daemon-b": known])
+    }
+
+    func testTheNameInALinkIsShownShortAndClean() throws {
+        func name(_ l: String) throws -> String {
+            try PairingLink.parse("smoothflow://pair?v=1&p=x&d=daemon-1&k=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&c=EDJUdpi63P4BI0VniavN7w&l=\(l)").shownName
+        }
+        XCTAssertEqual(try name("studio"), "studio")
+        XCTAssertEqual(try name(""), "a Mac")
+        XCTAssertEqual(try name("a%E2%80%AEb%0Ac"), "abc")
+        XCTAssertEqual(try name(String(repeating: "x", count: 99)).count, 40)
+    }
+
     func testATailnetMacIsDialledAtItsPhoneSocket() {
         let mac = TailnetMac(device: "daemon-a", address: URL(string: "https://studio.example.ts.net:8443")!)
         XCTAssertEqual(mac.socket?.absoluteString, "wss://studio.example.ts.net:8443/api/flow/phone")

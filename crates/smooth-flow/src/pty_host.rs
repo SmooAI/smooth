@@ -250,20 +250,14 @@ impl Entry {
 
 /// Delete a dead host's record and socket, but only while the record on disk
 /// is still that host's: a relaunch may already have a new host under the
-/// same id. A socket is only removed when it is a socket named `<id>.sock`.
+/// same id.
 fn remove_files(dir: &Path, rec: &HostRecord) {
-    use std::os::unix::fs::FileTypeExt as _;
     let path = record::record_path(dir, &rec.id);
     let still_ours = record::read_record(&path).is_ok_and(|r| r.pid == rec.pid && r.pid_start == rec.pid_start);
     if !still_ours {
         return;
     }
-    let sock_name = format!("{}.sock", rec.id);
-    if rec.socket.file_name().is_some_and(|n| n.to_string_lossy() == sock_name)
-        && std::fs::symlink_metadata(&rec.socket).is_ok_and(|m| m.file_type().is_socket())
-    {
-        let _ = std::fs::remove_file(&rec.socket);
-    }
+    crate::session_host::sys::remove_endpoint(rec);
     let _ = std::fs::remove_file(path);
 }
 
@@ -470,7 +464,14 @@ impl PtyHost {
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
             .filter(|(k, _)| !DROPPED_ENV.contains(&k.as_str()))
             .collect();
-        env.extend(extra.iter().cloned());
+        for (k, v) in extra {
+            // Windows doesn't tell `Path` from `PATH`; two of them would leave
+            // it to chance which one counts.
+            if cfg!(windows) {
+                env.retain(|have, _| !have.eq_ignore_ascii_case(k));
+            }
+            env.insert(k.clone(), v.clone());
+        }
         env
     }
 

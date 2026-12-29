@@ -201,9 +201,14 @@
       "expected": {
         "bindings": [
           {
-            "action": "newSession",
+            "action": "newProject",
             "wire": "ctrl+cmd+n",
             "display": "⌃⌘N"
+          },
+          {
+            "action": "newSession",
+            "wire": null,
+            "display": null
           },
           {
             "action": "newShell",
@@ -371,6 +376,16 @@
             "display": "⌥⌘="
           },
           {
+            "action": "overview",
+            "wire": "cmd+0",
+            "display": "⌘0"
+          },
+          {
+            "action": "pearls",
+            "wire": "opt+cmd+0",
+            "display": "⌥⌘0"
+          },
+          {
             "action": "inbox",
             "wire": "cmd+i",
             "display": "⌘I"
@@ -442,6 +457,11 @@
       },
       "expected": {
         "bindings": [
+          {
+            "action": "newProject",
+            "wire": "ctrl+opt+shift+n",
+            "display": "Ctrl+Shift+Alt+N"
+          },
           {
             "action": "newSession",
             "wire": "ctrl+shift+n",
@@ -611,6 +631,16 @@
             "action": "equalizePanes",
             "wire": "ctrl+opt+=",
             "display": "Ctrl+Alt+="
+          },
+          {
+            "action": "overview",
+            "wire": "opt+0",
+            "display": "Alt+0"
+          },
+          {
+            "action": "pearls",
+            "wire": "ctrl+opt+0",
+            "display": "Ctrl+Alt+0"
           },
           {
             "action": "inbox",

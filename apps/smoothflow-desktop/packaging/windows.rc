@@ -1,0 +1,27 @@
+#include <winver.h>
+
+// GPUI takes the window's icon from resource 1.
+1 ICON "icon.ico"
+
+1 VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Smoo AI"
+            VALUE "FileDescription", "SmoothFlow"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "OriginalFilename", "smoothflow.exe"
+            VALUE "ProductName", "SmoothFlow"
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

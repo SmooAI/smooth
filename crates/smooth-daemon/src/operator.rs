@@ -1711,7 +1711,39 @@ fn persist_daemon_addr_to(dir: &std::path::Path, addr: &str) -> std::io::Result<
 /// stops its daemon with TERM; waiting on Ctrl-C alone let TERM's default
 /// action kill the process before it released `flow.addr`, leaving a dead
 /// address that every client then tried first (th-5069eb).
+///
+/// With [`STOP_WITH_STDIN`] set also when stdin ends: whoever started the
+/// daemon holds the other end, so it goes when they do, even when they crash,
+/// and on Windows, which has no TERM.
 async fn shutdown_signal() {
+    if std::env::var_os(STOP_WITH_STDIN).is_some_and(|v| v == "1") {
+        tokio::select! {
+            () = end_of(std::io::stdin()) => tracing::info!("whoever started this daemon is gone"),
+            () = told_to_stop() => {}
+        }
+    } else {
+        told_to_stop().await;
+    }
+}
+
+/// `1`: the daemon stops when its stdin ends.
+const STOP_WITH_STDIN: &str = "SMOOTH_STOP_WITH_STDIN";
+
+/// Resolves when `input` ends. Reads on a thread of its own: tokio's stdin
+/// would keep the runtime from ending until a last read came back.
+async fn end_of(mut input: impl std::io::Read + Send + 'static) {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let reader = std::thread::Builder::new().name("stdin-end".into()).spawn(move || {
+        let _ = std::io::copy(&mut input, &mut std::io::sink());
+        let _ = tx.send(());
+    });
+    if reader.is_err() {
+        std::future::pending::<()>().await;
+    }
+    rx.await.ok();
+}
+
+async fn told_to_stop() {
     #[cfg(unix)]
     {
         match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
@@ -1743,6 +1775,17 @@ mod sidekick_tests;
 mod tests {
 
     /// th-96fcb7: a GUI-launched daemon's cwd is `/`; that is never a workspace.
+    #[tokio::test]
+    async fn the_end_of_stdin_is_noticed_and_what_comes_before_it_is_not() {
+        let (read, mut write) = std::io::pipe().unwrap();
+        let mut ended = Box::pin(super::end_of(read));
+        std::io::Write::write_all(&mut write, b"not the end").unwrap();
+        let early = tokio::time::timeout(std::time::Duration::from_millis(100), &mut ended).await;
+        assert!(early.is_err());
+        drop(write);
+        tokio::time::timeout(std::time::Duration::from_secs(10), ended).await.unwrap();
+    }
+
     #[test]
     fn the_filesystem_root_is_not_a_workspace() {
         let home = Some(PathBuf::from("/Users/me"));

@@ -150,7 +150,7 @@ Big Smooth.app / th up ──► smooth-daemon ──► smooth_flow::Engine ─
   row's `host` column records where it runs, and a row is always driven by
   the host it was launched on: live tmux sessions finish on tmux after the
   env flips, and a resume relaunches on the row's host. A daemon without the
-  `pty-host` feature (or on Windows, th-2b32a6) has no pty host: it says so
+  `pty-host` feature has no pty host: it says so
   at boot, launches on tmux, and leaves `pty` rows alone (one warning each).
 - **Ownership is unchanged.** `PtyHost` reports the tmux host's socket name
   as its `default_socket`, and writes it as each host record's `owner`, so
@@ -1318,8 +1318,9 @@ that some LIVE flow engine is reachable. The claim rule (`flow_addr`):
   practice: a long-running Big Smooth holding the file sent hooks, `th flow`,
   the MCP flow tools and SmoothFlow Desktop to an engine that had never heard
   of the app's sessions;
-- released on shutdown (Ctrl-C or SIGTERM, which is how the app stops its
-  daemon), and only when it is still ours.
+- released on shutdown (Ctrl-C, SIGTERM, which is how the Mac app stops its
+  daemon, or with `SMOOTH_STOP_WITH_STDIN=1` the end of stdin, which is how
+  SmoothFlow Desktop does), and only when it is still ours.
 
 Discovery chain, in `th flow hook` and the OpenCode plugin alike:
 `$SMOOTH_FLOW_ADDR` → `~/.smooth/flow.addr` → `~/.smooth/daemon.addr`. Nothing

@@ -882,19 +882,7 @@ fn which_unfiltered(manifest: &Manifest, path: &std::ffi::OsStr) -> Option<PathB
         .binary
         .names
         .iter()
-        .find_map(|n| std::env::split_paths(path).map(|d| d.join(n)).find(|p| is_executable(p)))
-}
-
-fn is_executable(p: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        p.is_file() && std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        p.is_file()
-    }
+        .find_map(|n| std::env::split_paths(path).find_map(|d| crate::programs::at(&d.join(n))))
 }
 
 fn is_shim(manifest: &Manifest, p: &Path) -> bool {
@@ -961,9 +949,9 @@ fn app_env_check(manifest: &Manifest, m: &Machine, shell_bin: &Path, app_path: &
     };
     if let Some((interp, via_path)) = interpreter(&app_bin) {
         let found = if via_path {
-            std::env::split_paths(app_path).map(|d| d.join(&interp)).any(|p| is_executable(&p))
+            std::env::split_paths(app_path).any(|d| crate::programs::at(&d.join(&interp)).is_some())
         } else {
-            is_executable(Path::new(&interp))
+            crate::programs::at(Path::new(&interp)).is_some()
         };
         if !found {
             let fix = if via_path {

@@ -19,6 +19,13 @@ impl Endpoint {
         let q = self.token.as_deref().map(|t| format!("?token={}", urlencoding::encode(t))).unwrap_or_default();
         format!("ws://{}/api/flow/ws{q}", self.addr)
     }
+
+    /// Whether the daemon runs on this computer (WSL answers on localhost too).
+    #[must_use]
+    pub fn is_this_computer(&self) -> bool {
+        let host = self.addr.rsplit_once(':').map_or(self.addr.as_str(), |(h, _)| h).trim_matches(['[', ']']);
+        host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    }
 }
 
 fn first_nonblank(values: impl IntoIterator<Item = Option<String>>) -> Option<String> {
@@ -67,6 +74,19 @@ pub fn discover_in(smooth_dir: &Path, env: impl Fn(&str) -> Option<String>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_loopback_is_this_computer() {
+        let is = |addr: &str| {
+            Endpoint {
+                addr: addr.into(),
+                token: None,
+            }
+            .is_this_computer()
+        };
+        assert!(is("127.0.0.1:4400") && is("localhost:1") && is("[::1]:1"));
+        assert!(!is("192.168.1.2:4400") && !is("marvin:1") && !is("127.0.0.1.evil.example:1"));
+    }
 
     fn s(v: &str) -> Option<String> {
         Some(v.to_string())

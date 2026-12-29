@@ -2,8 +2,8 @@
 //!
 //! The record is everything a daemon needs to adopt a host it did not start:
 //! where the socket is, the token, whose host it is, and how the child ended
-//! if it has. It is written temp file + rename at mode 0600, so a reader
-//! never sees half a record and nobody else can read the token.
+//! if it has. It is written temp file + rename, readable by this user only, so
+//! a reader never sees half a record and nobody else can read the token.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -16,10 +16,6 @@ use super::protocol::ExitInfo;
 /// `$SMOOTH_FLOW_HOSTS_DIR` overrides [`hosts_dir`] (tests point it at a temp
 /// dir).
 pub const HOSTS_DIR_ENV: &str = "SMOOTH_FLOW_HOSTS_DIR";
-
-/// A Unix socket path longer than this is moved under `$TMPDIR` (macOS's
-/// `sun_path` holds 104 bytes with its NUL, Linux's 108).
-pub const MAX_SOCKET_PATH: usize = 100;
 
 /// `~/.smooth/flow-hosts`, or `$SMOOTH_FLOW_HOSTS_DIR`.
 #[must_use]
@@ -79,7 +75,7 @@ pub struct HostRecord {
     /// in `sessions.pid_start`.
     pub pid_start: Option<i64>,
     pub child_pid: u32,
-    /// Read this; never derive it (it may be under `$TMPDIR`).
+    /// The socket, or on Windows the pipe. Read this; never derive it.
     pub socket: PathBuf,
     pub token: String,
     /// The creating daemon's ownership identity (th-4f7866).
@@ -109,7 +105,7 @@ pub fn read_record(path: &Path) -> Result<HostRecord> {
     serde_json::from_slice(&raw).with_context(|| format!("parse {}", path.display()))
 }
 
-/// Write `rec` to `<dir>/<id>.json` atomically, mode 0600.
+/// Write `rec` to `<dir>/<id>.json` atomically.
 ///
 /// # Errors
 /// When the temp file can't be written or renamed.
@@ -117,8 +113,9 @@ pub fn write_record(dir: &Path, rec: &HostRecord) -> Result<()> {
     if !valid_id(&rec.id) {
         bail!("invalid session id {:?}", rec.id);
     }
-    // NamedTempFile is created 0600 on Unix, so the token is never readable
-    // by anyone else, not even between write and rename.
+    // NamedTempFile is created 0600 on Unix, and on Windows it takes over the
+    // access of `dir`, so the token is never readable by anyone else, not
+    // even between write and rename.
     let mut tmp = tempfile::Builder::new()
         .prefix(&format!(".{}.", rec.id))
         .suffix(".tmp")
@@ -131,72 +128,12 @@ pub fn write_record(dir: &Path, rec: &HostRecord) -> Result<()> {
     Ok(())
 }
 
-/// Create `dir` (and parents) with mode 0700 if missing.
-///
-/// Then refuse it unless it is a real directory owned by this user and closed to group and
-/// world. Nothing is chmodded behind the user's back: a too-open existing
-/// directory is an error, not a fix-up.
+/// Make sure `dir` is there, and that nobody but this user can look into it.
 ///
 /// # Errors
-/// When the directory can't be made, or fails the checks.
-#[cfg(unix)]
+/// When the directory can't be made, or is open to somebody else.
 pub fn ensure_private_dir(dir: &Path) -> Result<()> {
-    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
-    if !dir.is_absolute() {
-        bail!("host dir {} is not absolute", dir.display());
-    }
-    if let Err(e) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir) {
-        if !dir.is_dir() {
-            return Err(e).with_context(|| format!("create {}", dir.display()));
-        }
-    }
-    let meta = std::fs::symlink_metadata(dir).with_context(|| format!("stat {}", dir.display()))?;
-    if !meta.file_type().is_dir() {
-        bail!("{} is not a directory (a symlink is refused)", dir.display());
-    }
-    let me = nix::unistd::geteuid().as_raw();
-    if meta.uid() != me {
-        bail!("{} is owned by uid {}, not this user ({me})", dir.display(), meta.uid());
-    }
-    if meta.mode() & 0o077 != 0 {
-        bail!(
-            "{} has mode {:o}; it must not be group- or world-accessible (0700)",
-            dir.display(),
-            meta.mode() & 0o777
-        );
-    }
-    Ok(())
-}
-
-/// Windows: the owner-only DACL is part of the named-pipe work (th-2b32a6).
-///
-/// # Errors
-/// When the directory can't be made.
-#[cfg(not(unix))]
-pub fn ensure_private_dir(dir: &Path) -> Result<()> {
-    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))
-}
-
-/// Where the host binds its socket: `<dir>/<id>.sock`, or
-/// `$TMPDIR/smooth-flow-<uid>/<id>.sock` when that is too long for a Unix
-/// socket. The fallback directory gets the same 0700 checks.
-///
-/// # Errors
-/// When the fallback directory fails [`ensure_private_dir`], or even it is
-/// too long.
-#[cfg(unix)]
-pub fn socket_path(dir: &Path, id: &str) -> Result<PathBuf> {
-    let direct = dir.join(format!("{id}.sock"));
-    if direct.as_os_str().len() <= MAX_SOCKET_PATH {
-        return Ok(direct);
-    }
-    let fallback_dir = std::env::temp_dir().join(format!("smooth-flow-{}", nix::unistd::geteuid().as_raw()));
-    ensure_private_dir(&fallback_dir)?;
-    let p = fallback_dir.join(format!("{id}.sock"));
-    if p.as_os_str().len() > MAX_SOCKET_PATH {
-        bail!("socket path {} is too long for a Unix socket", p.display());
-    }
-    Ok(p)
+    super::sys::private_dir(dir)
 }
 
 #[cfg(test)]
@@ -279,46 +216,5 @@ mod tests {
         if std::env::var_os(HOSTS_DIR_ENV).is_none() {
             assert!(d.ends_with(".smooth/flow-hosts"), "{}", d.display());
         }
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn private_dir_is_made_0700_and_open_dirs_are_refused() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let tmp = tempfile::tempdir().unwrap();
-        let d = tmp.path().join("a").join("flow-hosts");
-        ensure_private_dir(&d).unwrap();
-        assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
-        ensure_private_dir(&d).unwrap();
-
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let e = ensure_private_dir(&d).unwrap_err().to_string();
-        assert!(e.contains("group- or world-accessible"), "{e}");
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o710)).unwrap();
-        assert!(ensure_private_dir(&d).is_err(), "group execute is access too");
-
-        // A symlink to a private dir is refused: it could be swapped.
-        let real = tmp.path().join("real");
-        ensure_private_dir(&real).unwrap();
-        let link = tmp.path().join("link");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(ensure_private_dir(&link).is_err());
-
-        assert!(ensure_private_dir(Path::new("relative/dir")).is_err());
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn long_socket_paths_fall_back_to_tmpdir() {
-        let tmp = tempfile::tempdir().unwrap();
-        let short = socket_path(tmp.path(), "fs-00000001").unwrap();
-        if tmp.path().as_os_str().len() + 17 <= MAX_SOCKET_PATH {
-            assert_eq!(short, tmp.path().join("fs-00000001.sock"));
-        }
-        let deep = tmp.path().join("x".repeat(120));
-        let p = socket_path(&deep, "fs-00000001").unwrap();
-        assert!(p.as_os_str().len() <= MAX_SOCKET_PATH, "{}", p.display());
-        assert!(p.starts_with(std::env::temp_dir()), "{}", p.display());
-        assert!(p.ends_with("fs-00000001.sock"));
     }
 }

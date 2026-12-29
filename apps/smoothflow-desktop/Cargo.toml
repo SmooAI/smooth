@@ -19,6 +19,10 @@ description = "SmoothFlow for Linux and Windows: the agent fleet console with GP
 name = "smoothflow"
 path = "src/main.rs"
 
+[features]
+# Development only: lets a file click, type and take pictures (src/drive.rs).
+drive = ["gpui-kit/test-support"]
+
 [dependencies]
 # GPUI + GPUI Component through the one facade crate that pins a matching set.
 gpui-kit = "0.6.6"
@@ -32,12 +36,27 @@ futures = "0.3"
 url = "2"
 dirs-next = "2"
 urlencoding = "2"
+# A pasted picture that agents can't read becomes a PNG.
+image = { version = "0.25", default-features = false, features = ["png", "tiff", "bmp", "ico", "pnm"] }
+# Updates (src/updates.rs): fetched over TLS, taken only with our signature.
+ed25519-dalek = "2"
+sha2 = "0.10"
+semver = { version = "1", features = ["serde"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+getrandom = "0.3"
+
+[target.'cfg(unix)'.dependencies]
+# An update is a tarball there; Windows has an installer.
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 
 # Terminal state comes from libghostty-vt (th-872ea8): build.rs links the
 # static library ../../scripts/ghostty-vt/build-ghostty-vt.sh builds and compiles the C bridge
 # (csrc/smoothflow_vt.c) that src/ghostty.rs wraps.
 [build-dependencies]
 cc = "1"
+# The Windows program's icon and version.
+embed-resource = "3"
 
 [dev-dependencies]
 # tests/e2e.rs: the scratch HOME a real smooth-daemon runs in.

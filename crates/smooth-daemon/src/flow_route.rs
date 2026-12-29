@@ -118,7 +118,11 @@ pub fn install(workspace: std::path::PathBuf, token: String, daemon_url: Option<
     // there is none, which otherwise only surfaces at the first launch.
     match smooth_flow::tmux::tmux_path() {
         Ok(p) => tracing::info!(tmux = %p.display(), "flow: tmux resolved"),
-        Err(e) => tracing::warn!(error = %e, "flow: no tmux; every SmoothFlow session will fail to launch"),
+        Err(e) if engine.new_session_host() == smooth_flow::HostKind::Tmux => {
+            tracing::warn!(error = %e, "flow: no tmux; every SmoothFlow session will fail to launch");
+        }
+        // Only sessions an older daemon started there need it.
+        Err(e) => tracing::debug!(error = %e, "flow: no tmux"),
     }
     // SMOODEV-4127: keep a shell at a prompt for the next ⌘N.
     if smooth_flow::prewarm::enabled(std::env::var(smooth_flow::prewarm::ENV).ok().as_deref()) {
@@ -136,7 +140,7 @@ pub fn install(workspace: std::path::PathBuf, token: String, daemon_url: Option<
 /// owned by `owner` (the tmux host's identity, so a row is supervised by the
 /// same daemon whichever host it runs on). It adopts the hosts a previous
 /// daemon left running when the engine opens.
-#[cfg(all(unix, feature = "pty-host"))]
+#[cfg(feature = "pty-host")]
 #[must_use]
 pub fn pty_host(owner: &str) -> Option<Arc<dyn smooth_flow::SessionHost>> {
     match std::env::current_exe() {
@@ -148,9 +152,8 @@ pub fn pty_host(owner: &str) -> Option<Arc<dyn smooth_flow::SessionHost>> {
     }
 }
 
-/// This build has no PTY session host (the `pty-host` feature is off, or
-/// Windows: th-2b32a6).
-#[cfg(not(all(unix, feature = "pty-host")))]
+/// This build has no PTY session host (the `pty-host` feature is off).
+#[cfg(not(feature = "pty-host"))]
 #[must_use]
 pub fn pty_host(_owner: &str) -> Option<Arc<dyn smooth_flow::SessionHost>> {
     None

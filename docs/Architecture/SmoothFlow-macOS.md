@@ -175,6 +175,8 @@ nobody does, a card tells what it is about and can start an agent.
   the same pearls always get the same places. `SpaceRenderer` (Metal) draws only when
   something moves. `SpaceView` has the controls, for Mac and iPhone.
 - The far view is computed from the window's shape, so every project is in sight.
+- The Windows and Linux app has its own port of these rules in
+  `apps/smoothflow-desktop/src/pearls/`; a pearl has the same place in both.
 
 ## Browser pane (SMOODEV-4270)
 

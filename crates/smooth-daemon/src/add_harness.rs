@@ -37,6 +37,7 @@ use serde_json::{json, Value};
 use smooth_flow::harness::{Manifest, StateSource, BUILTIN, CMUX_SHIM_DIR};
 use smooth_flow::harness_draft::{self, Candidate, HelpFacts, Skeleton};
 use smooth_flow::harness_validate::{self, Budget, EngineDriver, Verdict};
+use smooth_flow::programs;
 use smooth_operator::{LlmClient, LlmConfig, Message, Tool, ToolSchema};
 
 /// Help output kept for the brief (chars).
@@ -101,18 +102,6 @@ pub fn parse_request(args: &Value) -> Result<Request> {
 
 // ── probing ──────────────────────────────────────────────────────────────────
 
-fn is_executable(p: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        p.is_file() && std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        p.is_file()
-    }
-}
-
 /// The dirs the real installs live in, tried before `PATH` (`$HOME`-relative).
 const PREFER_DIRS: &[&str] = &[".local/bin", ".cargo/bin", ".npm-global/bin", ".opencode/bin", "bin"];
 
@@ -121,21 +110,20 @@ const PREFER_DIRS: &[&str] = &[".local/bin", ".cargo/bin", ".npm-global/bin", ".
 #[must_use]
 pub fn which_bin(names: &[String], home: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
     for n in names {
-        if n.contains('/') {
-            let p = PathBuf::from(n);
-            if is_executable(&p) {
+        if programs::is_path(n) {
+            if let Some(p) = programs::at(Path::new(n)) {
                 return Some(p);
             }
         }
     }
-    for n in names.iter().filter(|n| !n.contains('/')) {
-        if let Some(p) = PREFER_DIRS.iter().map(|d| home.join(d).join(n)).find(|p| is_executable(p)) {
+    for n in names.iter().filter(|n| !programs::is_path(n)) {
+        if let Some(p) = PREFER_DIRS.iter().find_map(|d| programs::at(&home.join(d).join(n))) {
             return Some(p);
         }
     }
     let skip = |dir: &Path| dir.components().any(|c| c.as_os_str() == CMUX_SHIM_DIR);
-    for n in names.iter().filter(|n| !n.contains('/')) {
-        if let Some(p) = std::env::split_paths(path).filter(|d| !skip(d)).map(|d| d.join(n)).find(|p| is_executable(p)) {
+    for n in names.iter().filter(|n| !programs::is_path(n)) {
+        if let Some(p) = std::env::split_paths(path).filter(|d| !skip(d)).find_map(|d| programs::at(&d.join(n))) {
             return Some(p);
         }
     }
@@ -666,7 +654,7 @@ pub async fn run(req: &Request, home: &Path, path: &std::ffi::OsStr, cwd: &Path,
     let binary_names: Vec<String> = {
         let mut v = vec![bin_name.clone()];
         for n in &names {
-            if !n.contains('/') && !v.contains(n) {
+            if !programs::is_path(n) && !v.contains(n) {
                 v.push(n.clone());
             }
         }
