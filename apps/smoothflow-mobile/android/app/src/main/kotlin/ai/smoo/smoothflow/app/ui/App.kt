@@ -26,6 +26,9 @@ sealed interface HomeRoute {
     /** A pearl that the board may not list. */
     @Serializable data class OfPearl(val root: String, val id: String, val title: String, val isFinished: Boolean) : HomeRoute
     @Serializable data object Search : HomeRoute
+
+    /** Every pearl in 3D. */
+    @Serializable data object Pearls : HomeRoute
 }
 
 /** The pages opened over Home, the last one on top. */
@@ -105,6 +108,9 @@ fun App(graph: FlowGraph) {
     WhileSeen(isConnected, approvals.mac?.blob) { if (isConnected) approvals.follow() }
     LaunchedEffect(showConnect, showSetup) { if (!showConnect && !showSetup) graph.finder.stop() }
 
+    val hasPearls = HomeRoute.Pearls in pages.stack
+    LaunchedEffect(hasPearls) { if (!hasPearls) graph.space = null }
+
     val held = rememberSaveableStateHolder()
     Surface(Modifier.fillMaxSize(), color = Flow.ground) {
         if (!ready) return@Surface
@@ -131,6 +137,7 @@ fun App(graph: FlowGraph) {
                         is HomeRoute.OfProject -> ProjectScreen(graph, top.root, top.id, null, pages::open, pages::back)
                         is HomeRoute.OfAgent -> AgentScreen(graph, top.name, top.terminal, pages::open, pages::back)
                         is HomeRoute.OfPearl -> ProjectScreen(graph, top.root, top.id, top, pages::open, pages::back)
+                        HomeRoute.Pearls -> PearlsScreen(graph, pages::open, pages::back)
                         HomeRoute.Search -> SearchScreen(graph, pages::open, pages::back)
                     }
                 }

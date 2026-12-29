@@ -18,6 +18,7 @@ import ai.smoo.smoothflow.app.store.FlowSettings
 import ai.smoo.smoothflow.app.store.FlowSettingsRepository
 import ai.smoo.smoothflow.app.store.PairingRepository
 import ai.smoo.smoothflow.app.store.SecureStore
+import ai.smoo.smoothflow.app.ui.PearlSpace
 import ai.smoo.smoothflow.app.ui.ShownFile
 import android.app.Application
 import android.os.Build
@@ -75,6 +76,10 @@ class FlowGraph(app: Application) {
         val answer = client.reached { client.askBoard("screen", JsonObject(emptyMap())) }
         client.screenAddress((answer as? JsonObject)?.str("ticket") ?: throw GuardProblem("Update SmoothFlow here and on the Mac."))
     }
+
+    /** The pearls in 3D, for as long as their page is open or beneath another one. */
+    var space by mutableStateOf<PearlSpace?>(null)
+    var hasSeenPearls = false
 
     private val attached = File(app.cacheDir, "attached")
     val board: BoardStore = BoardStore({ ask -> PhoneFiles(doing, attached, ask = ask) }, client::askBoard)

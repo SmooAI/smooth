@@ -125,6 +125,14 @@ abstract class MockTest {
 
     protected fun back() = InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
 
+    /** Back puts the keyboard away, but without one it would close the sheet. */
+    protected fun hideKeyboard() {
+        if (isKeyboardUp()) back()
+        until("no keyboard") { !isKeyboardUp() }
+    }
+
+    protected fun isKeyboardUp() = shell("dumpsys input_method").contains("mInputShown=true")
+
     protected fun shell(cmd: String): String =
         ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(cmd)).bufferedReader().use { it.readText() }
 

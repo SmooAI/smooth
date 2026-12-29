@@ -6,6 +6,7 @@ import ai.smoo.smoothflow.app.guard.PhoneApproval
 import ai.smoo.smoothflow.app.ui.App
 import ai.smoo.smoothflow.app.ui.FlowTheme
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -26,6 +27,12 @@ class MainActivity : ComponentActivity() {
         // following it again would send a one-time pairing code a second time.
         if (savedInstanceState == null) route(intent)
         setContent { FlowTheme { App(graph) } }
+    }
+
+    /** The app draws itself anew for dark mode or larger text; the bars' own icons have to be told. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -10,6 +10,7 @@ import ai.smoo.smoothflow.app.flow.FlowListSection
 import ai.smoo.smoothflow.app.flow.FlowSession
 import ai.smoo.smoothflow.app.flow.FlowState
 import ai.smoo.smoothflow.app.flow.FlowStoreState
+import ai.smoo.smoothflow.app.pearls.SpaceSurface
 import ai.smoo.smoothflow.app.store.FlowSettings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -87,7 +89,7 @@ fun SessionsScreen(graph: FlowGraph, onOpen: (HomeRoute) -> Unit, onConnect: () 
             items(asks, key = { "ask:${it.who.name}" }) { BoardAskCard(graph, it, onOpen) }
             items(pinned?.sessions.orEmpty(), key = { "row:${it.id}" }) { SessionRow(it, state, graph.client, projectLabel(it)) { onOpen(HomeRoute.Session(it.id)) } }
             if (showsProjects) {
-                item("projects") { ProjectsHeader(work.size) }
+                item("projects") { ProjectsHeader(work.size) { onOpen(HomeRoute.Pearls) } }
                 boardState.problem?.let { item("problem") { InlineError(it) } }
                 if (work.isEmpty() && boardState.problem == null) {
                     item("none") {
@@ -133,11 +135,13 @@ fun SessionsScreen(graph: FlowGraph, onOpen: (HomeRoute) -> Unit, onConnect: () 
 }
 
 @Composable
-private fun ProjectsHeader(count: Int) {
-    Row(Modifier.padding(top = 4.dp).semantics(mergeDescendants = true) { heading() }, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun ProjectsHeader(count: Int, onPearls: () -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val canDraw = SpaceSurface.isPossible(LocalContext.current)
+    Row(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Projects", style = Type.title, color = Flow.ink)
         if (count > 0) Text("$count", Modifier.clip(CircleShape).background(Flow.surfaceElevated).padding(horizontal = 7.dp, vertical = 2.dp), style = Type.caption, color = Flow.muted)
     }
+    if (canDraw) QuietButton("Pearls", onPearls, Modifier.testTag("home.pearls"))
 }
 
 /** Always in reach: something new, and everything there is. */
