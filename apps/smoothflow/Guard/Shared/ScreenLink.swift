@@ -43,7 +43,7 @@ enum ScreenLink {
 
         /// `known`: the key kept from last time. Any other Mac is refused, not asked about.
         func check(_ commit: Commit, known: Data?) throws {
-            if let known, known != mac { throw Problem("This isn't the Mac you allowed before. If you set it up again, forget its screen first.") }
+            if let known, known != mac { throw Problem("This isn't the Mac you allowed before. If you set it up again, tap Forget next to it in Connect, then pair it again.") }
             guard let key = try? P256.Signing.PublicKey(x963Representation: mac), let s = try? P256.Signing.ECDSASignature(rawRepresentation: signature),
                   key.isValidSignature(s, for: said(commit)) else { throw Problem("The Mac's answer couldn't be trusted.") }
         }

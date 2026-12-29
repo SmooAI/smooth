@@ -311,20 +311,23 @@ final class MacScreen: Identifiable {
     // MARK: what is kept
 
     private func read() async throws -> [String: Known] {
-        do {
-            return try await backing.read().flatMap { try? JSONDecoder().decode([String: Known].self, from: Data($0.utf8)) } ?? [:]
-        } catch { throw FaceError.said(FlowClient.locked) }
+        do { return try await Self.read(backing) } catch { throw FaceError.said(FlowClient.locked) }
     }
 
-    private func write(_ all: [String: Known]) async {
+    private func write(_ all: [String: Known]) async { await Self.write(all, to: backing) }
+
+    private static func read(_ backing: any PairingBacking) async throws -> [String: Known] {
+        try await backing.read().flatMap { try? JSONDecoder().decode([String: Known].self, from: Data($0.utf8)) } ?? [:]
+    }
+
+    private static func write(_ all: [String: Known], to backing: any PairingBacking) async {
         if let d = try? JSONEncoder().encode(all) { await backing.write(String(decoding: d, as: UTF8.self)) }
     }
 
-    /// The Mac is asked about this phone again the next time.
-    func forget() async {
-        guard var all = try? await read() else { return }
-        all[mac] = nil
-        await write(all)
+    /// That Mac is asked about this phone again the next time.
+    static func forget(_ mac: String, in backing: any PairingBacking) async {
+        guard var all = try? await read(backing), all.removeValue(forKey: mac) != nil else { return }
+        await write(all, to: backing)
     }
 
     private static func said(_ e: any Error) -> String {

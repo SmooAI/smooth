@@ -1,5 +1,11 @@
 # SmoothFlow for iPhone
 
+## 0.26.1
+
+- A pairing link opened from a web page, the camera app or another app now asks first, and shows the address it would connect to.
+- Forgetting a Mac also forgets its screen, so a Mac you set up again can be allowed again.
+- "Paired with …" goes away when you forget that Mac.
+
 ## 0.26.0
 
 - Add photos and files to a message with the plus button: from your library, the camera, Files, or a copied picture. In chats, terminals, projects and when starting something new.

@@ -76,6 +76,27 @@ final class SmoothFlowUITests: XCTestCase {
 
     // MARK: - tests
 
+    /// Any page can open a pairing link, so it asks first and sends nothing before the yes.
+    func testALinkFromOutsideAsksBeforeItPairs() throws {
+        _ = waitFor("sessions.list")
+        let link = URL(string: "smoothflow://pair?v=1&p=1a2b3c4d&d=daemon-0123456789ab&k=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&c=EDJUdpi63P4BI0VniavN7w&l=studio&u=https%3A%2F%2Fstudio.ts.net.other.invalid%3A8443")!
+        app.open(link)
+        XCTAssertEqual(waitFor("pair.ask").label, "Connect to studio?")
+        XCTAssertEqual(element("pair.ask.host").label, "studio.ts.net.other.invalid")
+        XCTAssertFalse(element("pair.message").exists)
+        element("pair.ask.no").tap()
+        XCTAssertTrue(element("pair.ask").waitForNonExistence(timeout: 10))
+        // Still with the Mac it had.
+        _ = waitFor("sessions.list")
+        XCTAssertFalse(element("connect.pair").exists)
+
+        app.open(link)
+        waitFor("pair.ask.yes").tap()
+        // Now it dials, and nobody can be there.
+        XCTAssertTrue(waitFor("pair.message", timeout: 40).label.hasPrefix("Couldn't start pairing"))
+        XCTAssertFalse(element("pair.ask").exists)
+    }
+
     /// The code on the Mac, then an agent that wants a login: yes, no and later. The mock
     /// opens what the phone sealed with its own code (mock/board/vault.mjs).
     func testApprovingASignInFromThePhone() throws {

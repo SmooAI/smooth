@@ -14,38 +14,13 @@ struct PairSheet: View {
     @State private var scanning = false
     @State private var cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var handled: PairingLink?
+    /// From outside the app, where any page can open a link: nothing is sent before a yes.
+    @State private var asking: PairingLink?
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: FlowTheme.Space.lg) {
-                scanSection
-                if client.isPairing {
-                    FlowSurfaceCard {
-                        HStack(spacing: FlowTheme.Space.md) {
-                            AuroraSpinner()
-                            Text("Waiting for \(client.pendingPairing?.link.label ?? "your Mac")…")
-                                .font(FlowTheme.TextStyle.callout)
-                                .foregroundStyle(FlowTheme.ink)
-                        }
-                    }
-                }
-                if let msg = client.pairingMessage {
-                    let ok = msg.hasPrefix("Paired")
-                    FlowSurfaceCard {
-                        HStack(alignment: .top, spacing: FlowTheme.Space.sm) {
-                            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                                .foregroundStyle(ok ? FlowTheme.online : FlowTheme.danger)
-                            Text(msg)
-                                .font(FlowTheme.TextStyle.callout)
-                                .foregroundStyle(FlowTheme.ink)
-                                .accessibilityIdentifier("pair.message")
-                        }
-                    }
-                }
-                pasteSection
-                pairedMacsSection
-            }
-            .padding(FlowTheme.Space.lg)
+            if let asking { question(asking) } else { page }
         }
         .background(FlowTheme.ground.ignoresSafeArea())
         .navigationTitle("Pair a Mac")
@@ -53,10 +28,7 @@ struct PairSheet: View {
         .onAppear {
             cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
             if cameraStatus == .authorized { scanning = true }
-            if let incoming, handled != incoming {
-                handled = incoming
-                client.beginPairing(incoming)
-            }
+            if let incoming, handled != incoming { asking = incoming }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -64,6 +36,74 @@ struct PairSheet: View {
                 if cameraStatus == .authorized { scanning = true }
             }
         }
+    }
+
+    private func question(_ link: PairingLink) -> some View {
+        VStack(alignment: .leading, spacing: FlowTheme.Space.lg) {
+            Text("Connect to \(link.shownName)?")
+                .font(FlowTheme.TextStyle.heroTitle)
+                .foregroundStyle(FlowTheme.ink)
+                .accessibilityIdentifier("pair.ask")
+            // The name is whatever the link says. The address is where it really goes.
+            if let host = link.direct?.host() {
+                Text(host)
+                    .font(FlowTheme.monoBody)
+                    .foregroundStyle(FlowTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("pair.ask.host")
+            }
+            Text("A link opened this. Connect only if it came from your own Mac: this phone will work with that Mac from then on.")
+                .font(FlowTheme.TextStyle.callout)
+                .foregroundStyle(FlowTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Connect") {
+                asking = nil
+                handled = link
+                client.beginPairing(link)
+            }
+            .buttonStyle(FlowPrimaryButtonStyle(fullWidth: true))
+            .accessibilityIdentifier("pair.ask.yes")
+            Button("Cancel") {
+                handled = link
+                dismiss()
+            }
+            .buttonStyle(FlowSecondaryButtonStyle(fullWidth: true))
+            .accessibilityIdentifier("pair.ask.no")
+        }
+        .padding(FlowTheme.Space.lg)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: FlowTheme.Space.lg) {
+            scanSection
+            if client.isPairing {
+                FlowSurfaceCard {
+                    HStack(spacing: FlowTheme.Space.md) {
+                        AuroraSpinner()
+                        Text("Waiting for \(client.pendingPairing?.link.label ?? "your Mac")…")
+                            .font(FlowTheme.TextStyle.callout)
+                            .foregroundStyle(FlowTheme.ink)
+                    }
+                }
+            }
+            if let msg = client.pairingMessage {
+                let ok = msg.hasPrefix("Paired")
+                FlowSurfaceCard {
+                    HStack(alignment: .top, spacing: FlowTheme.Space.sm) {
+                        Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                            .foregroundStyle(ok ? FlowTheme.online : FlowTheme.danger)
+                        Text(msg)
+                            .font(FlowTheme.TextStyle.callout)
+                            .foregroundStyle(FlowTheme.ink)
+                            .accessibilityIdentifier("pair.message")
+                    }
+                }
+            }
+            pasteSection
+            pairedMacsSection
+        }
+        .padding(FlowTheme.Space.lg)
     }
 
     // MARK: - Scan Section
@@ -304,4 +344,9 @@ struct QRScannerView: UIViewControllerRepresentable {
             onCode?(code)
         }
     }
+}
+
+extension PairingLink {
+    /// The Mac's name as the link gives it, short and without tricks.
+    var shownName: String { PhoneApproval.shownName(label, "a Mac") }
 }
