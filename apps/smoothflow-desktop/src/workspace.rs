@@ -46,7 +46,7 @@ pub const BEGIN_REPO: &str = "begin:repo";
 pub const BEGIN_DIR: &str = "begin:dir";
 pub const SEARCH: &str = "search";
 pub const RENAME: &str = "rename";
-pub const TEMPLATE: &str = "template";
+pub use smoothflow_desktop::board_store::TEMPLATE;
 /// The comment on a diff that is being written.
 pub const DRAFT: &str = "draft";
 pub const FIND: &str = "find";

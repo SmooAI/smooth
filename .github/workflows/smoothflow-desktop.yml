@@ -155,6 +155,11 @@ jobs:
               if: runner.os != 'macOS'
               shell: bash
               run: |
+                  # What the development feature `drive` reads: never in here.
+                  if grep -aqE 'SMOOTHFLOW_(DRIVE|UPDATE_FEED|UPDATE_KEY)' target/release/smoothflow*; then
+                      echo "::error::the release program has the feature drive in it"
+                      exit 1
+                  fi
                   package="$(packaging/package.sh target/release ../../target/release dist)"
                   ls -l "$package"
                   echo "PACKAGE=$package" >>"$GITHUB_ENV"

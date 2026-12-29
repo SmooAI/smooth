@@ -488,6 +488,8 @@ impl BoardStore {
             (Question::Teams(root), Ok(Said::Teams(t))) => {
                 self.teams.insert(root, Ok(*t));
             }
+            // What was read before still serves.
+            (Question::Teams(root), Err(_)) if matches!(self.teams.get(&root), Some(Ok(_))) => {}
             (Question::Teams(root), Err(f)) => {
                 self.teams.insert(root, Err(f.text().into()));
             }
@@ -504,6 +506,10 @@ impl BoardStore {
                         (_, _, Some(name)) => Some(Place::Agent(name)),
                         _ => out.open,
                     };
+                }
+                if then.draft == TEMPLATE {
+                    let known: Vec<_> = self.teams.keys().cloned().collect();
+                    out.asks.extend(known.into_iter().filter_map(|root| self.ask(Question::Teams(root), 0)));
                 }
                 out.cleared = Some(then.draft);
                 out.asks.extend(self.read(Fresh::Board, now, OFTEN));
@@ -692,15 +698,15 @@ impl BoardStore {
             return None;
         }
         let then = Then {
-            draft: "template".into(),
+            draft: TEMPLATE.into(),
             ..Then::default()
         };
-        // The next look has it.
-        self.teams.clear();
         self.act(now, "template", json!({ "root": root, "name": name, "team": team }), PATIENCE, then)
     }
 }
 
+/// The draft of a template's name.
+pub const TEMPLATE: &str = "template";
 /// The draft of the Start page.
 pub const START: &str = "start";
 
@@ -942,6 +948,20 @@ mod tests {
         assert!(s.start(t, "/r", "th-2", "go", Some("codex"), Then::default()).is_some());
         assert!(s.read_teams(None).is_some());
         assert!(s.read_file("/r", "/r/a.md").is_some());
+    }
+
+    #[test]
+    fn the_templates_are_read_again_once_one_is_kept() {
+        let (mut s, t) = with_board();
+        let root = Some("/r".to_string());
+        let ask = s.read_teams(Some("/r")).expect("ask");
+        s.answered(answer(&ask, Ok(Said::Teams(Box::default()))), t);
+        let keep = s.keep_template(t, "/r", "mine", &Team::alone("claude")).expect("ask");
+        assert!(matches!(s.teams.get(&root), Some(Ok(_))), "the page stays while it is sent");
+        let out = s.answered(answer(&keep, Ok(Said::Done(Done::default()))), t);
+        let again = out.asks.iter().find(|a| a.question == Question::Teams(root.clone())).expect("read again");
+        s.answered(answer(again, Err(Failure::Refused("no".into()))), t);
+        assert!(matches!(s.teams.get(&root), Some(Ok(_))), "and when that fails");
     }
 
     #[test]

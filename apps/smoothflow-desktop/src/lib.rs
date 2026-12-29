@@ -4,6 +4,10 @@
 //! (`tests/e2e.rs`) drives the very same `Core` against a real daemon, so the
 //! test exercises the code the GUI runs, not a copy of it.
 
+// It plays clicks from a file and takes the update key from the environment.
+#[cfg(all(feature = "drive", not(debug_assertions)))]
+compile_error!("the feature `drive` is for development and can't be in a release build");
+
 pub mod app_core;
 pub mod board_store;
 pub mod diff;

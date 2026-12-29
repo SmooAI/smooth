@@ -181,6 +181,12 @@ def main():
             said = {"note": f"Sent to {rest[0]}"}
         elif what == "rename":
             k["names"][rest[0]] = rest[1]
+        elif what == "team":
+            k["team"] = json.loads(rest[1])
+        elif what == "template":
+            k["templates"] = [t for t in k["templates"] if t["name"] != rest[0]]
+            if len(rest) > 1:
+                k["templates"].append({"name": rest[0], "title": rest[0], "about": "Yours.", "team": json.loads(rest[1])})
         elif what == "resume":
             k["live"].append(rest[0])
             said = {"note": None, "agent": rest[0], "root": SHOP}

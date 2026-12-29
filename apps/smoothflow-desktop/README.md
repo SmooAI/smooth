@@ -258,7 +258,8 @@ and `$SMOOTHFLOW_UPDATE_KEY` (the public half of a throwaway key).
 
 ## Looking at the app without a screen
 
-With `--features drive` (development only, never in a release) the app reads
+With `--features drive` (development only: a release build with it doesn't
+compile, and the workflow looks for it in the program it packs) the app reads
 lines from the file `$SMOOTHFLOW_DRIVE` and plays them in its own window:
 `click x y`, `rclick x y`, `drag x y x2 y2`, `scroll x y n`, `key secondary-k`,
 `type words`, `compose text`, `hold cmd`, `drop x y /file`, `size w h`, and `shot /path.png`, which draws the window's own
