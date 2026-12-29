@@ -1,5 +1,15 @@
 # @smooai/smooth
 
+## 0.114.0
+
+### Minor Changes
+
+- 058ca51: Fan-out is gone: the buttons in SmoothFlow for Mac, `th flow fanout`, and the `flow_fanout_new` / `flow_fanout_pick` tools.
+
+### Patch Changes
+
+- 058ca51: SmoothFlow for Mac keeps asking about a phone for five minutes after you leave the phone's app, so you can allow it through a VNC app on the same phone.
+
 ## 0.113.4
 
 ### Patch Changes
