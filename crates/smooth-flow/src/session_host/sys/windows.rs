@@ -537,14 +537,18 @@ pub fn private_dir(dir: &Path) -> Result<()> {
     check_closed(dir)
 }
 
+/// Take everybody's access away and give it to this user.
+///
+/// `/inheritance:r` drops only what is marked as coming from the folder above,
+/// and a new folder can also have entries of its own, such as SYSTEM's.
+/// `/reset` takes those away first. [`check_closed`] has the last word.
 fn close_to_others(dir: &Path) -> Result<()> {
-    let out = tool("icacls.exe")?
-        .arg(dir)
-        .args(["/inheritance:r", "/grant:r", &format!("*{}:(OI)(CI)F", my_sid()?)])
-        .output()
-        .context("run icacls")?;
-    if !out.status.success() {
-        bail!("can't close {} to other users: {}", dir.display(), String::from_utf8_lossy(&out.stderr).trim());
+    let only_me = format!("*{}:(OI)(CI)F", my_sid()?);
+    for change in [&["/reset"][..], &["/inheritance:r", "/grant:r", &only_me]] {
+        let out = tool("icacls.exe")?.arg(dir).args(change).output().context("run icacls")?;
+        if !out.status.success() {
+            bail!("can't close {} to other users: {}", dir.display(), String::from_utf8_lossy(&out.stderr).trim());
+        }
     }
     check_closed(dir)
 }
@@ -760,6 +764,17 @@ mod tests {
         assert!(private_dir(Path::new("relative")).is_err());
         assert!(private_dir(Path::new(r"C:\ProgramData\smooth-flow-test")).is_err(), "not in this user's folder");
         assert!(!Path::new(r"C:\ProgramData\smooth-flow-test").exists());
+    }
+
+    #[test]
+    fn closing_a_folder_takes_away_what_it_did_not_inherit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let system_too = ["/grant", "*S-1-5-18:(OI)(CI)F", "*S-1-1-0:(OI)(CI)R"];
+        let ok = tool("icacls.exe").unwrap().arg(tmp.path()).args(system_too).output().unwrap();
+        assert!(ok.status.success());
+        assert!(check_closed(tmp.path()).is_err());
+        close_to_others(tmp.path()).unwrap();
+        check_closed(tmp.path()).unwrap();
     }
 
     #[test]

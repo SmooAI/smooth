@@ -340,6 +340,7 @@ fn nanos(at: Duration) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::path::Path;
 
     use base64::Engine as _;

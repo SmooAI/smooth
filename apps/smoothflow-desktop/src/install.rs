@@ -10,6 +10,7 @@
 //! belong to processes that keep their program open, and Windows doesn't let
 //! anybody replace a program that runs.
 
+#[cfg(unix)]
 use std::io;
 use std::path::{Path, PathBuf};
 
