@@ -50,6 +50,8 @@ pub struct BoardState {
     db: Arc<Path>,
     /// Where SmoothFlow Guard listens on a Mac.
     guard: Arc<Path>,
+    /// Where files from a phone go.
+    files: Arc<Path>,
     overview: Arc<Mutex<Option<(Instant, Value)>>>,
     folders: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
 }
@@ -68,6 +70,7 @@ impl BoardState {
             token: token.map(Into::into),
             db: smooth_pearls::default_db_path().into(),
             guard: dirs_next::home_dir().unwrap_or_default().join(".smooth/computer/app.sock").into(),
+            files: crate::flow_files::folder().into(),
             overview: Arc::default(),
             folders: Arc::default(),
         }
@@ -224,6 +227,11 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
             "team" => team(st, Json(read(with)?)).await,
             "template" => template(st, Json(read(with)?)).await,
             "vault" => vault(&st.guard, with).await,
+            "attach" => tokio::task::spawn_blocking(move || crate::flow_files::take(&st.files, with))
+                .await
+                .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+                .map(Json)
+                .map_err(|why| failure(StatusCode::BAD_REQUEST, &why)),
             // The screen itself has its own socket: `flow_screen`.
             "screen" => Ok(Json(json!({"ticket": crate::flow_screen::issue_ticket()}))),
             _ => Err(failure(StatusCode::NOT_FOUND, "This Mac can't do that yet. Update Smooth on it.")),
@@ -878,6 +886,19 @@ mod tests {
             let msg = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.expect(&seen).unwrap().unwrap();
             seen.push_str(&String::from_utf8_lossy(&msg.into_data()));
         }
+    }
+
+    #[tokio::test]
+    async fn a_file_from_the_phone_gets_a_path_here() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = state("/r");
+        st.files = tmp.path().into();
+        let piece = json!({ "id": "abcdefgh", "name": "a b.txt", "at": 0, "data": "aGk=", "done": true });
+        let (status, said) = answer(st.clone(), "attach", piece).await;
+        assert_eq!((status, &said), (StatusCode::OK, &json!({ "path": tmp.path().join("abcdefgh/a-b.txt") })));
+        let (status, said) = answer(st, "attach", json!({ "id": "../x", "name": "a", "at": 0, "data": "" })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(said["error"].is_string(), "{said}");
     }
 
     /// SMOODEV-4325: the daemon carries what a phone and SmoothFlow Guard say, and nothing else.

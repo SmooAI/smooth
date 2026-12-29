@@ -44,6 +44,8 @@ struct StartSheet: View {
         Binding { client.board.drafts[Self.draft] ?? "" } set: { client.board.drafts[Self.draft] = $0 }
     }
 
+    private var files: PhoneFiles { client.board.files(for: Self.draft) }
+
     private var suggested: String { Start.suggestedFolder(for: said.wrappedValue) }
 
     private var start: Start {
@@ -98,7 +100,7 @@ struct StartSheet: View {
                     }
                     Button(action, action: go)
                         .buttonStyle(FlowPrimaryButtonStyle(fullWidth: true))
-                        .disabled(isBusy || (chosen != .shell && !start.isReady))
+                        .disabled(isBusy || (chosen != .shell && !(start.isReady && files.canGo(with: said.wrappedValue))))
                         .accessibilityIdentifier("start.go")
                         .padding(.horizontal, FlowTheme.Space.lg)
                         .padding(.vertical, FlowTheme.Space.sm + 2)
@@ -133,13 +135,23 @@ struct StartSheet: View {
     private var prompt: some View {
         VStack(alignment: .leading, spacing: FlowTheme.Space.xs) {
             header("What do you want to work on?")
-            TextField("Describe it in your own words", text: said, axis: .vertical)
-                .lineLimit(4 ... 10)
-                .focused($isWriting)
-                .font(FlowTheme.TextStyle.body)
-                .foregroundStyle(FlowTheme.ink)
-                .modifier(FieldLook(isFocused: isWriting))
-                .accessibilityIdentifier("start.said")
+            VStack(alignment: .leading, spacing: 0) {
+                TextField("Describe it in your own words", text: said, axis: .vertical)
+                    .lineLimit(2 ... 10)
+                    .focused($isWriting)
+                    .font(FlowTheme.TextStyle.body)
+                    .foregroundStyle(FlowTheme.ink)
+                    .accessibilityIdentifier("start.said")
+                HStack(spacing: 0) {
+                    AttachButton(files: files, id: "start.attach", isPlain: true)
+                    AttachedRow(files: files, inset: 0)
+                    Spacer(minLength: 0)
+                }
+                .padding([.leading, .bottom], -FlowTheme.Space.sm)
+            }
+            .modifier(FieldLook(isFocused: isWriting))
+            .contentShape(Rectangle())
+            .onTapGesture { isWriting = true }
             Text("Starts right away. Splits into tasks only if the job needs it.")
                 .font(FlowTheme.TextStyle.caption)
                 .foregroundStyle(FlowTheme.muted)
@@ -331,21 +343,24 @@ struct StartSheet: View {
             client.newShell(in: folder == Self.home ? nil : folder)
             return dismiss()
         }
-        let start = start
-        guard start.isReady, !isBusy else { return }
+        var start = start
+        guard start.isReady, files.canGo(with: start.said), !isBusy else { return }
+        start.said = files.message(start.said)
         if isOld {
             client.newSession(prompt: start.said, kind: team?.lead.on, in: folder == Self.home ? nil : folder)
             client.board.drafts[Self.draft] = nil
+            files.clear()
             return dismiss()
         }
         isBusy = true
         isWriting = false
-        Task {
+        Task { [start] in
             let result = await client.board.begin(start)
             isBusy = false
             switch result {
             case let .success(a):
                 client.board.drafts[Self.draft] = nil
+                files.clear()
                 dismiss()
                 if let id = a.id, let root = a.root { onStarted(.project(root: root, id: id)) } else if let agent = a.agent { onStarted(.agent(name: agent)) }
             case let .failure(said):

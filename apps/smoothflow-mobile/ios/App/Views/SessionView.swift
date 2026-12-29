@@ -161,9 +161,20 @@ struct SessionView: View {
         }
     }
 
+    private var files: PhoneFiles { client.board.files(for: "session:\(sessionId)") }
+    private var canSend: Bool { files.canGo(with: steer.trimmingCharacters(in: .whitespacesAndNewlines)) }
+
     private var composer: some View {
-        let canSend = !steer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return HStack(alignment: .bottom, spacing: FlowTheme.Space.sm) {
+        VStack(spacing: 0) {
+            AttachedRow(files: files)
+            writingLine
+        }
+        .background(FlowTheme.panelGround)
+    }
+
+    private var writingLine: some View {
+        HStack(alignment: .bottom, spacing: FlowTheme.Space.sm) {
+            AttachButton(files: files, id: "session.steer.attach")
             TextField("Steer this session…", text: $steer, axis: .vertical)
                 .lineLimit(1 ... 4)
                 .font(FlowTheme.TextStyle.callout)
@@ -190,12 +201,13 @@ struct SessionView: View {
         }
         .padding(.horizontal, FlowTheme.Space.lg)
         .padding(.vertical, FlowTheme.Space.sm + 2)
-        .background(FlowTheme.panelGround)
     }
 
     private func submit() {
-        client.steer(sessionId: sessionId, text: steer)
+        guard canSend else { return }
+        client.steer(sessionId: sessionId, text: files.message(steer))
         steer = ""
+        files.clear()
     }
 }
 
@@ -341,9 +353,13 @@ struct LiveTerminalTab: View {
             .padding(.horizontal, FlowTheme.Space.lg)
             .padding(.top, FlowTheme.Space.sm)
             keyBar
+            AttachedRow(files: files)
             if writes { writer }
         }
         .padding(.bottom, FlowTheme.Space.sm)
+        // Without a line to write in, a path goes to where the cursor is.
+        .onChange(of: files.paths) { _, _ in typePaths() }
+        .onChange(of: live) { _, _ in typePaths() }
         .task {
             if isAgent {
                 // The Mac has no plain-text screen of these.
@@ -358,8 +374,18 @@ struct LiveTerminalTab: View {
         }
     }
 
+    /// The same as in its chat, so a photo added there can go from here.
+    private var files: PhoneFiles { client.board.files(for: isAgent ? sessionId : "session:\(sessionId)") }
+
+    private func typePaths() {
+        guard live, !writes, files.isReady else { return }
+        handle.view?.pasteText(files.message("", separator: " ") + " ")
+        files.clear()
+    }
+
     private var writer: some View {
         HStack(alignment: .bottom, spacing: FlowTheme.Space.sm) {
+            AttachButton(files: files, id: "session.terminal.attach")
             TerminalWriter(text: $written, handle: handle, send: sendWritten)
                 .overlay(alignment: .topLeading) {
                     if written.isEmpty {
@@ -375,25 +401,29 @@ struct LiveTerminalTab: View {
                 .background(FlowTheme.fieldGround, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous).strokeBorder(FlowTheme.borderStrong, lineWidth: 1))
             Button(action: sendWritten) {
-                Image(systemName: written.isEmpty ? "return" : "arrow.up")
+                Image(systemName: hasNothing ? "return" : "arrow.up")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(written.isEmpty ? FlowTheme.ink : .white)
+                    .foregroundStyle(hasNothing ? FlowTheme.ink : .white)
                     .frame(width: FlowTheme.touchTarget, height: FlowTheme.touchTarget)
-                    .background(written.isEmpty ? FlowTheme.surfaceElevated : FlowTheme.coral, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous))
+                    .background(hasNothing ? FlowTheme.surfaceElevated : FlowTheme.coral, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(!live)
-            .accessibilityLabel(written.isEmpty ? "Return" : "Send")
+            .disabled(!live || !(files.items.isEmpty || files.isReady))
+            .accessibilityLabel(hasNothing ? "Return" : "Send")
             .accessibilityIdentifier("session.terminal.writer.send")
         }
         .padding(.horizontal, FlowTheme.Space.lg)
     }
 
+    private var hasNothing: Bool { written.isEmpty && files.items.isEmpty }
+
     private func sendWritten() {
         // Until the terminal is connected nothing would arrive.
-        guard live else { return }
-        handle.write(written)
+        guard live, files.items.isEmpty || files.isReady else { return }
+        // On one line: in a shell a second one would be a command.
+        handle.write(files.message(written, separator: " "))
         written = ""
+        files.clear()
     }
 
     private var writesKey: some View {
@@ -415,6 +445,7 @@ struct LiveTerminalTab: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: FlowTheme.Space.xs) {
                 writesKey
+                if !writes { AttachButton(files: files, id: "session.terminal.attach") }
                 ForEach(TerminalAccessoryKey.allCases) { key in
                     let active = key == .ctrl && ctrlLatched
                     Button { handle.press(key) } label: {

@@ -23,6 +23,8 @@ final class BoardStore {
     private(set) var resuming: Set<String> = []
     /// Half-written messages, by what they are for.
     var drafts: [String: String] = [:]
+    /// Photos and files that go along with them.
+    @ObservationIgnored private var attached: [String: PhoneFiles] = [:]
     @ObservationIgnored private let ask: Ask
     /// Answers can overtake each other; an old one must not undo a new one.
     @ObservationIgnored private var turn = 0
@@ -39,6 +41,13 @@ final class BoardStore {
         stories = [:]
         folders = [:]
         problem = nil
+    }
+
+    func files(for draft: String) -> PhoneFiles {
+        if let files = attached[draft] { return files }
+        let files = PhoneFiles(ask: ask)
+        attached[draft] = files
+        return files
     }
 
     // MARK: reading
@@ -174,7 +183,7 @@ final class BoardStore {
     }
 
     /// Nil when the connection went away: the app says that in its own place.
-    private static func refusal(_ error: Error) -> Refusal? {
+    static func refusal(_ error: Error) -> Refusal? {
         switch error {
         case let said as Refusal: said
         case is DecodingError: Refusal(text: "Can't read what your Mac says. Update SmoothFlow or Smooth.")

@@ -74,6 +74,20 @@ Mac's own Tailscale address. There is no account and no server in between.
   the line on and off. It starts on for agents and off for shells, and the phone
   remembers both.
 
+### Photos and files for an agent
+
+The plus beside every writing line adds photos (library, camera, copied) and files
+(SMOODEV-4336). An agent can only open a path on the Mac, so `PhoneFiles` sends the file in
+pieces of 384 KB with `flow.board`, ask `attach`, over the sealed socket, and puts the path the
+Mac answers with into the message.
+
+- `crates/smooth-daemon/src/flow_files.rs` keeps them in `~/.smooth/phone-files/<id>/`,
+  readable only by the person, up to 100 MB each, and forgets them after 30 days. Names are
+  cleaned so that a path needs no quotes in a shell.
+- Photos become JPEG, at most 3000 pixels, since agents can't read HEIC. That also leaves out
+  where they were taken. PNG, GIF and WebP up to 5 MB stay as they are.
+- In a terminal without a writing line the path is typed where the cursor is.
+
 ### The Mac's screen
 
 The display button at the top of Home shows the Mac's screen (`App/Screen/`, SMOODEV-4327,

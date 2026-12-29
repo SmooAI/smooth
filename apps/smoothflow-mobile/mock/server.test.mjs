@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 // handoff → packet, unknown types ignored.
 import { test } from 'node:test';
 
+import { kept } from './board/files.mjs';
 import { createMockFlowServer } from './server.mjs';
 
 function connect(port) {
@@ -320,6 +321,12 @@ test('flow.board: the projects, one card, and a question that gets its answer', 
         const plan = await ask('file', { root: '/r', path: files[0].path });
         assert.match(Buffer.from(plan.data.data, 'base64').toString(), /^# Faster login/);
         assert.equal((await ask('file', { root: '/r', path: '/etc/passwd' })).status, 400);
+        const piece = (at, text, done) => ask('attach', { id: 'abcdefgh', name: 'a b.txt', at, data: Buffer.from(text).toString('base64'), done });
+        assert.equal((await piece(0, 'one ', false)).data.at, 4);
+        const { path } = (await piece(4, 'two', true)).data;
+        assert.equal(path, '/Users/you/.smooth/phone-files/abcdefgh/a-b.txt');
+        assert.equal(kept.get(path).toString(), 'one two');
+        assert.equal((await piece(9, 'x', true)).status, 400, 'nothing came before');
         assert.equal((await ask('terminal')).status, 404);
     } finally {
         c.ws.close();

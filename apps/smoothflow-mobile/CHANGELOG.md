@@ -1,5 +1,11 @@
 # SmoothFlow for iPhone
 
+## 0.26.0
+
+- Add photos and files to a message with the plus button: from your library, the camera, Files, or a copied picture. In chats, terminals, projects and when starting something new.
+- They go to your Mac encrypted, straight from the phone, up to 100 MB each. The agent gets the path.
+- Needs SmoothFlow 0.2.29 on the Mac.
+
 ## 0.25.0
 
 - Control your Mac from its screen. Drag to move the pointer, which stays in the middle while the screen goes past. Tap to click, hold and drag to drag and drop, tap with two fingers for a right click, drag with two fingers to scroll.
