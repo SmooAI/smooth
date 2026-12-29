@@ -1,24 +1,59 @@
-//! SmoothFlow for Linux and Windows (th-3e6020): the agent fleet console with
-//! GPU-rendered terminals, built on GPUI from the SmoothFlow Client Spec
-//! (docs/Architecture/SmoothFlow-Client-Spec.md). M2: the fleet sidebar, tabs
-//! and splits of live terminals, New Session, and approvals.
+//! SmoothFlow for Linux and Windows: the projects and agents of this computer
+//! with GPU-rendered terminals, built on GPUI from the SmoothFlow Client Spec
+//! (docs/Architecture/SmoothFlow-Client-Spec.md).
 
 mod diff_view;
+#[cfg(feature = "drive")]
+mod drive;
+mod overlay;
+mod page_view;
+mod panel;
+mod sidebar;
+mod team_view;
+mod ui;
 mod view;
 mod workspace;
 
+use gpui_kit::component::Root;
 use gpui_kit::*;
 use smoothflow_desktop::net;
+use workspace::{Leave, SearchDown, SearchUp};
+
+/// Set, the window opens behind the others: for tests and screenshots.
+const IN_BACK: &str = "SMOOTHFLOW_IN_BACK";
+
+fn keys() -> Vec<KeyBinding> {
+    // A program in a terminal gets these keys, not the kit.
+    let plain = ["tab", "shift-tab", "ctrl-c", "cmd-c"].map(|k| KeyBinding::new(k, NoAction {}, Some("Terminal")));
+    let mut all = plain.to_vec();
+    all.extend([
+        KeyBinding::new("up", SearchUp, Some("Search > Input")),
+        KeyBinding::new("down", SearchDown, Some("Search > Input")),
+        KeyBinding::new("escape", Leave, Some("Search > Input")),
+        KeyBinding::new("escape", Leave, Some("Rename > Input")),
+    ]);
+    all
+}
 
 fn main() {
     let smooth_dir = dirs_next::home_dir().unwrap_or_default().join(".smooth");
-    let (out, events) = net::start(smooth_dir);
-    let keymap = workspace::load_keymap();
-    gpui_kit::application().run(move |cx: &mut App| {
+    let (out, events) = net::start(smooth_dir.clone());
+    let keymap = workspace::load_keymap(&smooth_dir);
+    gpui_kit::application().with_assets(ui::Icons).run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        cx.bind_keys(keys());
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let is_in_back = std::env::var_os(IN_BACK).is_some();
         let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(860.0), px(520.0))),
+            focus: !is_in_back,
             titlebar: Some(TitlebarOptions {
                 title: Some("SmoothFlow".into()),
                 ..Default::default()
@@ -26,15 +61,21 @@ fn main() {
             ..Default::default()
         };
         let opened = cx.open_window(options, move |window, cx| {
-            let view = cx.new(|cx| workspace::Workspace::new(out, events, keymap, cx));
+            let view = cx.new(|cx| workspace::Workspace::new(out, events, keymap, &smooth_dir, window, cx));
             view.read(cx).focus_handle().clone().focus(window, cx);
-            view
+            cx.new(|cx| Root::new(view, window, cx))
         });
         if opened.is_err() {
             eprintln!("smoothflow: could not open a window");
             cx.quit();
             return;
         }
-        cx.activate(true);
+        #[cfg(feature = "drive")]
+        if let Ok(window) = opened {
+            drive::follow(window.into(), cx);
+        }
+        if !is_in_back {
+            cx.activate(true);
+        }
     });
 }

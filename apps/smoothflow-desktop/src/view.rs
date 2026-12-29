@@ -1,330 +1,325 @@
-//! Drawing the window (Client Spec §4): fleet sidebar, tab strip, approval
-//! bar, the pane tree of GPU-rendered terminals, and the modal sheet and
-//! dialog. Nothing here decides anything; it reads `Workspace` and calls
-//! back into it.
+//! Drawing the window (Client Spec §4): the tab bar, the approval bar and the
+//! pane tree of GPU-rendered terminals, with the sidebar at the left, the
+//! panel at the right and what lies on top ([`crate::overlay`]). Nothing here
+//! decides anything; it reads `Workspace` and calls back into it.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::*;
+use smooth_flow_client::board::harness_title;
+use smooth_flow_client::board_tab::agent_of;
 use smooth_flow_client::gate::CenterTab;
 use smooth_flow_client::keymap::Action;
-use smooth_flow_client::pane::{PaneId, Rect};
-use smooth_flow_client::{fleet, title, SessionState};
+use smooth_flow_client::pane::{Divider, PaneId, Rect};
+use smooth_flow_client::title;
 
-use smoothflow_desktop::layout::{CellMetrics, PANE_PADDING};
-use smoothflow_desktop::sheet::Focus;
-use smoothflow_desktop::terminal::theme;
+use smoothflow_desktop::app_core::{unix_now, PaneFrame};
+use smoothflow_desktop::layout::{CellMetrics, PANE_HEADER, PANE_PADDING};
+use smoothflow_desktop::pages;
 
-use crate::workspace::{Connection, Workspace};
+use crate::panel::PANEL_WIDTH;
+use crate::sidebar::{eid, with_chord, SIDEBAR_WIDTH};
+use crate::ui::{self, *};
+use crate::workspace::{Leave, SearchDown, SearchUp, What, Workspace};
 
-pub const SIDEBAR_WIDTH: f32 = 260.0;
-pub const TAB_STRIP_HEIGHT: f32 = 30.0;
-pub const APPROVAL_HEIGHT: f32 = 84.0;
-pub const FONT_SIZE: f32 = 13.0;
-
-pub const CENTER_TABS_HEIGHT: f32 = 28.0;
+const TAB_BAR_HEIGHT: f32 = 34.0;
+const APPROVAL_HEIGHT: f32 = 76.0;
+const CENTER_TABS_HEIGHT: f32 = 32.0;
+/// How wide a divider is for the pointer.
+const GRAB: f32 = 7.0;
 
 /// How faint (SGR 2) text is drawn: the run's colour at this alpha.
 const FAINT_ALPHA: f32 = 0.5;
 
-pub const SURFACE: u32 = 0x181825;
-pub const BORDER: u32 = 0x313244;
-pub const MUTED: u32 = 0x7f849c;
-pub const SUBTLE: u32 = 0x9399b2;
-pub const ACCENT: u32 = 0x89b4fa;
-pub const AMBER: u32 = 0xf9e2af;
-pub const RED: u32 = 0xf38ba8;
-const GREEN: u32 = 0xa6e3a1;
-
-pub fn mono_family() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "Menlo"
-    } else if cfg!(windows) {
-        "Consolas"
-    } else {
-        "DejaVu Sans Mono"
-    }
-}
-
-pub fn hsla(rgb24: u32) -> Hsla {
-    rgb(rgb24).into()
-}
-
-/// The chord for `action`, as a hint on a button.
-fn hint(ws: &Workspace, action: Action) -> String {
-    ws.chord_hint(action)
-}
-
-pub fn button(label: impl Into<SharedString>, color: u32, enabled: bool) -> Div {
-    let b = div().px_3().py_1().rounded_md().border_1().text_sm().child(label.into());
-    if enabled {
-        b.border_color(hsla(color)).text_color(hsla(color)).cursor_pointer()
-    } else {
-        b.border_color(hsla(BORDER)).text_color(hsla(MUTED))
-    }
-}
-
 /// Measure one terminal cell from the font, through GPUI's text system.
-fn measure(window: &Window) -> CellMetrics {
+fn measure(font_size: f32, window: &Window) -> CellMetrics {
     let ts = window.text_system();
     let id = ts.resolve_font(&font(mono_family()));
-    let size = px(FONT_SIZE);
+    let size = px(font_size);
     let advance = ts.advance(id, size, 'm').ok().map(|s| f32::from(s.width));
-    CellMetrics::measured(FONT_SIZE, advance, f32::from(ts.ascent(id, size)), f32::from(ts.descent(id, size)))
+    CellMetrics::measured(font_size, advance, f32::from(ts.ascent(id, size)), f32::from(ts.descent(id, size)))
+}
+
+/// An element placed at `r` inside the pane area.
+#[allow(clippy::cast_possible_truncation, reason = "pixel coordinates")]
+fn placed(r: Rect) -> Div {
+    div()
+        .absolute()
+        .left(px(r.x as f32))
+        .top(px(r.y as f32))
+        .w(px(r.w as f32))
+        .h(px(r.h as f32))
+        .overflow_hidden()
 }
 
 impl Workspace {
-    fn sidebar(&self, cx: &mut Context<Self>) -> Div {
-        let ordered = self.ordered();
-        let counts = fleet::counts(&ordered);
-        let focused = self.surfaces.focused_session().map(str::to_string);
-        let mut list = div().flex().flex_col().gap_1().p_2().flex_1().overflow_hidden();
-        for group in fleet::grouped(&ordered) {
-            list = list.child(div().text_xs().text_color(hsla(SUBTLE)).mt_2().child(group.project.clone()));
-            for id in group.sessions {
-                let Some(s) = self.sessions.get(&id) else { continue };
-                let selected = focused.as_deref() == Some(id.as_str());
-                let dot = match s.state {
-                    SessionState::Working | SessionState::Starting => ACCENT,
-                    SessionState::NeedsYou | SessionState::Limited => AMBER,
-                    SessionState::Idle => GREEN,
-                    SessionState::Done | SessionState::Dead => 0x6c7086,
-                };
-                let needs_you = matches!(s.state, SessionState::NeedsYou);
-                let mut state = format!("{:?}", s.state).to_lowercase().replace("needsyou", "needs you");
-                if smooth_flow_client::attention::approval(self.attention.get(&id)).is_some() {
-                    state.push_str(" · approve?");
-                }
-                let row_id = id.clone();
-                let close_id = id.clone();
-                let mut row = div().flex().items_center().gap_2().px_2().py_1().rounded_md().cursor_pointer();
-                if selected {
-                    row = row.bg(hsla(BORDER));
-                } else if needs_you {
-                    row = row.bg(hsla(0x3a3326));
-                }
-                let mut label = div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(div().text_sm().text_color(hsla(theme::FOREGROUND)).child(title::tab_title(s, &self.home)));
-                if s.unread {
-                    label = label.child(div().size_1p5().rounded_full().bg(hsla(ACCENT)));
-                }
-                list = list.child(
-                    row.on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                            this.show_session(&row_id);
-                            cx.notify();
-                        }),
-                    )
-                    // Middle-click closes the row's session out — the same
-                    // Close Out as Ctrl+Alt+W, confirmation included (spec §4).
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _: &MouseDownEvent, _, cx| this.close_out(&close_id, cx)),
-                    )
-                    .child(div().size_2().rounded_full().bg(hsla(dot)))
-                    .child(div().flex().flex_col().child(label).child(div().text_xs().text_color(hsla(MUTED)).child(state))),
-                );
-            }
+    fn tab_title(&self, i: usize) -> String {
+        let Some(tab) = self.surfaces.tabs.get(i) else { return String::new() };
+        if let Some(b) = &tab.board {
+            return b.title.clone();
         }
-        let footer = match &self.connection {
-            Connection::Connected => format!("● connected · {}", self.machine),
-            Connection::Connecting => "connecting…".to_string(),
-            Connection::Offline(why) => format!("offline — {why}"),
-        };
-        let new_hint = hint(self, Action::NewSession);
-        div()
-            .flex()
-            .flex_col()
-            .w(px(SIDEBAR_WIDTH))
-            .h_full()
-            .bg(hsla(SURFACE))
-            .border_r_1()
-            .border_color(hsla(BORDER))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .p_2()
-                    .child(div().text_xs().text_color(hsla(SUBTLE)).child(format!("FLEET · {} sessions", ordered.len())))
-                    .child(button(format!("+ New  {new_hint}"), ACCENT, true).text_xs().on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _, cx| this.act(Action::NewSession, cx)),
-                    )),
-            )
-            .child(list)
-            .child(
-                div()
-                    .p_2()
-                    .text_xs()
-                    .text_color(hsla(MUTED))
-                    .child(footer)
-                    .child(format!(
-                        "{} working · {} need you · {} done · {} idle",
-                        counts.working, counts.needs_you, counts.done, counts.idle
-                    ))
-                    .children(self.notice.clone().map(|n| div().text_color(hsla(AMBER)).child(n))),
-            )
+        tab.sessions
+            .get(&tab.focused)
+            .and_then(|id| self.sessions.get(id))
+            .map_or_else(|| "empty".to_string(), |s| title::tab_title(s, &self.home))
     }
 
-    fn tab_strip(&self, cx: &mut Context<Self>) -> Div {
-        let mut strip = div().flex().h(px(TAB_STRIP_HEIGHT)).bg(hsla(SURFACE)).border_b_1().border_color(hsla(BORDER));
-        for (i, tab) in self.surfaces.tabs.iter().enumerate() {
-            let label = tab
-                .sessions
-                .get(&tab.focused)
-                .and_then(|id| self.sessions.get(id))
-                .map_or_else(|| "empty".to_string(), |s| title::tab_title(s, &self.home));
-            let active = i == self.surfaces.active;
-            let mut t = div()
+    fn tab_bar(&self, cx: &Context<Self>) -> Div {
+        let p = t();
+        let tabs = (0..self.surfaces.tabs.len()).map(|i| {
+            let title = self.tab_title(i);
+            let is_on = i == self.surfaces.active;
+            let look = Type(12.0, if is_on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM });
+            let close = div()
+                .id(("close-tab", i))
+                .size(px(16.0))
+                .flex_none()
                 .flex()
                 .items_center()
-                .px_3()
-                .h_full()
-                .text_sm()
-                .border_r_1()
-                .border_color(hsla(BORDER))
+                .justify_center()
+                .rounded(px(4.0))
+                .hover(|s| s.bg(c(p.hover)))
+                .child(ui::icon(IconName::X, 10.0, p.faint))
+                .on_click(cx.listener(move |ws, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    ws.select_tab(i);
+                    ws.act(Action::CloseTab, cx);
+                }));
+            let el = row(6.0)
+                .id(("tab", i))
+                .flex_1()
+                .min_w(px(96.0))
+                .max_w(px(220.0))
+                .h(px(24.0))
+                .pl(px(10.0))
+                .pr(px(5.0))
+                .rounded(px(6.0))
+                .border_1()
                 .cursor_pointer()
-                .child(label)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                        this.surfaces.select(i);
-                        cx.notify();
-                    }),
-                );
-            t = if active {
-                t.bg(hsla(theme::BACKGROUND))
-                    .text_color(hsla(theme::FOREGROUND))
-                    .border_t_2()
-                    .border_color(hsla(ACCENT))
+                .child(line(look, if is_on { p.ink } else { p.muted }, title.clone()).flex_1())
+                .child(close);
+            let el = if is_on {
+                el.bg(c(p.surface)).border_color(c(p.border_strong))
             } else {
-                t.text_color(hsla(MUTED))
+                el.border_color(Hsla::transparent_black()).hover(|s| s.bg(c(p.hover)))
             };
-            strip = strip.child(t);
-        }
-        strip
+            hint(el, title).on_click(Self::on(cx, move |ws, _, _| ws.select_tab(i)))
+        });
+        let new = div()
+            .id("new-tab")
+            .size(px(24.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(c(p.hover)))
+            .child(ui::icon(IconName::Plus, 12.0, p.muted));
+        let new = hint(new, with_chord("New Tab", &self.chord_hint(Action::NewTab)));
+        let strip = row(4.0)
+            .id("tabs")
+            .flex_1()
+            .overflow_x_scroll()
+            .children(tabs)
+            .child(new.on_click(Self::on(cx, |ws, _, cx| ws.act(Action::NewTab, cx))));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(TAB_BAR_HEIGHT))
+            .px(px(8.0))
+            .bg(c(p.ground))
+            .border_b_1()
+            .border_color(c(p.border))
+            .child(strip)
     }
 
     /// Terminal | Diff for the focused session (spec §4). A tab the session
     /// can't have is greyed, with why, never hidden.
-    fn center_tabs(&self, cx: &mut Context<Self>) -> Div {
+    fn center_tabs(&self, cx: &Context<Self>) -> Div {
+        let p = t();
         let gate = self.gate();
-        let mut bar = div()
-            .flex()
-            .items_center()
-            .gap_1()
+        let mut bar = row(4.0)
+            .flex_none()
             .h(px(CENTER_TABS_HEIGHT))
-            .px_2()
-            .bg(hsla(SURFACE))
+            .px(px(8.0))
+            .bg(c(p.ground))
             .border_b_1()
-            .border_color(hsla(BORDER));
+            .border_color(c(p.border));
         for (tab, action, label) in [
             (CenterTab::Terminal, Action::ViewTerminal, "Terminal"),
             (CenterTab::Diff, Action::ViewDiff, "Diff"),
         ] {
-            let on = self.center == tab;
-            let allowed = gate.allows(tab);
-            let mut t = div().px_2().py_0p5().rounded_md().text_xs().child(format!("{label}  {}", hint(self, action)));
-            t = if on {
-                t.bg(hsla(BORDER)).text_color(hsla(theme::FOREGROUND))
-            } else if allowed {
-                t.text_color(hsla(SUBTLE)).cursor_pointer()
-            } else {
-                t.text_color(hsla(0x45475a))
+            let is_on = self.center == tab;
+            let color = match (is_on, gate.allows(tab)) {
+                (true, _) => p.ink,
+                (_, true) => p.muted,
+                _ => p.faint,
             };
-            bar = bar.child(t.on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| this.act(action, cx))));
-            if let Some(why) = gate.why_not(tab) {
-                bar = bar.child(div().text_xs().text_color(hsla(MUTED)).child(why));
-            }
+            let el = text(LABEL, color, label)
+                .id(eid("center", label))
+                .px(px(10.0))
+                .py(px(3.0))
+                .rounded(px(6.0))
+                .cursor_pointer();
+            let el = if is_on { el.bg(c(p.selection)) } else { el.hover(|s| s.bg(c(p.hover))) };
+            let why = gate.why_not(tab).map_or_else(|| with_chord(label, &self.chord_hint(action)), Into::into);
+            bar = bar.child(hint(el, why).on_click(Self::on(cx, move |ws, _, cx| ws.act(action, cx))));
         }
         bar
     }
 
-    fn approval_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn approval_bar(&self, cx: &Context<Self>) -> Option<Div> {
+        let p = t();
         let (id, a) = self.focused_approval()?;
         let who = self.sessions.get(&id).map(|s| title::tab_title(s, &self.home)).unwrap_or_default();
-        let (allow, deny) = (hint(self, Action::Allow), hint(self, Action::Deny));
+        let answer = |id: &'static str, label: &'static str, action: Action, kind: Kind| {
+            medium(button(id, label, kind, cx))
+                .flex_none()
+                .tooltip(with_chord(label, &self.chord_hint(action)))
+                .on_click(Self::on(cx, move |ws, _, cx| ws.act(action, cx)))
+        };
         Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
+            row(12.0)
+                .flex_none()
                 .h(px(APPROVAL_HEIGHT))
-                .px_3()
-                .bg(hsla(0x2e2a22))
+                .px(px(16.0))
+                .bg(c(p.ground).blend(c(p.amber_wash)))
                 .border_b_1()
-                .border_color(hsla(AMBER))
+                .border_color(c(p.amber_border))
+                .child(glyph(smooth_flow_client::palette::Glyph::Ask))
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    column(3.0)
                         .flex_1()
-                        .overflow_hidden()
-                        .child(div().text_xs().text_color(hsla(AMBER)).child(format!("{} · {who}", a.heading)))
-                        .child(div().font_family(mono_family()).text_sm().text_color(hsla(theme::FOREGROUND)).child(a.text)),
+                        .child(line(CAPTION_STRONG, p.amber, format!("{} · {who}", a.heading)))
+                        .child(text(CALLOUT, p.ink, a.text).font_family(mono_family()).line_clamp(2)),
                 )
-                .child(
-                    button(format!("Allow  {allow}"), GREEN, true)
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, cx| this.act(Action::Allow, cx))),
-                )
-                .child(
-                    button(format!("Deny  {deny}"), RED, true)
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, cx| this.act(Action::Deny, cx))),
-                ),
+                .child(answer("deny", "Deny", Action::Deny, Kind::Danger))
+                .child(answer("allow", "Allow", Action::Allow, Kind::Main)),
         )
     }
 
-    /// One pane: its session's terminal (or an empty-pane hint), absolutely
-    /// placed at `frame` inside the pane area.
-    fn pane(&self, pane: PaneId, frame: Rect, focused: bool, window_focused: bool, m: CellMetrics, cx: &mut Context<Self>) -> Div {
-        #[allow(clippy::cast_possible_truncation, reason = "pixel coordinates")]
-        let (x, y, w, h) = (frame.x as f32, frame.y as f32, frame.w as f32, frame.h as f32);
-        let multi = self.surfaces.visible(self.pane_area).len() > 1;
-        let mut el = div()
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(w))
-            .h(px(h))
-            .overflow_hidden()
-            .bg(hsla(theme::BACKGROUND))
+    /// Whose terminal it is, above it.
+    fn pane_header(&self, pane: PaneId, is_focused: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let p = t();
+        let look = Type(12.0, if is_focused { FontWeight::SEMIBOLD } else { FontWeight::NORMAL });
+        let ink = if is_focused { p.ink } else { p.muted };
+        let session = self.surfaces.session_of(pane);
+        let name = session.and_then(agent_of);
+        let agent = name.and_then(|n| self.store.board.as_ref()?.known(n));
+        let mut all = row(8.0)
+            .id(("pane-header", pane))
+            .relative()
+            .flex_none()
+            .h(px(PANE_HEADER))
+            .w_full()
+            .px(px(12.0))
+            .border_b_1()
+            .border_color(c(p.border))
+            .bg(c(if is_focused { p.surface } else { p.sidebar_ground }));
+        if is_focused {
+            all = all.child(div().absolute().top_0().left_0().w_full().h(px(1.5)).bg(c(p.border_focused)));
+        }
+        let (mark, said) = if let Some(a) = agent {
+            let mark = if a.is_live {
+                smooth_flow_client::palette::Glyph::of_agent(a)
+            } else {
+                smooth_flow_client::palette::Glyph::Quiet
+            };
+            (Some(mark), vec![a.name.clone(), a.runs_on(), a.doing()])
+        } else if let Some(s) = session.and_then(|id| self.sessions.get(id)) {
+            let note = self.attention.get(&s.id);
+            let said = vec![
+                title::tab_title(s, &self.home),
+                harness_title(&s.kind).to_string(),
+                pages::state_label(s.state, note, unix_now()),
+                pages::reference(s),
+            ];
+            (Some(pages::state_glyph(s.state, note)), said)
+        } else if let Some(name) = name {
+            (None, vec![name.to_string()])
+        } else {
+            (None, vec!["empty · pick a session in the sidebar".to_string()])
+        };
+        let said: Vec<String> = said.into_iter().filter(|s| !s.is_empty()).collect();
+        all = all.children(mark.map(glyph)).child(line(look, ink, said.join(" · ")).flex_1());
+        let board = self.surfaces.tab().board.as_ref().filter(|_| agent.is_some());
+        if let Some(b) = board.filter(|b| self.store.crew(&b.place).len() > 1) {
+            let (label, about) = if b.only.is_some() {
+                ("Show all", "Show everybody on this project")
+            } else {
+                ("Only this", "Give this agent the whole tab")
+            };
+            let el = pill(MICRO, p.muted, label)
+                .id(("zoom", pane))
+                .cursor_pointer()
+                .hover(|s| s.border_color(c(p.border_focused)).text_color(c(p.ink)));
+            let el = hint(el, with_chord(about, &self.chord_hint(Action::ZoomPane)));
+            all = all.child(el.on_click(Self::on(cx, move |ws, _, cx| {
+                ws.focus_pane(pane);
+                ws.act(Action::ZoomPane, cx);
+            })));
+        }
+        all
+    }
+
+    /// One pane: its header, then its session's terminal or a note.
+    fn pane(&self, f: &PaneFrame, is_focused: bool, is_window_focused: bool, m: CellMetrics, cx: &mut Context<Self>) -> Div {
+        let p = t();
+        let pane = f.pane;
+        let body = Rect {
+            y: f.rect.y + f64::from(PANE_HEADER),
+            ..f.rect
+        };
+        let el = placed(f.rect)
+            .flex()
+            .flex_col()
+            .bg(solid(p.terminal.background))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    this.surfaces.focus_pane(pane);
-                    cx.notify();
+                cx.listener(move |ws, _: &MouseDownEvent, window, cx| {
+                    window.focus(&ws.focus.clone(), cx);
+                    if ws.surfaces.focused_pane() != pane {
+                        ws.focus_pane(pane);
+                        ws.changed(cx);
+                    }
                 }),
             )
             // Wheel and trackpad: the history, or the program's mouse
             // reports / arrow keys (Ghostty's rules, `Core::wheel`).
-            .on_scroll_wheel(cx.listener(move |this, ev: &ScrollWheelEvent, _, cx| {
+            .on_scroll_wheel(cx.listener(move |ws, ev: &ScrollWheelEvent, _, cx| {
                 let lines = f32::from(ev.delta.pixel_delta(px(m.height)).y) / m.height;
-                let (ox, oy) = this.pane_origin;
-                let cell = |at: f32, origin: f32, size: f32| {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a clamped, non-negative cell index")]
-                    let i = ((at - origin - PANE_PADDING) / size).max(0.0) as usize;
-                    i
-                };
-                let col = cell(f32::from(ev.position.x), ox + x, m.width);
-                let row = cell(f32::from(ev.position.y), oy + y, m.height);
-                if this.wheel(pane, lines, col, row) {
+                let (col, row) = ws.cell_at(body, ev.position, m);
+                if ws.wheel(pane, lines, col, row) {
                     cx.notify();
                 }
-            }));
-        if multi {
-            el = el.border_1().border_color(hsla(if focused { ACCENT } else { BORDER }));
-        }
-        let hint_text = self.pane_hint(pane);
+            }))
+            .child(self.pane_header(pane, is_focused, cx));
+        let note = self.pane_hint(pane);
         let term = self.surfaces.session_of(pane).and_then(|id| self.terminals.get(id));
-        let (Some(term), None) = (term, &hint_text) else {
-            let hint_text = hint_text.unwrap_or_else(|| "attaching…".to_string());
-            return el.flex().items_center().justify_center().text_color(hsla(MUTED)).child(hint_text);
+        let (Some(term), None) = (term, &note) else {
+            let note = note.unwrap_or_else(|| "attaching…".to_string());
+            let note = text(CALLOUT, p.muted, note).max_w(px(360.0)).text_center();
+            return el.child(div().flex_1().flex().items_center().justify_center().p(px(16.0)).child(note));
         };
-        let block = focused && window_focused;
-        let screen = term.screen(block);
+        el.child(self.screen(term, is_focused && is_window_focused, m))
+    }
+
+    /// The cell of a pane whose terminal is at `body` that is under `at`.
+    fn cell_at(&self, body: Rect, at: Point<Pixels>, m: CellMetrics) -> (usize, usize) {
+        let (ox, oy) = self.pane_origin;
+        let cell = |at: f32, from: f64, origin: f32, size: f32| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a clamped, non-negative cell index")]
+            let i = ((at - origin - from as f32 - PANE_PADDING) / size).max(0.0) as usize;
+            i
+        };
+        (cell(f32::from(at.x), body.x, ox, m.width), cell(f32::from(at.y), body.y, oy, m.height))
+    }
+
+    /// A terminal's text, its cursor, and how far back it is scrolled.
+    fn screen(&self, term: &smoothflow_desktop::terminal::TerminalModel, has_keyboard: bool, m: CellMetrics) -> Div {
+        let p = t();
+        let screen = term.screen(has_keyboard);
         let family = mono_family();
         let mut body = div()
             .absolute()
@@ -333,14 +328,14 @@ impl Workspace {
             .flex()
             .flex_col()
             .font_family(family)
-            .text_size(px(FONT_SIZE))
+            .text_size(px(self.saved.font_size))
             .line_height(px(m.height));
         for runs in &screen.rows {
             let mut text = String::new();
             let mut text_runs = Vec::with_capacity(runs.len() + 1);
             for run in runs {
                 text.push_str(&run.text);
-                let mut color = hsla(run.fg);
+                let mut color = solid(run.fg);
                 if run.faint {
                     color.a = FAINT_ALPHA;
                 }
@@ -352,7 +347,7 @@ impl Workspace {
                         ..font(family)
                     },
                     color,
-                    background_color: run.bg.map(hsla),
+                    background_color: run.bg.map(solid),
                     underline: run.underline.then(|| UnderlineStyle {
                         thickness: px(1.0),
                         color: Some(color),
@@ -369,7 +364,7 @@ impl Workspace {
                 text_runs.push(TextRun {
                     len: 1,
                     font: font(family),
-                    color: hsla(theme::FOREGROUND),
+                    color: solid(p.terminal.foreground),
                     background_color: None,
                     underline: None,
                     strikethrough: None,
@@ -377,373 +372,196 @@ impl Workspace {
             }
             body = body.child(div().h(px(m.height)).whitespace_nowrap().child(StyledText::new(text).with_runs(text_runs)));
         }
-        el = el.child(body);
+        let mut el = div().relative().flex_1().overflow_hidden().child(body);
         // Scrolled back: a quiet note of how far, top right, until typing
         // or Shift+End brings the screen back.
         let below = term.scrollbar().below();
         if below > 0 {
+            let s = if below == 1 { "" } else { "s" };
+            let note = pill(MICRO, p.muted, format!("↑ {below} line{s} back · Shift+End"));
+            el = el.child(note.absolute().top(px(6.0)).right(px(10.0)));
+        }
+        if let Some((row, col)) = screen.cursor.filter(|_| !has_keyboard) {
+            #[allow(clippy::cast_precision_loss, reason = "small grid indices")]
+            let (x, y) = (PANE_PADDING + col as f32 * m.width, PANE_PADDING + row as f32 * m.height);
             el = el.child(
                 div()
                     .absolute()
-                    .top(px(4.0))
-                    .right(px(10.0))
-                    .px_2()
-                    .py_0p5()
-                    .rounded_md()
-                    .bg(Hsla { a: 0.85, ..hsla(SURFACE) })
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(m.width))
+                    .h(px(m.height))
                     .border_1()
-                    .border_color(hsla(BORDER))
-                    .text_xs()
-                    .text_color(hsla(SUBTLE))
-                    .child(format!("↑ {below} line{} back · Shift+End", if below == 1 { "" } else { "s" })),
+                    .border_color(solid(p.terminal.cursor)),
             );
-        }
-        if !block {
-            if let Some((row, col)) = screen.cursor {
-                #[allow(clippy::cast_precision_loss, reason = "small grid indices")]
-                let (cx0, cy0) = (PANE_PADDING + col as f32 * m.width, PANE_PADDING + row as f32 * m.height);
-                el = el.child(
-                    div()
-                        .absolute()
-                        .left(px(cx0))
-                        .top(px(cy0))
-                        .w(px(m.width))
-                        .h(px(m.height))
-                        .border_1()
-                        .border_color(hsla(theme::CURSOR)),
-                );
-            }
         }
         el
     }
 
-    fn sheet_view(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let s = self.sheet.as_ref()?;
-        let focus_ring = |f: Focus| if s.focus == f { ACCENT } else { BORDER };
-        let mut kinds = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_1()
-            .rounded_md()
-            .border_1()
-            .border_color(hsla(focus_ring(Focus::Kind)));
-        for (i, row) in s.rows.iter().enumerate() {
-            let selected = i == s.kind;
-            let color = if !row.enabled {
-                MUTED
-            } else if row.needs_setup {
-                AMBER
-            } else {
-                theme::FOREGROUND
-            };
-            let mut r = div()
-                .px_2()
-                .py_0p5()
-                .rounded_sm()
-                .text_sm()
-                .text_color(hsla(color))
-                .cursor_pointer()
-                .child(row.label.clone());
-            if selected {
-                r = r.bg(hsla(BORDER));
-            }
-            kinds = kinds.child(r.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    if let Some(s) = &mut this.sheet {
-                        s.kind = i;
-                        s.focus = Focus::Kind;
-                    }
-                    cx.notify();
-                }),
-            ));
-        }
-        let mut detail = div().flex().flex_col();
-        if let Some(r) = s.selected() {
-            if let Some(reason) = r.reason.clone().filter(|_| !r.enabled || r.needs_setup) {
-                detail = detail.child(div().text_xs().text_color(hsla(if r.enabled { AMBER } else { MUTED })).child(reason));
-            }
-            if let Some(fix) = r.fix.clone() {
-                detail = detail.child(div().text_xs().font_family(mono_family()).text_color(hsla(SUBTLE)).child(format!("fix: {fix}")));
-            }
-        }
-        let field = |f: &smoothflow_desktop::field::Field, focused: bool, placeholder: String| {
-            let (before, after) = f.split();
-            let mut d = div()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .border_1()
-                .border_color(hsla(if focused { ACCENT } else { BORDER }))
-                .font_family(mono_family())
-                .text_sm();
-            if f.text().is_empty() && !focused {
-                d = d.text_color(hsla(MUTED)).child(placeholder);
-            } else if focused {
-                d = d
-                    .flex()
-                    .child(before.to_string())
-                    .child(div().w(px(1.5)).h(px(FONT_SIZE + 2.0)).bg(hsla(theme::CURSOR)))
-                    .child(after.to_string());
-                if f.text().is_empty() {
-                    d = d.child(div().text_color(hsla(MUTED)).child(placeholder));
-                }
-            } else {
-                d = d.child(f.text().to_string());
-            }
-            d
+    /// The line between two panes, which can be dragged.
+    fn divider(&self, i: usize, d: Divider, cx: &Context<Self>) -> Stateful<Div> {
+        let p = t();
+        let half = f64::from(GRAB) / 2.0;
+        let (r, w) = (d.within, f64::from(GRAB));
+        let (at, is_dragged) = (d.at.round(), self.ui.drag.is_some_and(|g| (g.a, g.b) == (d.a, d.b)));
+        let grab = if d.is_horizontal {
+            Rect { x: at - half, w, ..r }
+        } else {
+            Rect { y: at - half, h: w, ..r }
         };
-        let inferred_dir = s
-            .inferred
-            .as_ref()
-            .map(|i| smooth_flow_client::directory::abbreviate(&i.worktree, &self.home))
-            .filter(|w| !w.is_empty())
-            .unwrap_or_else(|| "search repos, or type ~/… or /…".into());
-        let dir_field = field(&s.directory, s.focus == Focus::Directory, inferred_dir).on_mouse_down(
+        let mark = div().bg(c(if is_dragged { p.border_focused } else { p.border_strong }));
+        let el = placed(grab).id(("divider", i)).flex().items_center().justify_center();
+        let el = if d.is_horizontal {
+            el.cursor_col_resize().child(mark.w(px(1.0)).h_full())
+        } else {
+            el.cursor_row_resize().child(mark.h(px(1.0)).w_full())
+        };
+        el.on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                if let Some(s) = &mut this.sheet {
-                    s.focus = Focus::Directory;
+            cx.listener(move |ws, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if ev.click_count > 1 {
+                    ws.move_divider(d, 0.5);
+                } else {
+                    ws.ui.drag = Some(d);
                 }
                 cx.notify();
             }),
-        );
-        let mut matches = div().flex().flex_col();
-        if s.focus == Focus::Directory {
-            for (i, r) in s.matches.iter().take(8).enumerate() {
-                let path = r.path.clone();
-                let mut m = div()
-                    .px_2()
-                    .text_xs()
-                    .font_family(mono_family())
-                    .cursor_pointer()
-                    .text_color(hsla(theme::FOREGROUND))
-                    .child(format!(
-                        "{}{}",
-                        smooth_flow_client::directory::abbreviate(&r.path, &self.home),
-                        r.branch.as_deref().map(|b| format!("  ({b})")).unwrap_or_default()
-                    ));
-                if i == s.highlighted {
-                    m = m.bg(hsla(BORDER));
-                }
-                matches = matches.child(m.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                        let fx = this.sheet.as_mut().map(|s| vec![s.pick(&path)]).unwrap_or_default();
-                        this.run_effects(fx, cx);
-                    }),
-                ));
-            }
-            if s.scanning {
-                matches = matches.child(div().px_2().text_xs().text_color(hsla(MUTED)).child("indexing repos…"));
-            }
-        }
-        let context = s.context_lines().map_or_else(
-            || div().text_xs().text_color(hsla(MUTED)).child("reading the context…"),
-            |(t, facts, note)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .p_2()
-                    .rounded_md()
-                    .bg(hsla(SURFACE))
-                    .child(div().text_sm().child(t))
-                    .child(div().text_xs().font_family(mono_family()).text_color(hsla(MUTED)).child(facts))
-                    .children(note.map(|n| div().text_xs().text_color(hsla(MUTED)).child(n)))
-            },
-        );
-        let prompt = field(&s.prompt, s.focus == Focus::Prompt, "Prompt (optional)".into()).on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                if let Some(s) = &mut this.sheet {
-                    s.focus = Focus::Prompt;
-                }
-                cx.notify();
-            }),
-        );
-        let can_start = s.can_start();
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .w(px(560.0))
-            .p_4()
-            .rounded_lg()
-            .bg(hsla(theme::BACKGROUND))
-            .border_1()
-            .border_color(hsla(BORDER))
-            .text_color(hsla(theme::FOREGROUND))
-            .child(div().text_lg().child("New session"))
-            .child(div().text_xs().text_color(hsla(SUBTLE)).child("Kind"))
-            .child(kinds)
-            .child(detail)
-            .child(div().text_xs().text_color(hsla(SUBTLE)).child("Directory"))
-            .child(dir_field)
-            .child(matches)
-            .child(context)
-            .child(prompt)
-            .children(s.error.clone().map(|e| div().text_xs().text_color(hsla(RED)).child(e)))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(hsla(MUTED))
-                            .child("Tab moves · ↑↓ choose · Enter starts · Esc cancels"),
-                    )
-                    .child(button("Cancel", SUBTLE, true).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                            this.sheet = None;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(button("Start", ACCENT, can_start).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                            let fx = this
-                                .sheet
-                                .as_ref()
-                                .and_then(|s| s.new_session())
-                                .map(smoothflow_desktop::sheet::Effect::Start)
-                                .into_iter()
-                                .collect();
-                            this.run_effects(fx, cx);
-                        }),
-                    )),
-            );
-        Some(scrim().child(card))
-    }
-
-    fn dialog_view(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let d = self.dialog.as_ref()?;
-        let mut buttons = div().flex().justify_end().gap_2();
-        if d.offers_dont_ask {
-            buttons = buttons.child(
-                div()
-                    .text_xs()
-                    .text_color(hsla(MUTED))
-                    .cursor_pointer()
-                    .child("Don't ask again")
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, cx| this.dont_ask_again(cx))),
-            );
-        }
-        buttons = buttons.child(button(format!("{} (Enter)", d.cancel), ACCENT, true).on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.dialog = None;
-                cx.notify();
-            }),
-        ));
-        for (i, (label, c)) in d.buttons.iter().enumerate() {
-            let c = c.clone();
-            let destructive = i + 1 == d.buttons.len();
-            buttons = buttons.child(button(label.clone(), if destructive { RED } else { SUBTLE }, true).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| this.confirm(c.clone(), cx)),
-            ));
-        }
-        Some(
-            scrim().child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .w(px(440.0))
-                    .p_4()
-                    .rounded_lg()
-                    .bg(hsla(theme::BACKGROUND))
-                    .border_1()
-                    .border_color(hsla(BORDER))
-                    .text_color(hsla(theme::FOREGROUND))
-                    .child(div().text_lg().child(d.title.clone()))
-                    .children(d.message.lines().map(|l| div().text_sm().text_color(hsla(SUBTLE)).child(l.to_string())))
-                    .child(buttons),
-            ),
         )
     }
-}
 
-fn scrim() -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(Hsla { a: 0.6, ..hsla(0x11111b) })
-        // Modal: clicks must not reach the panes and fleet rows beneath.
-        .occlude()
+    fn move_divider(&mut self, d: Divider, to: f64) {
+        let tab = self.surfaces.tab_mut();
+        tab.root = tab.root.setting_fraction(to, d.a, d.b);
+    }
+
+    fn drag(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.ui.drag else { return };
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.ui.drag = None;
+        } else {
+            let (x, y) = (f32::from(ev.position.x) - self.pane_origin.0, f32::from(ev.position.y) - self.pane_origin.1);
+            self.move_divider(d, d.fraction_at(f64::from(x), f64::from(y)));
+        }
+        cx.notify();
+    }
+
+    /// The page, or the tabs with their terminals.
+    fn center(&mut self, size: (f32, f32), window: &mut Window, m: CellMetrics, cx: &mut Context<Self>) -> Div {
+        let base = div().relative().flex().flex_col().w(px(size.0)).flex_none().h_full().overflow_hidden();
+        if self.page.is_some() {
+            // Nothing is attached while a page covers the terminals.
+            self.layout(
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.0,
+                    h: 0.0,
+                },
+                m,
+            );
+            return base.children(self.part(What::Page).map(|v| v.cached(StyleRefinement::default().size_full())));
+        }
+        // A click may have moved the focus to a session the tab can't show.
+        self.sync_center();
+        let has_tabs = self.surfaces.tabs.len() > 1;
+        let approval = self.approval_bar(cx);
+        let has_views = self.surfaces.tab().board.is_none() && self.surfaces.focused_session().is_some();
+        let top = [
+            (has_tabs, TAB_BAR_HEIGHT),
+            (approval.is_some(), APPROVAL_HEIGHT),
+            (has_views, CENTER_TABS_HEIGHT),
+        ]
+        .iter()
+        .map(|(is, h)| if *is { *h } else { 0.0 })
+        .sum::<f32>();
+        self.pane_origin.1 = top;
+        let mut area = div().relative().flex_1().overflow_hidden();
+        if self.center == CenterTab::Diff {
+            // The terminals stay attached at their size while the Diff is up.
+            area = area.child(self.diff_panel(window, cx));
+        } else {
+            let bounds = Rect {
+                x: 0.0,
+                y: 0.0,
+                w: f64::from(size.0),
+                h: f64::from((size.1 - top).max(0.0)),
+            };
+            // Lays the panes out and attaches/resizes their sessions to match.
+            let frames = self.layout(bounds, m);
+            let focused = self.surfaces.focused_pane();
+            let has_keyboard = self.focus.is_focused(window) && window.is_window_active();
+            for f in &frames {
+                area = area.child(self.pane(f, f.pane == focused, has_keyboard, m, cx));
+            }
+            if frames.len() > 1 {
+                let all = self.surfaces.tab().root.dividers(bounds);
+                area = area.children(all.into_iter().enumerate().map(|(i, d)| self.divider(i, d, cx)));
+            }
+        }
+        base.children(has_tabs.then(|| self.tab_bar(cx)))
+            .children(approval)
+            .children(has_views.then(|| self.center_tabs(cx)))
+            .child(area)
+    }
 }
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let m = *self.metrics.get_or_insert_with(|| measure(window));
-        let viewport = window.viewport_size();
-        let sidebar_w = if self.sidebar_visible { SIDEBAR_WIDTH } else { 0.0 };
-        let strip = self.surfaces.tabs.len() > 1;
-        let approval = self.approval_bar(cx);
-        let tabs = self.surfaces.focused_session().is_some();
-        let top =
-            if strip { TAB_STRIP_HEIGHT } else { 0.0 } + if approval.is_some() { APPROVAL_HEIGHT } else { 0.0 } + if tabs { CENTER_TABS_HEIGHT } else { 0.0 };
-        let pane_area = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: f64::from((f32::from(viewport.width) - sidebar_w).max(0.0)),
-            h: f64::from((f32::from(viewport.height) - top).max(0.0)),
-        };
-        // A click may have moved the focus to a session the tab can't show.
-        self.sync_center();
-        // Where the pane area starts in the window, for wheel positions.
-        self.pane_origin = (sidebar_w, top);
-        let mut area = div().relative().flex_1().overflow_hidden();
-        if self.center == CenterTab::Diff {
-            // The terminals stay attached at their size while the Diff is up.
-            area = area.child(self.diff_panel(cx));
-        } else {
-            // Lays the panes out and attaches/resizes their sessions to match.
-            let visible = self.layout(pane_area, m);
-            let focused_pane = self.surfaces.focused_pane();
-            let window_focused = self.focus.is_focused(window);
-            for f in &visible {
-                area = area.child(self.pane(f.pane, f.rect, f.pane == focused_pane, window_focused, m, cx));
+        let p = t();
+        self.clear_sent(window, cx);
+        self.settle(window, cx);
+        #[allow(clippy::float_cmp, reason = "the size it was measured at")]
+        let m = match self.metrics {
+            Some(m) if self.measured_at == self.saved.font_size => m,
+            _ => {
+                self.measured_at = self.saved.font_size;
+                *self.metrics.insert(measure(self.saved.font_size, window))
             }
-        }
-        let mut center = div().flex().flex_col().flex_1().h_full().overflow_hidden();
-        if strip {
-            center = center.child(self.tab_strip(cx));
-        }
-        if let Some(a) = approval {
-            center = center.child(a);
-        }
-        if tabs {
-            center = center.child(self.center_tabs(cx));
-        }
-        center = center.child(area);
-        let mut root = div()
+        };
+        let viewport = window.viewport_size();
+        let left = if self.saved.sidebar_visible { SIDEBAR_WIDTH } else { 0.0 };
+        let has_panel = self.page.is_none() && self.saved.panel_visible && self.subject().is_some();
+        let right = if has_panel { PANEL_WIDTH } else { 0.0 };
+        self.pane_origin = (left, 0.0);
+        let width = (f32::from(viewport.width) - left - right).max(0.0);
+        let center = self.center((width, f32::from(viewport.height)), window, m, cx);
+        let side = |w: f32| StyleRefinement::default().w(px(w)).h_full().flex_none();
+        let sidebar = self.part(What::Sidebar).filter(|_| left > 0.0).map(|v| v.cached(side(left)));
+        let panel = self.part(What::Panel).filter(|_| has_panel).map(|v| v.cached(side(right)));
+
+        // The terminal, and what is modal, take every key; on a page Tab moves
+        // from field to field.
+        let is_modal = self.sheet.is_some() || self.dialog.is_some();
+        let takes_keys = self.focus.is_focused(window) && (is_modal || self.page.is_none());
+        div()
             .relative()
             .flex()
             .size_full()
-            .bg(hsla(theme::BACKGROUND))
-            .text_color(hsla(theme::FOREGROUND))
+            .bg(c(p.ground))
+            .text_color(c(p.ink))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key));
-        if self.sidebar_visible {
-            root = root.child(self.sidebar(cx));
-        }
-        root = root.child(center);
-        if let Some(s) = self.sheet_view(cx) {
-            root = root.child(s);
-        }
-        if let Some(d) = self.dialog_view(cx) {
-            root = root.child(d);
-        }
-        root
+            .key_context(if takes_keys { "Terminal" } else { "Workspace" })
+            .capture_any_mouse_down(|_, _, _| ui::clicked())
+            .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(|ws, _: &SearchUp, _, cx| ws.step_search(-1, cx)))
+            .on_action(cx.listener(|ws, _: &SearchDown, _, cx| ws.step_search(1, cx)))
+            .on_action(cx.listener(|ws, _: &Leave, _, cx| ws.leave(cx)))
+            .on_mouse_move(cx.listener(Self::drag))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|ws, _: &MouseUpEvent, _, cx| {
+                    if ws.ui.drag.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .children(sidebar)
+            .child(center.children(self.notice_bar(cx)))
+            .children(panel)
+            .children(self.search_view(window, cx))
+            .children(self.rename_view(window, cx))
+            .children(self.sheet_view(cx))
+            .children(self.dialog_view(cx))
     }
 }

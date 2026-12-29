@@ -1,8 +1,9 @@
-//! The two HTTP reads the New Session sheet makes (spec §2, §6):
-//! `GET /api/flow/repos?q=` and `GET /api/flow/infer?cwd=`, with the local
-//! token in `X-Smooth-Token`. The daemon is plain HTTP on localhost (or a
-//! WSL/remote address the user pointed us at), so this is a small blocking
-//! HTTP/1.1 client run off the UI thread — no TLS, no pooling.
+//! The daemon over HTTP: the two reads the New Session sheet makes (spec §2,
+//! §6: `GET /api/flow/repos?q=` and `GET /api/flow/infer?cwd=`) and the
+//! board's ([`crate::board_store`]), with the local token in
+//! `X-Smooth-Token`. The daemon is plain HTTP on localhost (or a WSL/remote
+//! address the user pointed us at), so this is a small blocking HTTP/1.1
+//! client run off the UI thread — no TLS, no pooling.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -76,13 +77,18 @@ pub fn infer_path(cwd: Option<&str>) -> String {
     }
 }
 
-/// The request bytes.
+/// The request bytes: a GET, or a POST of the JSON `body`.
 #[must_use]
-pub fn request(endpoint: &Endpoint, path: &str) -> String {
+pub fn request(endpoint: &Endpoint, path: &str, body: Option<&str>) -> String {
     let token = endpoint.token.as_deref().map(|t| format!("X-Smooth-Token: {t}\r\n")).unwrap_or_default();
+    let (method, kind) = body.map_or_else(
+        || ("GET", String::new()),
+        |b| ("POST", format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len())),
+    );
     format!(
-        "GET {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\n{token}Connection: close\r\n\r\n",
-        endpoint.addr
+        "{method} {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\n{token}{kind}Connection: close\r\n\r\n{}",
+        endpoint.addr,
+        body.unwrap_or_default()
     )
 }
 
@@ -127,11 +133,12 @@ pub fn dechunk(mut body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// GET `path` and parse the JSON body.
+/// Ask for `path`, or POST `body` to it, waiting at most `patience` for an
+/// answer. Returns its status and body, whatever the status.
 ///
 /// # Errors
-/// Connection, HTTP status or JSON failures, as text for the sheet to show.
-pub fn get_json(endpoint: &Endpoint, path: &str) -> Result<Value, String> {
+/// When there is no answer, as text.
+pub fn ask(endpoint: &Endpoint, path: &str, body: Option<&str>, patience: Duration) -> Result<(u16, Vec<u8>), String> {
     let addr = endpoint
         .addr
         .to_socket_addrs()
@@ -139,12 +146,20 @@ pub fn get_json(endpoint: &Endpoint, path: &str) -> Result<Value, String> {
         .next()
         .ok_or_else(|| format!("{}: no address", endpoint.addr))?;
     let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| e.to_string())?;
-    stream.set_read_timeout(Some(TIMEOUT)).map_err(|e| e.to_string())?;
+    stream.set_read_timeout(Some(patience)).map_err(|e| e.to_string())?;
     stream.set_write_timeout(Some(TIMEOUT)).map_err(|e| e.to_string())?;
-    stream.write_all(request(endpoint, path).as_bytes()).map_err(|e| e.to_string())?;
+    stream.write_all(request(endpoint, path, body).as_bytes()).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-    let (status, body) = parse_response(&raw)?;
+    parse_response(&raw)
+}
+
+/// GET `path` and parse the JSON body.
+///
+/// # Errors
+/// Connection, HTTP status or JSON failures, as text for the sheet to show.
+pub fn get_json(endpoint: &Endpoint, path: &str) -> Result<Value, String> {
+    let (status, body) = ask(endpoint, path, None, TIMEOUT)?;
     if !(200..300).contains(&status) {
         return Err(format!("HTTP {status}"));
     }
@@ -177,14 +192,20 @@ mod tests {
             addr: "127.0.0.1:9".into(),
             token: Some("tok".into()),
         };
-        let r = request(&e, &repos_path("my repo", 20));
+        let r = request(&e, &repos_path("my repo", 20), None);
         assert!(r.starts_with("GET /api/flow/repos?q=my%20repo&limit=20 HTTP/1.1\r\n"), "{r}");
         assert!(r.contains("X-Smooth-Token: tok\r\n") && r.ends_with("\r\n\r\n"));
         let open = Endpoint {
             addr: "h:1".into(),
             token: None,
         };
-        assert!(!request(&open, "/x").contains("X-Smooth-Token"));
+        assert!(!request(&open, "/x", None).contains("X-Smooth-Token"));
+        let post = request(&e, "/api/board/send", Some(r#"{"body":"é"}"#));
+        assert!(
+            post.starts_with("POST /api/board/send HTTP/1.1\r\n") && post.contains("Content-Length: 13\r\n"),
+            "bytes, not letters: {post}"
+        );
+        assert!(post.ends_with("\r\n\r\n{\"body\":\"é\"}"));
         assert_eq!(infer_path(Some("/w/a b")), "/api/flow/infer?cwd=%2Fw%2Fa%20b");
         assert_eq!(infer_path(Some(" ")), "/api/flow/infer");
     }

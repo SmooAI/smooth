@@ -8,22 +8,10 @@
 use std::cell::RefCell;
 
 use crate::ghostty::{self, flag, mode, Scroll, Scrollbar, Snapshot, Vt};
+use crate::theme::Terminal as Colors;
 
 /// An sRGB color, `0xRRGGBB`.
 pub type Rgb = u32;
-
-/// Catppuccin Mocha: the SmoothFlow default theme (Client Spec §10).
-pub mod theme {
-    use super::Rgb;
-    pub const FOREGROUND: Rgb = 0xcdd6f4;
-    pub const BACKGROUND: Rgb = 0x1e1e2e;
-    pub const CURSOR: Rgb = 0xf5e0dc;
-    /// ANSI 0–15.
-    pub const ANSI: [Rgb; 16] = [
-        0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de, 0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5,
-        0xa6adc8,
-    ];
-}
 
 /// Lines of history libghostty-vt keeps.
 const SCROLLBACK: usize = 10_000;
@@ -91,27 +79,38 @@ pub struct TerminalModel {
     vt: RefCell<Vt>,
     cols: usize,
     rows: usize,
+    colors: &'static Colors,
+}
+
+/// `colors` as libghostty-vt takes them.
+fn with_theme<T>(colors: &Colors, f: impl FnOnce(&ghostty::Theme<'_>) -> T) -> T {
+    f(&ghostty::Theme {
+        foreground: colors.foreground,
+        background: colors.background,
+        cursor: colors.cursor,
+        palette: &palette(colors),
+    })
 }
 
 impl TerminalModel {
     /// # Panics
     /// When libghostty-vt cannot allocate a terminal (out of memory).
     #[must_use]
-    pub fn new(cols: usize, rows: usize) -> Self {
+    pub fn new(cols: usize, rows: usize, colors: &'static Colors) -> Self {
         let (cols, rows) = clamp(cols, rows);
-        let palette = palette();
-        let theme = ghostty::Theme {
-            foreground: theme::FOREGROUND,
-            background: theme::BACKGROUND,
-            cursor: theme::CURSOR,
-            palette: &palette,
-        };
-        let vt = Vt::new(dim(cols), dim(rows), SCROLLBACK, &theme).expect("libghostty-vt could not allocate a terminal");
+        let vt = with_theme(colors, |t| Vt::new(dim(cols), dim(rows), SCROLLBACK, t)).expect("libghostty-vt could not allocate a terminal");
         Self {
             vt: RefCell::new(vt),
             cols,
             rows,
+            colors,
         }
+    }
+
+    /// Light or dark. What is on screen already changes too.
+    pub fn set_colors(&mut self, colors: &'static Colors) {
+        self.colors = colors;
+        with_theme(colors, |t| self.vt.get_mut().set_theme(t));
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -226,6 +225,7 @@ impl TerminalModel {
     #[must_use]
     pub fn screen(&self, block_cursor: bool) -> Screen {
         let s = self.snapshot();
+        let theme = self.colors;
         let cursor = s.cursor;
         let mut rows = Vec::with_capacity(s.rows);
         for line in 0..s.rows {
@@ -240,15 +240,15 @@ impl TerminalModel {
                     }
                     continue;
                 }
-                let (mut fg, mut bg) = (cell.fg.unwrap_or(theme::FOREGROUND), cell.bg.unwrap_or(theme::BACKGROUND));
+                let (mut fg, mut bg) = (cell.fg.unwrap_or(theme.foreground), cell.bg.unwrap_or(theme.background));
                 if cell.flags & flag::INVERSE != 0 {
                     std::mem::swap(&mut fg, &mut bg);
                 }
                 let at_cursor = block_cursor && cursor == Some((line, col));
                 if at_cursor {
-                    (fg, bg) = (theme::BACKGROUND, theme::CURSOR);
+                    (fg, bg) = (theme.cursor_text, theme.cursor);
                 }
-                let bg = (bg != theme::BACKGROUND || at_cursor).then_some(bg);
+                let bg = (bg != theme.background || at_cursor).then_some(bg);
                 let bold = cell.flags & flag::BOLD != 0;
                 let italic = cell.flags & flag::ITALIC != 0;
                 let underline = cell.flags & flag::UNDERLINE != 0;
@@ -314,18 +314,18 @@ fn cell_char(codepoint: u32) -> char {
 }
 
 /// The palette libghostty-vt resolves indexed colours through.
-fn palette() -> [Rgb; 256] {
+fn palette(colors: &Colors) -> [Rgb; 256] {
     let mut p = [0; 256];
     for (i, c) in (0..=u8::MAX).zip(p.iter_mut()) {
-        *c = indexed(i);
+        *c = indexed(i, colors);
     }
     p
 }
 
 /// xterm's 256-color palette: 16 theme colors, a 6×6×6 cube, 24 greys.
-fn indexed(i: u8) -> Rgb {
+fn indexed(i: u8, colors: &Colors) -> Rgb {
     match i {
-        0..=15 => theme::ANSI[usize::from(i)],
+        0..=15 => colors.ansi[usize::from(i)],
         16..=231 => {
             let n = u32::from(i - 16);
             let level = |v: u32| if v == 0 { 0 } else { 55 + v * 40 };
@@ -341,28 +341,44 @@ fn indexed(i: u8) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::{DARK, LIGHT};
+
+    const C: &Colors = &DARK.terminal;
+
+    #[test]
+    fn a_change_of_colours_reaches_what_is_on_screen() {
+        let mut t = TerminalModel::new(20, 1, C);
+        t.feed(b"a\x1b[31mb\x1b[0;38;2;1;2;3mc");
+        t.set_colors(&LIGHT.terminal);
+        let runs = t.screen(true).rows.remove(0);
+        assert_eq!(runs[0].fg, LIGHT.terminal.foreground);
+        assert_eq!(runs[1].fg, LIGHT.terminal.ansi[1]);
+        assert_eq!(runs[2].fg, 0x0001_0203, "a colour the program chose itself stays");
+        assert_eq!(runs[3].bg, Some(LIGHT.terminal.cursor));
+        assert_eq!(runs[4].bg, None, "the rest is the pane's own ground");
+    }
 
     #[test]
     fn bytes_become_a_styled_grid() {
-        let mut t = TerminalModel::new(20, 3);
+        let mut t = TerminalModel::new(20, 3, C);
         t.feed(b"hello\r\n\x1b[1;31mred\x1b[0m done");
         assert_eq!(t.line_text(0), "hello");
         assert_eq!(t.line_text(1), "red done");
         let s = t.screen(false);
         let red = &s.rows[1][0];
-        assert_eq!((red.text.as_str(), red.fg, red.bold), ("red", theme::ANSI[1], true));
+        assert_eq!((red.text.as_str(), red.fg, red.bold), ("red", C.ansi[1], true));
         assert_eq!(s.rows[1][1].text.trim(), "done", "the reset run carries the space before it");
         assert_eq!(s.cursor, Some((1, 8)));
     }
 
     #[test]
     fn the_block_cursor_inverts_its_cell_and_hides_with_the_program() {
-        let mut t = TerminalModel::new(10, 2);
+        let mut t = TerminalModel::new(10, 2, C);
         t.feed(b"ab");
         let s = t.screen(true);
         assert_eq!(s.cursor, Some((0, 2)));
-        let cell = s.rows[0].iter().find(|r| r.bg == Some(theme::CURSOR)).map(|r| (r.text.clone(), r.fg));
-        assert_eq!(cell, Some((" ".to_string(), theme::BACKGROUND)), "the cell under the cursor, inverted");
+        let cell = s.rows[0].iter().find(|r| r.bg == Some(C.cursor)).map(|r| (r.text.clone(), r.fg));
+        assert_eq!(cell, Some((" ".to_string(), C.background)), "the cell under the cursor, inverted");
         assert_eq!(s.rows[0][0].text, "ab");
         assert!(t.screen(false).rows[0].iter().all(|r| r.bg.is_none()), "no block when unfocused");
         t.feed(b"\x1b[?25l");
@@ -371,7 +387,7 @@ mod tests {
 
     #[test]
     fn resize_and_palette() {
-        let mut t = TerminalModel::new(10, 2);
+        let mut t = TerminalModel::new(10, 2, C);
         t.resize(40, 10);
         assert_eq!(t.size(), (40, 10));
         let s = t.screen(false);
@@ -382,14 +398,14 @@ mod tests {
         );
         t.resize(0, 0);
         assert_eq!(t.size(), (2, 1), "never a zero-size grid");
-        assert_eq!(indexed(16), 0x000000);
-        assert_eq!(indexed(231), 0xffffff);
-        assert_eq!(indexed(232), 0x080808);
+        assert_eq!(indexed(16, C), 0x000000);
+        assert_eq!(indexed(231, C), 0xffffff);
+        assert_eq!(indexed(232, C), 0x080808);
     }
 
     #[test]
     fn resize_reflows_and_keeps_the_text() {
-        let mut t = TerminalModel::new(10, 3);
+        let mut t = TerminalModel::new(10, 3, C);
         t.feed(b"0123456789abcde");
         assert_eq!((t.line_text(0).as_str(), t.line_text(1).as_str()), ("0123456789", "abcde"));
         t.resize(20, 3);
@@ -401,7 +417,7 @@ mod tests {
 
     #[test]
     fn sgr_colors_resolve_through_the_theme() {
-        let mut t = TerminalModel::new(30, 1);
+        let mut t = TerminalModel::new(30, 1, C);
         // ANSI fg, bright fg, 256-colour fg, truecolor fg, ANSI bg, italic +
         // underline, inverse.
         t.feed(b"\x1b[32ma\x1b[94mb\x1b[38;5;196mc\x1b[38;2;1;2;3md\x1b[0;45me\x1b[0;3;4mf\x1b[0;7mg\x1b[0m");
@@ -412,24 +428,20 @@ mod tests {
                 .cloned()
                 .unwrap_or_else(|| panic!("no run {s:?} in {runs:?}"))
         };
-        assert_eq!(by("a").fg, theme::ANSI[2]);
-        assert_eq!(by("b").fg, theme::ANSI[12]);
-        assert_eq!(by("c").fg, indexed(196));
+        assert_eq!(by("a").fg, C.ansi[2]);
+        assert_eq!(by("b").fg, C.ansi[12]);
+        assert_eq!(by("c").fg, indexed(196, C));
         assert_eq!(by("c").fg, 0xff0000);
         assert_eq!(by("d").fg, 0x010203);
-        assert_eq!((by("e").fg, by("e").bg), (theme::FOREGROUND, Some(theme::ANSI[5])));
+        assert_eq!((by("e").fg, by("e").bg), (C.foreground, Some(C.ansi[5])));
         assert!(by("f").italic && by("f").underline && !by("f").bold);
-        assert_eq!(
-            (by("g").fg, by("g").bg),
-            (theme::BACKGROUND, Some(theme::FOREGROUND)),
-            "inverse swaps the defaults"
-        );
+        assert_eq!((by("g").fg, by("g").bg), (C.background, Some(C.foreground)), "inverse swaps the defaults");
         assert_eq!(runs.last().map(|r| r.bg), Some(None), "the rest of the line is on the pane background");
     }
 
     #[test]
     fn wide_chars_take_two_cells() {
-        let mut t = TerminalModel::new(10, 1);
+        let mut t = TerminalModel::new(10, 1, C);
         t.feed("a漢b".as_bytes());
         assert_eq!(t.line_text(0), "a漢b");
         let s = t.screen(false);
@@ -444,7 +456,7 @@ mod tests {
 
     #[test]
     fn device_attribute_and_status_queries_are_answered() {
-        let mut t = TerminalModel::new(20, 5);
+        let mut t = TerminalModel::new(20, 5, C);
         assert!(t.take_replies().is_empty());
         t.feed(b"\x1b[c");
         assert_eq!(t.take_replies(), b"\x1b[?62;22c", "DA1: a VT220 with ANSI colour, as Ghostty answers");
@@ -457,7 +469,7 @@ mod tests {
 
     #[test]
     fn the_alternate_screen_comes_and_goes() {
-        let mut t = TerminalModel::new(20, 3);
+        let mut t = TerminalModel::new(20, 3, C);
         t.feed(b"shell$ ");
         t.feed(b"\x1b[?1049h\x1b[H\x1b[2Jfull-screen app");
         assert_eq!(t.line_text(0), "full-screen app");
@@ -468,7 +480,7 @@ mod tests {
 
     #[test]
     fn faint_and_strikethrough_are_their_own_runs() {
-        let mut t = TerminalModel::new(20, 1);
+        let mut t = TerminalModel::new(20, 1, C);
         t.feed(b"a\x1b[2mb\x1b[22;9mc\x1b[2md\x1b[0me");
         let runs = t.screen(false).rows.remove(0);
         let by = |s: &str| {
@@ -493,7 +505,7 @@ mod tests {
 
     #[test]
     fn the_viewport_scrolls_the_history_and_new_output_leaves_it_be() {
-        let mut t = TerminalModel::new(20, 5);
+        let mut t = TerminalModel::new(20, 5, C);
         numbered(&mut t, 50);
         assert!(t.at_bottom());
         assert_eq!(t.line_text(0), "line 47", "the screen: lines 47–50 and the prompt row");
@@ -525,7 +537,7 @@ mod tests {
 
     #[test]
     fn the_alternate_screen_turns_the_wheel_into_arrow_keys() {
-        let mut t = TerminalModel::new(20, 5);
+        let mut t = TerminalModel::new(20, 5, C);
         numbered(&mut t, 30);
         t.feed(b"\x1b[?1049h");
         assert!(t.alt_screen());
@@ -544,7 +556,7 @@ mod tests {
 
     #[test]
     fn a_program_tracking_the_mouse_gets_wheel_reports() {
-        let mut t = TerminalModel::new(20, 5);
+        let mut t = TerminalModel::new(20, 5, C);
         numbered(&mut t, 30);
         // Normal tracking, SGR format — what vim, htop and Claude Code ask for.
         t.feed(b"\x1b[?1000h\x1b[?1006h");
@@ -579,7 +591,7 @@ mod tests {
 
     #[test]
     fn combining_marks_stay_with_their_cell() {
-        let mut t = TerminalModel::new(10, 1);
+        let mut t = TerminalModel::new(10, 1, C);
         t.feed("e\u{301}x".as_bytes());
         assert_eq!(t.line_text(0), "e\u{301}x");
         assert_eq!(t.screen(false).cursor, Some((0, 2)));

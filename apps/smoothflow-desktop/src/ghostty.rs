@@ -17,6 +17,7 @@ struct SfVt {
 
 extern "C" {
     fn sf_vt_new(cols: u16, rows: u16, scrollback: usize, fg: u32, bg: u32, cursor: u32, palette: *const u32) -> *mut SfVt;
+    fn sf_vt_set_theme(t: *mut SfVt, fg: u32, bg: u32, cursor: u32, palette: *const u32);
     fn sf_vt_free(t: *mut SfVt);
     fn sf_vt_write(t: *mut SfVt, data: *const u8, len: usize);
     fn sf_vt_resize(t: *mut SfVt, cols: u16, rows: u16, cell_w: u32, cell_h: u32) -> i32;
@@ -158,6 +159,15 @@ impl Vt {
             )
         };
         NonNull::new(ptr).map(|ptr| Self { ptr })
+    }
+
+    /// Other colours, from now on and for what is on screen already.
+    pub fn set_theme(&mut self, theme: &Theme<'_>) {
+        // SAFETY: `ptr` is live; the palette's 256 u32s outlive the call and
+        // the C side copies them.
+        unsafe {
+            sf_vt_set_theme(self.ptr.as_ptr(), theme.foreground, theme.background, theme.cursor, theme.palette.as_ptr());
+        }
     }
 
     /// Feed pty output.

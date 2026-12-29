@@ -5,6 +5,7 @@
 //! test exercises the code the GUI runs, not a copy of it.
 
 pub mod app_core;
+pub mod board_store;
 pub mod diff;
 pub mod discovery;
 pub mod field;
@@ -14,5 +15,7 @@ pub mod http;
 pub mod keys;
 pub mod layout;
 pub mod net;
+pub mod pages;
 pub mod sheet;
 pub mod terminal;
+pub mod theme;

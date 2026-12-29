@@ -19,6 +19,10 @@ description = "SmoothFlow for Linux and Windows: the agent fleet console with GP
 name = "smoothflow"
 path = "src/main.rs"
 
+[features]
+# Development only: lets a file click, type and take pictures (src/drive.rs).
+drive = ["gpui-kit/test-support"]
+
 [dependencies]
 # GPUI + GPUI Component through the one facade crate that pins a matching set.
 gpui-kit = "0.6.6"

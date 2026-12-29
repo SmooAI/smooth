@@ -187,6 +187,7 @@ impl Sheet {
             pearl_id: inferred.and_then(|i| i.pearl_id.clone()),
             prompt: Some(self.prompt.text().to_string()).filter(|p| !p.trim().is_empty()),
             title: None,
+            cwd_of: None,
         })
     }
 

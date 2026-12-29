@@ -8,6 +8,9 @@ use smooth_flow_client::pane::Rect;
 /// Padding inside a pane around the grid, in pixels.
 pub const PANE_PADDING: f32 = 6.0;
 
+/// The bar above each pane's terminal that says whose it is.
+pub const PANE_HEADER: f32 = 32.0;
+
 /// One terminal cell, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CellMetrics {

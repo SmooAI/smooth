@@ -127,6 +127,20 @@ void sf_vt_free(SfVt *t) {
     free(t);
 }
 
+/// Other default colours, also for what is on screen already.
+void sf_vt_set_theme(SfVt *t, uint32_t fg, uint32_t bg, uint32_t cursor, const uint32_t *palette) {
+    if (!t) return;
+    GhosttyColorRgb cfg = rgb(fg), cbg = rgb(bg), ccursor = rgb(cursor);
+    ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &cfg);
+    ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &cbg);
+    ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &ccursor);
+    if (palette) {
+        GhosttyColorRgb p[256];
+        for (int i = 0; i < 256; i++) p[i] = rgb(palette[i]);
+        ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, p);
+    }
+}
+
 /// A terminal of `cols` x `rows` with `scrollback` lines of history, on the
 /// given theme (`palette` is 256 0xRRGGBB entries). NULL on failure.
 SfVt *sf_vt_new(uint16_t cols, uint16_t rows, size_t scrollback, uint32_t fg, uint32_t bg, uint32_t cursor, const uint32_t *palette) {
@@ -146,15 +160,7 @@ SfVt *sf_vt_new(uint16_t cols, uint16_t rows, size_t scrollback, uint32_t fg, ui
     ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_USERDATA, t);
     ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)on_write_pty);
     ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES, (const void *)on_device_attributes);
-    GhosttyColorRgb cfg = rgb(fg), cbg = rgb(bg), ccursor = rgb(cursor);
-    ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &cfg);
-    ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &cbg);
-    ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &ccursor);
-    if (palette) {
-        GhosttyColorRgb p[256];
-        for (int i = 0; i < 256; i++) p[i] = rgb(palette[i]);
-        ghostty_terminal_set(t->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, p);
-    }
+    sf_vt_set_theme(t, fg, bg, cursor, palette);
     return t;
 }
 

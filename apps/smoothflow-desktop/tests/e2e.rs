@@ -33,12 +33,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::channel::mpsc::UnboundedReceiver;
+use smooth_flow_client::board::Place;
 use smooth_flow_client::diff::{Base, LineKind};
 use smooth_flow_client::gate::CenterTab;
 use smooth_flow_client::keymap::{Action, Keymap, Platform};
 use smooth_flow_client::pane::Rect;
 use smooth_flow_client::SessionState;
-use smoothflow_desktop::app_core::{Confirmed, Connection, Core};
+use smoothflow_desktop::app_core::{Confirmed, Connection, Core, Shown};
 use smoothflow_desktop::discovery;
 use smoothflow_desktop::keys::Key;
 use smoothflow_desktop::layout::CellMetrics;
@@ -58,7 +59,7 @@ const AREA: Rect = Rect {
     x: 0.0,
     y: 0.0,
     w: 80.0 * 8.0 + 2.0 * smoothflow_desktop::layout::PANE_PADDING as f64,
-    h: 24.0 * 16.0 + 2.0 * smoothflow_desktop::layout::PANE_PADDING as f64,
+    h: 24.0 * 16.0 + 2.0 * smoothflow_desktop::layout::PANE_PADDING as f64 + smoothflow_desktop::layout::PANE_HEADER as f64,
 };
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
@@ -902,4 +903,99 @@ fn reverting_a_hunk_restores_the_file_and_a_stale_hunk_is_refused() {
         "a refused revert touches nothing"
     );
     assert!(app.core.dialog.is_none());
+}
+
+// ── the board ───────────────────────────────────────────────────────────
+
+/// `th board` with made-up projects: the daemon runs it in place of `th`.
+fn fake_th() -> String {
+    format!("{}/tests/fixtures/fake-th", env!("CARGO_MANIFEST_DIR"))
+}
+
+impl App {
+    /// [`Self::wait`] while the board is read and what is asked is sent, as the
+    /// window does it.
+    fn wait_board(&mut self, d: &Daemon, what: &str, mut pred: impl FnMut(&Core) -> bool) {
+        self.wait_with(d, what, |a| {
+            a.core.tick(Instant::now(), true);
+            for f in a.core.take_fetches() {
+                a.core.loaded(f.run());
+            }
+            pred(&a.core)
+        });
+    }
+
+    fn wait_with(&mut self, d: &Daemon, what: &str, mut pred: impl FnMut(&mut Self) -> bool) {
+        let start = Instant::now();
+        loop {
+            self.pump();
+            if pred(self) {
+                return;
+            }
+            assert!(
+                start.elapsed() < WAIT,
+                "{what}: not within {WAIT:?}\nboard: {:#?}\nproblem: {:?}\nnotice: {:?}\n{}",
+                self.core.store.board,
+                self.core.store.problem,
+                self.core.store.notice,
+                tail(&d.log(), 60)
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// What a person does with the board, over the daemon's real HTTP and flow
+/// socket: see who needs them, answer, open the project with everybody's
+/// terminals, type into one, resume a closed agent and start something new.
+#[test]
+fn the_board_answers_opens_resumes_and_starts() {
+    if !have_tmux() {
+        return;
+    }
+    let th = fake_th();
+    let d = Daemon::boot(DaemonPath::Inherited, &[("SMOOTH_TH_BIN", &th)]);
+    let shop = d.home.join("dev/shop");
+    std::fs::create_dir_all(&shop).expect("shop");
+    std::fs::create_dir_all(d.home.join("dev/notes")).expect("notes");
+    let mut app = connect(&d);
+    app.wait_board(&d, "the question to show up", |c| c.store.lists.asks.iter().any(|j| j.who.name == "Wren"));
+
+    app.core.answer("Wren", "Sandbox B; $(rm -rf x) \"quoted\"");
+    app.wait_board(&d, "the answer to arrive", |c| c.store.lists.asks.is_empty());
+    let kept = || -> serde_json::Value { serde_json::from_slice(&std::fs::read(d.home.join("fake-th.json")).expect("calls")).expect("json") };
+    assert_eq!(
+        kept()["said"][0]["body"],
+        "Sandbox B; $(rm -rf x) \"quoted\"",
+        "word for word, and run by no shell"
+    );
+
+    let project = Place::Project {
+        root: shop.to_string_lossy().into_owned(),
+        id: "th-a1".into(),
+    };
+    app.core.open_place(&project);
+    app.wait_board(&d, "everybody's terminals and what was said", |c| {
+        // The last line: three panes are too small for all of it.
+        let drawn = |id: &str| c.terminals.get(id).is_some_and(|t| (0..t.size().1).any(|l| t.line_text(l).starts_with('>')));
+        ["agent:Juniper", "agent:Wren", "agent:Moss"].iter().all(|id| drawn(id)) && c.store.stories.values().any(|s| s.docs.len() == 1)
+    });
+    app.type_text("hello");
+    app.wait(&d, "the typing to come back", WAIT, |a| {
+        a.screen("agent:Juniper").iter().any(|l| l.contains("> hello"))
+    });
+
+    app.core.resume("Ash");
+    app.wait_board(&d, "the closed agent to be back in its terminal", |c| {
+        c.shown() == Shown::Agent("Ash".into()) && c.terminals.get("agent:Ash").is_some_and(|t| t.line_text(0).starts_with("Ash"))
+    });
+
+    app.core.show_new(Some(&shop.to_string_lossy()));
+    app.core.form.said = "Sell socks".into();
+    app.core.begin();
+    app.wait_board(&d, "the new agent to be on screen", |c| c.shown() == Shown::Agent("Robin".into()));
+    let calls = kept();
+    let begun = calls["calls"].as_array().and_then(|c| c.last()).expect("a call");
+    assert_eq!(begun["args"], serde_json::json!(["begin", "--", "Sell socks"]));
+    assert_eq!(begun["dir"], serde_json::json!(shop.canonicalize().expect("shop")));
 }

@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""`th board` with made-up projects, for tests and for looking at the app.
+
+The daemon runs it in place of `th` when SMOOTH_TH_BIN names it. It keeps what
+was sent to it in $HOME/fake-th.json, so an answer stops the question and a
+message shows up in the chat.
+"""
+
+import base64
+import json
+import os
+import sys
+import time
+
+HOME = os.environ["HOME"]
+KEPT = os.path.join(HOME, "fake-th.json")
+NOW = int(time.time())
+SHOP, NOTES = os.path.join(HOME, "dev/shop"), os.path.join(HOME, "dev/notes")
+
+README = """# Checkout
+
+How a customer pays, from the basket to the receipt.
+
+## What is decided
+
+- One page, no account needed
+- The bank answers through a **webhook**, never through the browser
+
+| Step | Who | State |
+| --- | --- | --- |
+| Basket | Juniper | done |
+| Payment | Wren | in progress |
+
+```rust
+fn total(basket: &Basket) -> Money {
+    basket.items.iter().map(Item::price).sum()
+}
+```
+"""
+
+
+def kept():
+    try:
+        with open(KEPT) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {"calls": [], "said": [], "names": {}, "live": [], "team": None, "templates": [], "made": []}
+
+
+def stamp(ago):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - ago))
+
+
+def clock(ago):
+    return time.strftime("%H:%M", time.localtime(NOW - ago))
+
+
+def agent(name, harness, model, ago, **more):
+    at = {"m": 60, "h": 3600, "d": 86400}.get(ago[-1], 0) * int(ago[:-1] or 0) if ago != "now" else 0
+    a = {"name": name, "harness": harness, "model": model, "ago": ago, "active_at": NOW - at, "summary": "",
+         "is_live": True, "is_working": False, "needs_you": False, "has_terminal": True, "root": SHOP}
+    return {**a, **more}
+
+
+def board(k):
+    answered = {s["to"] for s in k["said"]}
+    juniper = agent("Juniper", "claude", "claude-opus-5-6", "now", is_working=True, summary="Splitting the payment page into two steps")
+    wren = agent("Wren", "codex", "gpt-6.3-astra", "4m", started_by="Juniper", needs_you="Wren" not in answered,
+                 is_working="Wren" in answered,
+                 question=None if "Wren" in answered else "Which bank do we test with: **Sandbox A**, which answers at once, or **Sandbox B**, which can also decline a card?")
+    moss = agent("Moss", "claude", "claude-sonnet-5-6", "12m", started_by="Juniper", summary="All 42 tests pass")
+    iris = agent("Iris", "claude", "claude-opus-5-6", "2m", is_working=True, root=NOTES, summary="Reading last week's notes")
+    fern = agent("Fern", "opencode", "claude-haiku-5-5", "20m", root=NOTES, started_by="Iris")
+    old = [agent("Ash", "claude", "claude-opus-5-6", "3h", is_live=False, has_terminal=False, summary="Moved the images to the new storage"),
+           agent("Sage", "codex", "gpt-6.3-astra", "2d", is_live=False, has_terminal=False, root=NOTES, summary="Weekly summary is written")]
+    for a in old:
+        if a["name"] in k["live"]:
+            a.update(is_live=True, has_terminal=True, ago="now", active_at=NOW)
+    agents = [juniper, wren, moss, iris, fern] + [a for a in old if a["is_live"]]
+    for i, m in enumerate(k["made"]):
+        agents.append(agent(m, "claude", None, "now", is_working=True))
+    name = k["names"].get("th-a1", "SHOP-12: Pay on one page")
+    cards = [
+        {"id": "th-a1", "kind": "project", "lane": "doing", "title": name, "who": juniper, "helpers": ["Wren", "Moss"], "done": 1, "total": 4, "ago": "now", "active_at": NOW},
+        {"id": "th-a2", "kind": "task", "lane": "done", "title": "Show the basket", "project": "th-a1", "ago": "1h"},
+        {"id": "th-a3", "kind": "task", "lane": "doing", "title": "Take the payment", "project": "th-a1", "who": wren, "ago": "4m"},
+        {"id": "th-a4", "kind": "task", "lane": "ready", "title": "Send the receipt", "project": "th-a1", "ago": "1h"},
+        {"id": "th-a5", "kind": "task", "lane": "waiting", "title": "Refunds", "project": "th-a1", "waits_for": ["th-a3"], "ago": "1h"},
+        {"id": "th-b1", "kind": "project", "lane": "ready", "title": "Search that forgives typos", "done": 0, "total": 0, "ago": "1d", "active_at": NOW - 86400},
+        {"id": "th-c1", "kind": "project", "lane": "done", "title": "Faster start page", "done": 3, "total": 3, "ago": "2d", "active_at": NOW - 2 * 86400},
+    ]
+    repos = [{"root": SHOP, "project": "shop", "cards": cards, "active_at": NOW},
+             {"root": NOTES, "project": "notes", "cards": [], "active_at": NOW - 120}]
+    return {"me": "me", "agents": agents, "repos": repos, "harnesses": ["claude", "codex", "opencode"], "usual": "claude",
+            "new_in": os.path.join(HOME, "dev"), "closed": [a for a in old if not a["is_live"]]}
+
+
+def says(k, who):
+    return [{"id": f"m{i}", "peer": s["to"], "is_mine": True, "body": s["body"], "at": clock(0), "time": stamp(0)}
+            for i, s in enumerate(k["said"]) if s["to"] in who]
+
+
+def show(k, what):
+    log = lambda ago, text: {"time": stamp(ago), "at": clock(ago), "text": text}
+    said = lambda i, ago, peer, body, mine=False: {"id": i, "peer": peer, "is_mine": mine, "body": body, "at": clock(ago), "time": stamp(ago)}
+    if what == "th-a1":
+        return {
+            "about": "Customers pay on **one page**, without an account.",
+            "log": [log(7200, "Juniper started the project"), log(3600, "Show the basket is done"), log(600, "Wren started on Take the payment")],
+            "tasks": [{"id": "th-a2", "title": "Show the basket", "is_done": True}, {"id": "th-a3", "title": "Take the payment", "is_done": False},
+                      {"id": "th-a4", "title": "Send the receipt", "is_done": False}, {"id": "th-a5", "title": "Refunds", "is_done": False}],
+            "docs": [{"name": "Checkout.md", "by": "Juniper", "content": README}],
+            "messages": [said("a", 7100, "Juniper", "Please keep the old page until the new one has run for a week.", True),
+                         said("b", 7000, "Juniper", "Will do. The old one stays at `/checkout/classic`, and I'll remove it once you say so.")] + says(k, ["Juniper", "Wren", "Moss"]),
+            "changes": [{"branch": "SHOP-12-one-page", "files": [{"path": "src/checkout/page.rs", "added": 182, "removed": 41},
+                                                                  {"path": "src/checkout/a/rather/long/way/down/to/the/payment_form.rs", "added": 64, "removed": 0},
+                                                                  {"path": "docs/Checkout.md", "added": 25, "removed": 3}]}],
+            "team": k["team"] or {"lead": {"role": "lead", "on": "claude", "model": "claude-opus-5-6", "effort": "high", "job": ""},
+                                  "helpers": [{"role": "build", "on": "codex", "model": "gpt-6.3-astra", "job": "Writes the code"}, {"role": "test", "on": "claude", "model": "claude-sonnet-5-6", "job": "Tries to break it"}]},
+            "seats": {"build": "Wren", "test": "Moss"},
+        }
+    if what in ("Juniper", "Wren", "Moss", "Iris", "Fern", "Ash", "Sage"):
+        return {"about": "", "log": [log(900, "Started")], "tasks": [{"id": "1", "title": "Read the code", "is_done": True}, {"id": "2", "title": "Write a first version", "is_done": False}],
+                "docs": [], "messages": [said("x", 800, what, "I read the code. There are two places that take money; I'll join them first.")] + says(k, [what]), "changes": []}
+    return {"about": "Find *shoes* when somebody types *sheos*.", "log": [log(86400, "Written down")], "tasks": [], "docs": [], "messages": says(k, [what]), "changes": []}
+
+
+TEAMS = {
+    "models": {"claude": [{"id": "claude-opus-5-6", "efforts": ["low", "medium", "high"]}, {"id": "claude-sonnet-5-6", "efforts": ["low", "medium", "high"]}],
+               "codex": [{"id": "gpt-6.3-astra", "efforts": ["medium", "high"]}], "opencode": []},
+    "templates": [
+        {"name": "solo", "title": "One strong agent", "about": "For most things.", "why": "Nothing to coordinate.", "team": {"lead": {"role": "lead", "on": "claude", "model": "claude-opus-5-6"}}},
+        {"name": "pair", "title": "Build and review", "about": "One writes, another reads it.", "why": "A second pair of eyes from another maker.",
+         "team": {"lead": {"role": "lead", "on": "claude", "model": "claude-opus-5-6"}, "helpers": [{"role": "review", "on": "codex", "model": "gpt-6.3-astra", "effort": "high", "job": "Reviews every change"}]}},
+        {"name": "far", "title": "Antigravity duo", "about": "Two of the same.", "team": {"lead": {"role": "lead", "on": "antigravity"}}, "missing": ["Antigravity isn't installed"]},
+    ],
+}
+
+
+def folder(k):
+    if os.getcwd() == os.path.realpath(NOTES):
+        return {"about": "Notes of every week", "branch": None, "changed": 0, "files": []}
+    names = ["Checkout.md", "Prices.csv", "Sketch.png", "Plan.pdf", "Old page.html", "Ideas.md", "Todo.md"]
+    return {"about": "A small shop that sells shoes", "branch": "SHOP-12-one-page", "changed": 3, "link": "https://example.com",
+            "pull": {"number": 7, "title": "Pay on one page", "url": "https://github.com/example/shop/pull/7", "state": "draft"},
+            "stands": {"text": "The basket is done. The payment waits for an answer about the **test bank**.", "next": "Pick the bank, then write the receipt.", "from": "Juniper", "ago": "4m"},
+            "commits": [{"title": "Join the two places that take money", "by": "Juniper", "ago": "10m"}, {"title": "Show the basket", "by": "Wren", "ago": "1h"}],
+            "files": [{"path": n, "name": n, "by": "Juniper" if i < 2 else None, "ago": f"{i + 1}h", "size": 1200 * (i + 1)} for i, n in enumerate(names)]}
+
+
+def terminal(name):
+    out = sys.stdout
+    out.write(f"\x1b[2J\x1b[H\x1b[1m{name}\x1b[0m  \x1b[2mmade up for looking at the app\x1b[0m\r\n\r\n")
+    out.write("\x1b[32m●\x1b[0m Read \x1b[1msrc/checkout/page.rs\x1b[0m (212 lines)\r\n\x1b[32m●\x1b[0m Edited \x1b[1msrc/checkout/total.rs\x1b[0m\r\n")
+    out.write("  \x1b[31m- basket.sum()\x1b[0m\r\n  \x1b[32m+ basket.items.iter().map(Item::price).sum()\x1b[0m\r\n\r\n\x1b[34mSee\x1b[0m https://example.com/docs\r\n> ")
+    out.flush()
+    os.execvp("cat", ["cat"])
+
+
+def main():
+    args = sys.argv[2:]
+    what, rest = args[0], args[args.index("--") + 1:] if "--" in args else []
+    if what == "terminal":
+        terminal(rest[0])
+    k = kept()
+    if what == "all":
+        said = board(k)
+    elif what == "show":
+        said = show(k, rest[0])
+    elif what == "folder":
+        said = folder(k)
+    elif what == "file":
+        said = {"path": rest[0], "data": base64.b64encode(README.encode()).decode()}
+    elif what == "teams":
+        said = {**TEAMS, "templates": k["templates"] + TEAMS["templates"]}
+    else:
+        k["calls"].append({"dir": os.getcwd(), "args": args})
+        said = {"note": None}
+        if what == "send":
+            k["said"].append({"to": rest[0], "body": rest[1]})
+            said = {"note": f"Sent to {rest[0]}"}
+        elif what == "rename":
+            k["names"][rest[0]] = rest[1]
+        elif what == "resume":
+            k["live"].append(rest[0])
+            said = {"note": None, "agent": rest[0], "root": SHOP}
+        elif what in ("begin", "start"):
+            name = f"Robin{len(k['made']) or ''}"
+            k["made"].append(name)
+            said = {"note": f"{name} is on it", "agent": name, "root": SHOP}
+        with open(KEPT + ".new", "w") as f:
+            json.dump(k, f)
+        os.replace(KEPT + ".new", KEPT)
+    json.dump(said, sys.stdout)
+
+
+main()

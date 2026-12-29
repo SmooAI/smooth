@@ -435,6 +435,7 @@ fn attention_vectors() -> Value {
         detail: detail.map(Into::into),
         request_id: request_id.map(Into::into),
         resume_at: None,
+        since: None,
     };
     let mut cases = Vec::new();
     for (name, att) in [

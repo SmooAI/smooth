@@ -222,38 +222,63 @@ pub const BASES: [Base; 3] = [Base::Turn, Base::Uncommitted, Base::Branch];
 
 // ── colors ───────────────────────────────────────────────────────────────────
 
-/// Catppuccin Mocha, the default theme (same as the Mac's `DiffPalette`).
+/// Syntax and change colours (the Mac's `DiffPalette`), light and dark.
 pub mod palette {
-    pub const TEXT: u32 = 0xcdd6f4;
-    pub const OVERLAY0: u32 = 0x6c7086;
-    pub const OVERLAY2: u32 = 0x9399b2;
-    pub const GREEN: u32 = 0xa6e3a1;
-    pub const RED: u32 = 0xf38ba8;
-    pub const MAUVE: u32 = 0xcba6f7;
-    pub const PEACH: u32 = 0xfab387;
-    pub const YELLOW: u32 = 0xf9e2af;
-    pub const BLUE: u32 = 0x89b4fa;
-    pub const SKY: u32 = 0x89dceb;
-    pub const LAVENDER: u32 = 0xb4befe;
-    pub const PINK: u32 = 0xf5c2e7;
-    pub const ROSEWATER: u32 = 0xf5e0dc;
+    use crate::theme::current;
+
+    macro_rules! colors {
+        ($($name:ident: $dark:literal, $light:literal;)*) => {
+            $(#[must_use]
+            pub fn $name() -> u32 {
+                if current().is_dark { $dark } else { $light }
+            })*
+        };
+    }
+
+    colors! {
+        green: 0x007f_d69e, 0x001d_7a4c;
+        red: 0x00ee_7f8e, 0x00b8_3232;
+        mauve: 0x00cb_a6f7, 0x007c_3aed;
+        peach: 0x00f5_ae7e, 0x00b8_561a;
+        yellow: 0x00f3_d998, 0x009a_6008;
+        blue: 0x0089_b4fa, 0x0023_53b5;
+        sky: 0x0083_cfe0, 0x000d_7a7e;
+        lavender: 0x00b4_befe, 0x004f_46b5;
+        pink: 0x00f2_b5df, 0x00a8_3279;
+        rosewater: 0x00f5_ddd5, 0x009e_4739;
+    }
+
+    #[must_use]
+    pub fn text() -> u32 {
+        current().ink.rgb
+    }
+
+    #[must_use]
+    pub fn overlay0() -> u32 {
+        current().faint.rgb
+    }
+
+    #[must_use]
+    pub fn overlay2() -> u32 {
+        current().muted.rgb
+    }
 
     /// A syntax token kind (by `legend` name) → its color; `None` is plain text.
     #[must_use]
     pub fn token(name: &str) -> Option<u32> {
         Some(match name {
-            "keyword" => MAUVE,
-            "string" => GREEN,
-            "comment" | "punctuation" => OVERLAY2,
-            "number" | "constant" => PEACH,
-            "function" | "tag" => BLUE,
-            "type" | "attribute" => YELLOW,
-            "variable" => TEXT,
-            "property" => LAVENDER,
-            "operator" => SKY,
-            "macro" | "link" => ROSEWATER,
-            "escape" => PINK,
-            "heading" => RED,
+            "keyword" => mauve(),
+            "string" => green(),
+            "comment" | "punctuation" => overlay2(),
+            "number" | "constant" => peach(),
+            "function" | "tag" => blue(),
+            "type" | "attribute" => yellow(),
+            "variable" => text(),
+            "property" => lavender(),
+            "operator" => sky(),
+            "macro" | "link" => rosewater(),
+            "escape" => pink(),
+            "heading" => red(),
             _ => return None,
         })
     }
@@ -262,11 +287,11 @@ pub mod palette {
     #[must_use]
     pub fn badge(status: &str) -> u32 {
         match status {
-            "added" => GREEN,
-            "deleted" => RED,
-            "renamed" | "copied" => BLUE,
-            "mode_changed" => OVERLAY2,
-            _ => PEACH,
+            "added" => green(),
+            "deleted" => red(),
+            "renamed" | "copied" => blue(),
+            "mode_changed" => overlay2(),
+            _ => peach(),
         }
     }
 }
@@ -286,7 +311,7 @@ pub struct Run {
 #[must_use]
 pub fn styled(l: &Line, legend: &[String]) -> (String, Vec<Run>) {
     let chars: Vec<char> = l.text.chars().collect();
-    let mut fg = vec![palette::TEXT; chars.len()];
+    let mut fg = vec![palette::text(); chars.len()];
     let mut word = vec![false; chars.len()];
     let clamp = |a: u32, b: u32| {
         let (a, b) = (a as usize, b as usize);
@@ -323,10 +348,10 @@ pub fn styled(l: &Line, legend: &[String]) -> (String, Vec<Run>) {
         });
     };
     if l.truncated {
-        suffix(" …", palette::OVERLAY0);
+        suffix(" …", palette::overlay0());
     }
     if l.no_eol {
-        suffix("  (no newline at end of file)", palette::RED);
+        suffix("  (no newline at end of file)", palette::red());
     }
     (text, runs)
 }
@@ -1592,18 +1617,18 @@ mod tests {
             runs[1],
             Run {
                 len: 3,
-                fg: palette::MAUVE,
+                fg: palette::mauve(),
                 word: false
             },
             "`let` is a keyword"
         );
         assert!(
-            runs.iter().any(|r| r.word && r.fg == palette::PEACH && r.len == 1),
+            runs.iter().any(|r| r.word && r.fg == palette::peach() && r.len == 1),
             "the changed number: word span + number color"
         );
         let (t, r) = styled(&p.files[0].hunks[1].lines[0], &p.legend);
         assert!(t.ends_with("(no newline at end of file)"));
-        assert_eq!(r.last().map(|x| x.fg), Some(palette::RED));
+        assert_eq!(r.last().map(|x| x.fg), Some(palette::red()));
         // Context lines never get word backgrounds; spans past the end clamp.
         let ctx = Line {
             kind: LineKind::Ctx,
@@ -1621,7 +1646,7 @@ mod tests {
             r[0],
             Run {
                 len: 2,
-                fg: palette::GREEN,
+                fg: palette::green(),
                 word: false
             }
         );

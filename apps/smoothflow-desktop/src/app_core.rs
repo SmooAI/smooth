@@ -7,7 +7,10 @@
 //! repaints and the threads HTTP runs on; `tests/e2e.rs` drives a `Core`
 //! directly against a real daemon. Nothing here may depend on GPUI.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+mod board;
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::time::Instant;
 
 use smooth_flow_client::attention::{self, Approval, Attention};
 use smooth_flow_client::close::{self, Scope};
@@ -17,18 +20,25 @@ use smooth_flow_client::harness::Harness;
 use smooth_flow_client::keymap::{Action, Keymap, Platform};
 use smooth_flow_client::pane::{Direction, PaneId, Rect};
 use smooth_flow_client::surfaces::Surfaces;
-use smooth_flow_client::{fleet, title, Session};
+use smooth_flow_client::{title, Session};
 
+use smooth_flow_client::board_tab::agent_of;
+
+pub use board::{can_be_shown, draft_start, draft_to, is_built, unix_now, unix_of, Fleet, Search, Shown};
+
+use crate::board_store::{Answer, Ask, BoardStore};
 use crate::diff::{KeyOutcome, Viewer};
 use crate::discovery::Endpoint;
-use crate::frames::{self, Decision, Inbound, NewSession};
+use crate::frames::{self, Decision, Inbound};
 use crate::ghostty::Scroll;
 use crate::http::{self, Inferred, RepoList};
 use crate::keys;
 use crate::layout::{self, CellMetrics};
 use crate::net::{Event, Outbox};
+use crate::pages::{Page, Saved, StartForm};
 use crate::sheet::{Effect, Sheet};
 use crate::terminal::TerminalModel;
+use crate::theme;
 
 /// Connection state, as the sidebar footer shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +55,8 @@ enum OpenIn {
     Here,
     /// A new tab (New Shell Here).
     NewTab,
+    /// The pane a split made for it.
+    Pane(PaneId),
 }
 
 /// What a confirmation dialog's buttons do.
@@ -203,34 +215,41 @@ pub struct Closing {
     pub force: bool,
 }
 
-/// An HTTP read the New Session sheet asked for (`GET /api/flow/repos` or
-/// `/api/flow/infer`). It blocks, so the GUI runs it on a background thread;
-/// hand the answer to [`Core::loaded`].
+/// Something to ask the daemon over HTTP: a read of the New Session sheet
+/// (`GET /api/flow/repos`, `/api/flow/infer`), or anything about the board. It
+/// blocks, so the GUI runs it on a background thread; hand the answer to
+/// [`Core::loaded`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Fetch {
-    endpoint: Endpoint,
-    effect: Effect,
+#[allow(clippy::large_enum_variant, reason = "a handful exist at a time")]
+pub enum Fetch {
+    Sheet { endpoint: Endpoint, effect: Effect },
+    Board(Box<Ask>),
 }
 
 /// A [`Fetch`]'s answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Loaded {
     Repos { generation: u64, result: Result<RepoList, String> },
     Inferred { generation: u64, result: Result<Inferred, String> },
+    Board(Box<Answer>),
 }
 
 impl Fetch {
     /// Do the request (blocking).
     #[must_use]
     pub fn run(self) -> Loaded {
-        match self.effect {
+        let (endpoint, effect) = match self {
+            Self::Board(ask) => return Loaded::Board(Box::new(ask.run())),
+            Self::Sheet { endpoint, effect } => (endpoint, effect),
+        };
+        match effect {
             Effect::Search { query, generation } => Loaded::Repos {
                 generation,
-                result: http::repos(&self.endpoint, &query),
+                result: http::repos(&endpoint, &query),
             },
             Effect::Infer { cwd, generation } => Loaded::Inferred {
                 generation,
-                result: http::infer(&self.endpoint, cwd.as_deref()),
+                result: http::infer(&endpoint, cwd.as_deref()),
             },
             // Only the two reads become fetches (see `Core::run_effects`).
             Effect::Start(_) | Effect::Cancel => Loaded::Repos {
@@ -241,7 +260,8 @@ impl Fetch {
     }
 }
 
-/// A pane on screen: its frame in whole pixels and the grid that fits it.
+/// A pane on screen: its frame in whole pixels, and the grid that fits below
+/// its header ([`layout::PANE_HEADER`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PaneFrame {
     pub pane: PaneId,
@@ -266,10 +286,8 @@ pub struct Core {
     pub keymap: Keymap,
     pub sheet: Option<Sheet>,
     pub dialog: Option<Dialog>,
-    pending_open: Option<OpenIn>,
-    pub sidebar_visible: bool,
-    /// Ask before closing a view of a running session (spec §5, §11).
-    confirm_close: bool,
+    /// Where the sessions we asked for open, in the order we asked.
+    pending_open: VecDeque<OpenIn>,
     /// The pane area as last laid out, for directional focus.
     pub pane_area: Rect,
     /// The last engine error or "not yet" note, shown in the footer.
@@ -286,6 +304,25 @@ pub struct Core {
     pub center: CenterTab,
     /// The Diff tab (spec §14).
     pub diff: Viewer,
+    /// What each row says besides the [`Session`] every client shares.
+    facts: HashMap<String, frames::Facts>,
+    /// The page that has the center instead of terminals.
+    pub page: Option<Page>,
+    /// Projects and agents.
+    pub store: BoardStore,
+    pub form: StartForm,
+    pub search: Option<Search>,
+    /// What the next run starts with; change it with [`Core::save`].
+    pub saved: Saved,
+    is_unsaved: bool,
+    queue: Vec<Fetch>,
+    cleared: Vec<String>,
+    /// Each agent's own session, to see one start again.
+    agent_runs: HashMap<String, Option<String>>,
+    /// The sidebar's sessions, and the terminals below each agent.
+    pub fleet: Fleet,
+    pub below: HashMap<String, Vec<String>>,
+    listed_at: Instant,
 }
 
 impl Core {
@@ -311,9 +348,7 @@ impl Core {
             keymap,
             sheet: None,
             dialog: None,
-            pending_open: None,
-            sidebar_visible: true,
-            confirm_close: true,
+            pending_open: VecDeque::new(),
             pane_area: Rect {
                 x: 0.0,
                 y: 0.0,
@@ -324,6 +359,27 @@ impl Core {
             next_seq: 1,
             closing: HashMap::new(),
             wheel_rest: HashMap::new(),
+            facts: HashMap::new(),
+            page: None,
+            store: BoardStore::default(),
+            form: StartForm::default(),
+            search: None,
+            saved: Saved::default(),
+            is_unsaved: false,
+            queue: Vec::new(),
+            cleared: Vec::new(),
+            agent_runs: HashMap::new(),
+            fleet: Fleet::default(),
+            below: HashMap::new(),
+            listed_at: Instant::now(),
+        }
+    }
+
+    /// Other colours: every terminal is drawn in them from now on.
+    pub fn set_dark(&mut self, is_dark: bool) {
+        theme::set_current(is_dark);
+        for t in self.terminals.values_mut() {
+            t.set_colors(&theme::current().terminal);
         }
     }
 
@@ -332,9 +388,9 @@ impl Core {
         self.order.iter().filter_map(|id| self.sessions.get(id).cloned()).collect()
     }
 
-    /// The fleet in sidebar order (grouped), for Focus Session 1–9.
+    /// The fleet as the sidebar lists it, for Focus Session 1–9.
     fn sidebar_order(&self) -> Vec<String> {
-        fleet::grouped(&self.ordered()).into_iter().flat_map(|g| g.sessions).collect()
+        self.fleet.groups.iter().flat_map(|(_, all)| all.iter().cloned()).collect()
     }
 
     /// The chord bound to `action`, as this platform writes it ("" if none).
@@ -350,9 +406,18 @@ impl Core {
     /// never just an empty pane.
     #[must_use]
     pub fn pane_hint(&self, pane: PaneId) -> Option<String> {
+        let t = self.surfaces.tab();
+        if t.board.is_some() && t.sessions.get(&pane).is_none_or(|s| agent_of(s).is_some()) {
+            return self.board_hint(pane);
+        }
         let Some(id) = self.surfaces.session_of(pane) else {
-            return Some(if self.sessions.is_empty() {
-                format!("No sessions yet — New Session ({}).", self.chord_hint(Action::NewSession))
+            return Some(if self.pending_open.contains(&OpenIn::Pane(pane)) {
+                "Starting a terminal…".to_string()
+            } else if self.sessions.is_empty() {
+                match self.chord_hint(Action::NewShell) {
+                    c if c.is_empty() => "No sessions yet.".to_string(),
+                    c => format!("No sessions yet — New Shell ({c})."),
+                }
             } else {
                 "Empty pane — pick a session in the sidebar.".to_string()
             });
@@ -400,6 +465,7 @@ impl Core {
             Some(a) => self.attention.insert(id.clone(), a),
             None => self.attention.remove(&id),
         };
+        self.facts.insert(id.clone(), row.facts);
         self.sessions.insert(id, row.session);
         fresh
     }
@@ -410,6 +476,7 @@ impl Core {
             Event::Connecting => self.connection = Connection::Connecting,
             Event::Connected(endpoint) => {
                 self.connection = Connection::Connected;
+                self.store.connect(Some(endpoint.clone()));
                 self.endpoint = Some(endpoint);
             }
             Event::Offline(why) => {
@@ -435,18 +502,20 @@ impl Core {
                 self.order.clear();
                 self.sessions.clear();
                 self.attention.clear();
+                self.facts.clear();
                 for row in sessions {
                     self.upsert(row);
                 }
+                self.sync_board_tabs();
+                self.relist();
                 for gone in self.surfaces.tabs.iter().flat_map(|t| t.sessions.values().cloned()).collect::<HashSet<_>>() {
-                    if !self.sessions.contains_key(&gone) {
+                    if agent_of(&gone).is_none() && !self.sessions.contains_key(&gone) {
                         self.surfaces.forget(&gone);
                     }
                 }
-                if self.surfaces.tabs.iter().all(|t| t.sessions.is_empty()) {
-                    if let Some(first) = self.sidebar_order().into_iter().find(|id| self.sessions.get(id).is_some_and(Session::is_live)) {
-                        self.surfaces.show(&first);
-                    }
+                if self.page.is_none() && self.surfaces.tabs.iter().all(|t| t.board.is_none() && t.sessions.is_empty()) {
+                    // Nothing was open: what needs somebody comes first.
+                    self.page = Some(Page::Home);
                 }
                 self.attached.clear();
                 // A reconnect: answers to Close Outs sent on the old
@@ -465,8 +534,14 @@ impl Core {
             }
             Event::Frame(Inbound::Session(row)) => {
                 let id = row.session.id.clone();
+                let was = self.sessions.get(&id).map(|s| (s.state, s.kind.clone(), s.project.clone()));
                 if self.upsert(row) {
                     self.open_pending(&id);
+                }
+                // Rows change all the time; the lists only follow what they show.
+                if was != self.sessions.get(&id).map(|s| (s.state, s.kind.clone(), s.project.clone())) {
+                    self.sync_board_tabs();
+                    self.relist();
                 }
             }
             Event::Frame(Inbound::Removed(id)) => {
@@ -477,9 +552,14 @@ impl Core {
                 self.order.retain(|x| *x != id);
                 self.sessions.remove(&id);
                 self.attention.remove(&id);
+                self.facts.remove(&id);
                 self.terminals.remove(&id);
                 self.attached.remove(&id);
+                // Before the pane forgets what it showed: on a project's tab it
+                // goes away with its terminal.
+                self.sync_board_tabs();
                 self.surfaces.forget(&id);
+                self.relist();
             }
             Event::Frame(Inbound::Attention { id, attention }) => {
                 match attention {
@@ -489,7 +569,10 @@ impl Core {
             }
             Event::Frame(Inbound::Harnesses(h)) => self.set_harnesses(h),
             Event::Frame(Inbound::Output { id, bytes, .. }) => {
-                let term = self.terminals.entry(id.clone()).or_insert_with(|| TerminalModel::new(80, 24));
+                let term = self
+                    .terminals
+                    .entry(id.clone())
+                    .or_insert_with(|| TerminalModel::new(80, 24, &theme::current().terminal));
                 term.feed(&bytes);
                 // The terminal's answers to the program's queries (DA, DSR,
                 // size reports) are typed back into the session, as on the
@@ -527,6 +610,9 @@ impl Core {
     /// The gate for the focused session (spec §4): Diff follows the worktree.
     #[must_use]
     pub fn gate(&self) -> Gate {
+        if self.page.is_some() || self.surfaces.tab().board.is_some() {
+            return Gate::NOTHING;
+        }
         let Some(s) = self.surfaces.focused_session().and_then(|id| self.sessions.get(id)) else {
             return Gate::NOTHING;
         };
@@ -574,10 +660,18 @@ impl Core {
 
     /// A session we asked for arrived: show it where the request said.
     fn open_pending(&mut self, id: &str) {
-        match self.pending_open.take() {
-            Some(OpenIn::Here) if self.surfaces.focused_session().is_none() => self.surfaces.show(id),
-            Some(OpenIn::Here | OpenIn::NewTab) => self.surfaces.new_tab(Some(id)),
-            None => {}
+        let Some(open) = self.pending_open.pop_front() else { return };
+        if let OpenIn::Pane(pane) = open {
+            // The pane may have been closed meanwhile: it is in the fleet then.
+            self.place_in_pane(pane, id);
+            return;
+        }
+        self.page = None;
+        let t = self.surfaces.tab();
+        if open == OpenIn::Here && t.board.is_none() && self.surfaces.focused_session().is_none() {
+            self.surfaces.show(id);
+        } else {
+            self.surfaces.new_tab(Some(id));
         }
     }
 
@@ -589,9 +683,8 @@ impl Core {
     pub fn layout(&mut self, area: Rect, metrics: CellMetrics) -> Vec<PaneFrame> {
         self.pane_area = area;
         // Whole pixels, so neighbouring panes share an edge exactly.
-        let frames: Vec<PaneFrame> = self
-            .surfaces
-            .visible(area)
+        let panes = if self.page.is_some() { Vec::new() } else { self.surfaces.visible(area) };
+        let frames: Vec<PaneFrame> = panes
             .into_iter()
             .map(|(pane, r)| {
                 let (x, y) = (r.x.round(), r.y.round());
@@ -604,7 +697,10 @@ impl Core {
                 PaneFrame {
                     pane,
                     rect,
-                    grid: metrics.grid(rect),
+                    grid: metrics.grid(Rect {
+                        h: rect.h - f64::from(layout::PANE_HEADER),
+                        ..rect
+                    }),
                 }
             })
             .collect();
@@ -619,7 +715,7 @@ impl Core {
     pub fn sync_attach(&mut self, grids: &BTreeMap<PaneId, (usize, usize)>) {
         let wanted = layout::session_sizes(grids.iter().filter_map(|(pane, size)| {
             let s = self.surfaces.session_of(*pane)?;
-            self.sessions.get(s).filter(|x| x.is_live()).map(|_| (s, *size))
+            self.can_attach(s).then_some((s, *size))
         }));
         if self.connection != Connection::Connected {
             return;
@@ -630,7 +726,10 @@ impl Core {
         }
         for (id, (cols, rows)) in wanted {
             let (c16, r16) = (u16::try_from(cols).unwrap_or(u16::MAX), u16::try_from(rows).unwrap_or(u16::MAX));
-            let term = self.terminals.entry(id.clone()).or_insert_with(|| TerminalModel::new(cols, rows));
+            let term = self
+                .terminals
+                .entry(id.clone())
+                .or_insert_with(|| TerminalModel::new(cols, rows, &theme::current().terminal));
             match self.attached.get(&id) {
                 None => {
                     term.resize(cols, rows);
@@ -667,6 +766,13 @@ impl Core {
             let effects = sheet.key(key.key, key.key_char, key.control || key.platform, key.shift);
             return self.run_effects(effects);
         }
+        if self.search.is_some() {
+            // Its field has the keyboard; what comes here is left over.
+            if key.key == "escape" {
+                self.search = None;
+            }
+            return Vec::new();
+        }
         let diff = self.center == CenterTab::Diff;
         // A comment being typed gets every key, chords included (Ctrl+U).
         if diff && self.diff.draft.is_some() {
@@ -681,7 +787,7 @@ impl Core {
             self.diff_key(key);
             return Vec::new();
         }
-        if self.scroll_key(key) {
+        if self.page.is_some() || self.scroll_key(key) {
             return Vec::new();
         }
         let Some(id) = self.surfaces.focused_session().filter(|id| self.attached.contains_key(*id)).map(str::to_string) else {
@@ -782,7 +888,15 @@ impl Core {
     /// Run a keymap action (also what the buttons call).
     pub fn act(&mut self, action: Action) -> Vec<Fetch> {
         let area = self.pane_area;
+        if self.page.is_some() && needs_panes(action) {
+            // What it would act on is out of sight.
+            return Vec::new();
+        }
         match action {
+            Action::NewProject => self.show_new(None),
+            Action::Overview => self.show_page(Page::Home),
+            Action::CommandPalette => self.toggle_search(),
+            Action::TogglePearlRail => self.save(|s| s.panel_visible = !s.panel_visible),
             Action::NewSession => return self.open_sheet(),
             Action::NewShell => self.new_shell_here(),
             Action::Allow => self.approve(Decision::Allow),
@@ -793,24 +907,30 @@ impl Core {
                 None => self.notice = Some("Close Out: the focused pane shows no session".into()),
             },
             Action::NewTab => {
-                let s = self.surfaces.focused_session().map(str::to_string);
+                // On a page or a project there is no session to start from.
+                let is_plain = self.page.is_none() && self.surfaces.tab().board.is_none();
+                let s = self.surfaces.focused_session().filter(|_| is_plain).map(str::to_string);
+                self.page = None;
                 self.surfaces.new_tab(s.as_deref());
+                self.relist();
             }
             Action::ClosePane => self.close(false),
             Action::CloseTab => self.close(true),
-            Action::PreviousTab => self.surfaces.cycle(-1),
-            Action::NextTab => self.surfaces.cycle(1),
-            Action::SplitRight => self.surfaces.split(Direction::Right),
-            Action::SplitDown => self.surfaces.split(Direction::Down),
-            Action::SplitLeft => self.surfaces.split(Direction::Left),
-            Action::SplitUp => self.surfaces.split(Direction::Up),
+            Action::PreviousTab | Action::NextTab => {
+                self.surfaces.cycle(if action == Action::NextTab { 1 } else { -1 });
+                self.select_tab(self.surfaces.active);
+            }
+            Action::SplitRight => self.split(Direction::Right),
+            Action::SplitDown => self.split(Direction::Down),
+            Action::SplitLeft => self.split(Direction::Left),
+            Action::SplitUp => self.split(Direction::Up),
             Action::FocusPaneLeft => self.surfaces.focus(Direction::Left, area),
             Action::FocusPaneRight => self.surfaces.focus(Direction::Right, area),
             Action::FocusPaneUp => self.surfaces.focus(Direction::Up, area),
             Action::FocusPaneDown => self.surfaces.focus(Direction::Down, area),
-            Action::ZoomPane => self.surfaces.toggle_zoom(),
+            Action::ZoomPane => self.toggle_zoom(),
             Action::EqualizePanes => self.surfaces.equalize(),
-            Action::ToggleSidebar => self.sidebar_visible = !self.sidebar_visible,
+            Action::ToggleSidebar => self.save(|s| s.sidebar_visible = !s.sidebar_visible),
             Action::ViewTerminal => self.view(CenterTab::Terminal),
             Action::ViewDiff => self.view(CenterTab::Diff),
             Action::ViewPr => self.view(CenterTab::Pr),
@@ -831,8 +951,7 @@ impl Core {
 
     /// A fleet row was picked: the focused pane shows it.
     pub fn show_session(&mut self, id: &str) {
-        self.surfaces.show(id);
-        self.sync_center();
+        self.reveal(id);
         if let Some(s) = self.sessions.get_mut(id) {
             if s.unread {
                 s.unread = false;
@@ -842,18 +961,18 @@ impl Core {
     }
 
     fn focused_worktree(&self) -> Option<String> {
-        let s = self.sessions.get(self.surfaces.focused_session()?)?;
+        if self.page.is_some() {
+            return self.board_folder();
+        }
+        let Some(s) = self.sessions.get(self.surfaces.focused_session()?) else {
+            return self.board_folder();
+        };
         Some(if s.worktree.is_empty() { s.project.clone() } else { s.worktree.clone() }).filter(|w| !w.is_empty())
     }
 
     fn new_shell_here(&mut self) {
-        let n = NewSession {
-            kind: "shell".into(),
-            worktree: self.focused_worktree(),
-            ..NewSession::default()
-        };
-        self.out.send(frames::new_session(&n));
-        self.pending_open = Some(OpenIn::NewTab);
+        let source = self.shell_source();
+        self.ask_shell(source, OpenIn::NewTab);
     }
 
     fn approve(&mut self, decision: Decision) {
@@ -889,6 +1008,12 @@ impl Core {
 
     /// `closePane` / `closeTab` with the spec's asking rule.
     fn close(&mut self, whole_tab: bool) {
+        if self.page.is_some() {
+            return self.leave_page();
+        }
+        if !whole_tab && self.close_agent_pane() {
+            return;
+        }
         let (scope, subject, elsewhere) = if whole_tab {
             let scope = if self.surfaces.tabs.len() > 1 { Scope::Tab } else { Scope::Last };
             let at_risk = self
@@ -905,7 +1030,7 @@ impl Core {
             )
         };
         let session = subject.as_ref().and_then(|id| self.sessions.get(id));
-        match (close::decide(session, scope, elsewhere, self.confirm_close), subject) {
+        match (close::decide(session, scope, elsewhere, self.saved.confirm_close), subject) {
             (Some(p), Some(id)) => {
                 self.dialog = Some(Dialog {
                     title: p.title,
@@ -926,8 +1051,15 @@ impl Core {
         if whole_tab {
             self.surfaces.close_tab();
         } else {
-            self.surfaces.close_pane();
+            let is_board = self.surfaces.tab().board.is_some();
+            if is_board && self.surfaces.tab().panes().len() == 1 {
+                self.surfaces.close_tab();
+            } else {
+                self.surfaces.close_pane();
+            }
         }
+        self.sync_board_tabs();
+        self.select_tab(self.surfaces.active);
     }
 
     /// A dialog button.
@@ -969,7 +1101,7 @@ impl Core {
     /// "Don't ask again": stop confirming closes, and take the dialog's
     /// first (non-destructive) choice.
     pub fn dont_ask_again(&mut self) {
-        self.confirm_close = false;
+        self.save(|s| s.confirm_close = false);
         if let Some(Dialog { buttons, .. }) = self.dialog.take() {
             if let Some((_, c)) = buttons.into_iter().next() {
                 self.confirm(c);
@@ -996,13 +1128,13 @@ impl Core {
             match e {
                 Effect::Start(n) => {
                     self.out.send(frames::new_session(&n));
-                    self.pending_open = Some(OpenIn::Here);
+                    self.pending_open.push_back(OpenIn::Here);
                     self.sheet = None;
                 }
                 Effect::Cancel => self.sheet = None,
                 effect @ (Effect::Search { .. } | Effect::Infer { .. }) => {
                     if let Some(endpoint) = self.endpoint.clone() {
-                        fetches.push(Fetch { endpoint, effect });
+                        fetches.push(Fetch::Sheet { endpoint, effect });
                     }
                 }
             }
@@ -1017,18 +1149,52 @@ impl Core {
 
     /// A [`Fetch`] answered. Dropped when the sheet has closed since.
     pub fn loaded(&mut self, l: Loaded) {
-        let Some(s) = &mut self.sheet else { return };
-        match l {
-            Loaded::Repos { generation, result } => s.repos_loaded(generation, result),
-            Loaded::Inferred { generation, result } => s.inferred_loaded(generation, result),
+        match (l, &mut self.sheet) {
+            (Loaded::Board(a), _) => self.board_answered(*a),
+            (Loaded::Repos { generation, result }, Some(s)) => s.repos_loaded(generation, result),
+            (Loaded::Inferred { generation, result }, Some(s)) => s.inferred_loaded(generation, result),
+            (_, None) => {}
         }
     }
+}
+
+/// Actions on the panes or the session in them.
+const fn needs_panes(action: Action) -> bool {
+    matches!(
+        action,
+        Action::Allow
+            | Action::Deny
+            | Action::Kill
+            | Action::KillResume
+            | Action::CloseOut
+            | Action::SplitRight
+            | Action::SplitDown
+            | Action::SplitLeft
+            | Action::SplitUp
+            | Action::FocusPaneLeft
+            | Action::FocusPaneRight
+            | Action::FocusPaneUp
+            | Action::FocusPaneDown
+            | Action::ZoomPane
+            | Action::EqualizePanes
+            | Action::ViewTerminal
+            | Action::ViewDiff
+            | Action::ViewPr
+            | Action::ViewActivity
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    /// What a click on the first row does.
+    pub(super) fn open_first(c: &mut Core) {
+        if let Some(first) = c.sidebar_order().into_iter().find(|id| c.sessions.get(id).is_some_and(Session::is_live)) {
+            c.show_session(&first);
+        }
+    }
 
     fn core() -> (Core, tokio::sync::mpsc::UnboundedReceiver<String>) {
         let (out, rx) = Outbox::channel();
@@ -1057,7 +1223,7 @@ mod tests {
         x: 0.0,
         y: 0.0,
         w: 80.0 * 8.0 + 12.0,
-        h: 24.0 * 16.0 + 12.0,
+        h: 24.0 * 16.0 + 12.0 + layout::PANE_HEADER as f64,
     };
 
     #[test]
@@ -1118,7 +1284,8 @@ mod tests {
     fn keys_go_nowhere_until_attached_and_fetches_need_an_endpoint() {
         let (mut c, mut rx) = core();
         c.apply(hello(r#"{"id":"fs-1","kind":"shell","state":"idle"}"#));
-        assert_eq!(c.surfaces.focused_session(), Some("fs-1"), "hello shows the first live session");
+        open_first(&mut c);
+        assert_eq!(c.surfaces.focused_session(), Some("fs-1"));
         c.key(keys::Key {
             key: "a",
             key_char: Some("a"),
@@ -1318,6 +1485,7 @@ mod tests {
         let (mut c, mut rx) = core();
         connected(&mut c);
         c.apply(hello(r#"{"id":"fs-1","kind":"shell","state":"idle"}"#));
+        open_first(&mut c);
         c.layout(AREA, METRICS);
         let out: String = (1..=n).map(|i| format!("line {i}\r\n")).collect();
         c.apply(Event::Frame(Inbound::Output {
@@ -1434,6 +1602,7 @@ mod tests {
         c.apply(hello(
             r#"{"id":"fs-1","kind":"shell","state":"idle"},{"id":"fs-2","kind":"shell","state":"idle"}"#,
         ));
+        open_first(&mut c);
         sent(&mut rx);
         assert_eq!(c.surfaces.focused_session(), Some("fs-1"));
         // Ctrl+Alt+W, as Linux/Windows bind closeOut.
@@ -1478,6 +1647,7 @@ mod tests {
         let (mut c, mut rx) = core();
         connected(&mut c);
         c.apply(hello(r#"{"id":"fs-1","kind":"shell","state":"done","title":"sh"}"#));
+        open_first(&mut c);
         c.close_out("fs-1");
         let d = c.dialog.clone().expect("dialog");
         c.confirm(d.buttons[0].1.clone());
@@ -1549,6 +1719,7 @@ mod tests {
         let (mut c, mut rx) = core();
         connected(&mut c);
         c.apply(hello(r#"{"id":"fs-1","kind":"shell","state":"idle","branch":"main"}"#));
+        open_first(&mut c);
         c.act(Action::ViewDiff);
         sent(&mut rx);
         let diff = r#"{"type":"flow.diff","id":"fs-1","base":"uncommitted","diff":{"base":"uncommitted","files":[{"path":"a.rs","status":"modified","added":1,"deleted":0,
@@ -1604,11 +1775,12 @@ mod tests {
         let pane = c.surfaces.focused_pane();
         assert!(c.pane_hint(pane).is_some_and(|h| h.starts_with("No sessions yet")));
         c.apply(hello(r#"{"id":"fs-1","kind":"shell","state":"starting"}"#));
+        open_first(&mut c);
         assert_eq!(c.pane_hint(pane).as_deref(), Some("attaching…"));
         let dead = r#"{"type":"flow.session","session":{"id":"fs-1","kind":"shell","state":"dead","attention":{"reason":"launch_failed","detail":"launch failed: tmux not found"}}}"#;
         c.apply(Event::Frame(frames::parse(dead).expect("session")));
         assert_eq!(c.pane_hint(pane).as_deref(), Some("shell is dead: launch failed: tmux not found"));
-        c.terminals.insert("fs-1".into(), TerminalModel::new(10, 2));
+        c.terminals.insert("fs-1".into(), TerminalModel::new(10, 2, &theme::DARK.terminal));
         assert!(c.pane_hint(pane).is_some(), "a reason beats a stale terminal");
         c.attention.clear();
         assert_eq!(c.pane_hint(pane), None, "an ended session with no reason keeps its last screen");

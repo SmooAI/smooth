@@ -9,14 +9,32 @@ the same spec the Mac app (`apps/smoothflow`) and the phones follow. Its rules
 come from `crates/smooth-flow-client`, whose conformance vectors every client
 replays.
 
-## Status (M2)
+## Status
 
 - Connects to the flow engine the way every client does: `$SMOOTH_FLOW_ADDR` →
   `~/.smooth/flow.addr` → `~/.smooth/daemon.addr`, with the local token.
   It reconnects with backoff.
-- **Fleet sidebar**: grouped by project with shells last, a state dot, titles
-  from the shared rules, an unread dot, needs-you rows tinted amber, a
-  **+ New** button, and the connection and counts footer.
+- **The board**, read from the daemon (`GET /api/board` and what is under it)
+  every few seconds while the window is visible:
+    - The **sidebar** is one flat list of projects and agents, newest first. A
+      folder is only a label. Helpers are nested under who started them, and
+      terminals opened beside an agent under that agent. Sessions nobody on the
+      board owns come below, grouped by project, with a **New** menu.
+    - The **overview** is where the app opens: questions that wait for you, with
+      a field to answer each, then projects in progress, agents to resume and
+      what was finished.
+    - An **agent's page** is its terminal with a panel beside it: what was said
+      and done, its task, and documents. A **project's page** shows
+      everybody's terminals at once, with Chat, Tasks, Team, Docs and Changes.
+      Team changes who works on it and on which model.
+    - **Start** takes what you want in a sentence, a folder and a team or
+      template, and opens the agent it started. **Resume** opens a closed agent
+      again where it stopped.
+    - **Search** finds projects, agents, sessions and folders. A **folder's
+      page** has its documents and what happened there.
+    - Agents are labelled in words, such as "Claude Code, Opus 5.6".
+      Only web links from the board are ever opened.
+- **Light and dark** follow the system.
 - **Tabs and splits** (spec §5): a tab strip (shown with two or more tabs) and
   a pane tree per tab. Split right/down/left/up, directional focus, zoom,
   equalize, New Tab, New Shell Here, previous/next tab, and Close Pane /
@@ -79,10 +97,13 @@ attach/resize, keystrokes, close/kill) lives in the toolkit-free
 `app_core::Core` in the crate's library. The GPUI `Workspace` wraps it and
 the views only draw.
 
-Not yet: steer bar, Inbox, diff/PR/activity tabs, the
-pearl rail, Settings (the "Don't ask again" choice lasts until you quit),
-menus, selection and copy, scrollback search, IME in the sheet's fields,
-Browse… (the platform folder picker), and a bundled Nerd Font.
+What the app keeps between runs (panel, sidebar, whose terminal is whose, the
+"Don't ask again" choice) is in `~/.smooth/smoothflow/desktop.json`.
+
+Not yet: Settings, menus, selection and copy, scrollback search, dropped files
+and pasted pictures, input methods in the New Session sheet, a bundled Nerd
+Font, the Pearls page, and the steer bar, inbox, PR and activity tabs of the
+older Mac design.
 
 ## Build
 
@@ -135,6 +156,18 @@ built yourself and skip the script. `GHOSTTY_VT_WORK` moves `.ghostty-vt`.
 On Windows the script runs under Git Bash; `GHOSTTY_VT_BASH` names another
 bash. CI caches `.ghostty-vt/out` keyed on the lock and the script.
 
+## Looking at the app without a screen
+
+With `--features drive` (development only, never in a release) the app reads
+lines from the file `$SMOOTHFLOW_DRIVE` and plays them in its own window:
+`click x y`, `rclick x y`, `drag x y x2 y2`, `scroll x y n`, `key secondary-k`,
+`type words`, `size w h`, and `shot /path.png`, which draws the window's own
+frame into a file. It needs no screen recording permission and never touches
+the mouse, the keyboard or another window. `src/drive.rs` lists all of them.
+
+`tests/fixtures/fake-th` stands in for `th board` with made-up projects: start a
+daemon of your own with a scratch `$HOME` and `SMOOTH_TH_BIN=<path to it>`.
+
 ## End-to-end test
 
 `tests/e2e.rs` runs the app's core against a **real `smooth-daemon`**
@@ -153,6 +186,10 @@ computed line. Finally it kills the session through the Kill confirmation.
 a middle-click on its row does (`Core::close_out` with the row's id), through
 the confirmation, and checks that the engine kills it and the row leaves the
 fleet with no refusal.
+
+`the_board_answers_opens_resumes_and_starts` runs the daemon with `fake-th`: it
+answers a question, opens a project with everybody's terminals and types into
+one, resumes a closed agent, and starts a new one in a folder.
 
 ```bash
 cd apps/smoothflow-desktop
