@@ -226,7 +226,11 @@ impl Write for &Stream {
             let Some(pipe) = self.pipe() else {
                 return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
             };
-            Pin::new(&mut &pipe.0).poll_write(cx, buf)
+            // A write is copied and finished in the background, so it takes
+            // whatever it is given. In pieces, the next one waits for the last,
+            // and a peer that stopped reading is noticed.
+            let piece = &buf[..buf.len().min(BUFFER as usize)];
+            Pin::new(&mut &pipe.0).poll_write(cx, piece)
         })
     }
 
