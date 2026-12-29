@@ -79,6 +79,8 @@ jobs:
               uses: actions/upload-artifact@v4
               with:
                   name: smoothflow-ios-xcresult
-                  path: apps/smoothflow-mobile/ios/build/SmoothFlow.xcresult
+                  path: |
+                      apps/smoothflow-mobile/ios/build/SmoothFlow.xcresult
+                      ${{ runner.temp }}/mock.log
                   if-no-files-found: ignore
                   retention-days: 3

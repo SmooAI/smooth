@@ -22,11 +22,7 @@ final class SmoothFlowScreenshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
         // Back to the seed, so the frames don't depend on what ran before.
-        let reset = try MockObserver(url: url)
-        reset.send(["channel": "flow", "type": "flow.mock.reset"])
-        let wasReset = reset.wait(timeout: 10) { $0["type"] as? String == "flow.mock.reset.ok" }
-        reset.close()
-        XCTAssertTrue(wasReset, "the mock never acknowledged flow.mock.reset")
+        try MockObserver.reset(url)
 
         let app = XCUIApplication()
         app.launchEnvironment["SMOOTHFLOW_MOCK_URL"] = url

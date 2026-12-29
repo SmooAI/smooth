@@ -24,11 +24,7 @@ final class SmoothFlowUITests: XCTestCase {
         mockURL = url
         // The mock is stateful for the whole run; put it back to its seed so no test
         // sees what another left behind (test order is not a contract).
-        let reset = try MockObserver(url: url)
-        reset.send(["channel": "flow", "type": "flow.mock.reset"])
-        let wasReset = reset.wait(timeout: 10) { $0["type"] as? String == "flow.mock.reset.ok" }
-        reset.close()
-        XCTAssertTrue(wasReset, "the mock never acknowledged flow.mock.reset")
+        try MockObserver.reset(url)
         app = XCUIApplication()
         app.launchEnvironment["SMOOTHFLOW_MOCK_URL"] = url
         app.launchEnvironment["SMOOTHFLOW_UI_TEST"] = "1"
@@ -900,6 +896,7 @@ final class MockObserver: @unchecked Sendable {
     private let task: URLSessionWebSocketTask
     private let lock = NSLock()
     private var frames: [[String: Any]] = []
+    private var ended: String?
 
     init(url: String) throws {
         guard let u = URL(string: url) else { throw NSError(domain: "MockObserver", code: 1, userInfo: [NSLocalizedDescriptionKey: "bad url \(url)"]) }
@@ -910,7 +907,11 @@ final class MockObserver: @unchecked Sendable {
 
     private func receive() {
         task.receive { [weak self] result in
-            guard let self, case let .success(msg) = result else { return }
+            guard let self else { return }
+            guard case let .success(msg) = result else {
+                if case let .failure(error) = result { fail(error) }
+                return
+            }
             if case let .string(text) = msg, let data = text.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 lock.lock()
                 frames.append(obj)
@@ -925,17 +926,46 @@ final class MockObserver: @unchecked Sendable {
         while Date() < deadline {
             lock.lock()
             let hit = frames.contains(where: match)
+            let isOver = ended != nil
             lock.unlock()
             if hit { return true }
+            if isOver { return false }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
         return false
     }
 
+    /// Puts the mock back to its seed. A socket that fails stays failed, and a busy simulator
+    /// drops one now and then, so each try has its own.
+    static func reset(_ url: String) throws {
+        var whys: [String] = []
+        for _ in 1 ... 3 {
+            let socket = try MockObserver(url: url)
+            defer { socket.close() }
+            socket.send(["channel": "flow", "type": "flow.mock.reset"])
+            if socket.wait(timeout: 10, { $0["type"] as? String == "flow.mock.reset.ok" }) { return }
+            whys.append(socket.why ?? "no answer")
+        }
+        throw NSError(domain: "MockObserver", code: 2, userInfo: [NSLocalizedDescriptionKey: "the mock never acknowledged flow.mock.reset: \(whys)"])
+    }
+
+    /// Why the socket ended, if it did.
+    private var why: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return ended
+    }
+
+    private func fail(_ error: Error) {
+        lock.lock()
+        ended = ended ?? error.localizedDescription
+        lock.unlock()
+    }
+
     /// Send one frame (the mock's test hook `flow.mock.reset`).
     func send(_ frame: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: frame), let text = String(data: data, encoding: .utf8) else { return }
-        task.send(.string(text)) { _ in }
+        task.send(.string(text)) { [weak self] error in if let error { self?.fail(error) } }
     }
 
     func close() { task.cancel(with: .normalClosure, reason: nil) }
