@@ -1,5 +1,11 @@
 # @smooai/smooth
 
+## 0.116.1
+
+### Patch Changes
+
+- ce410f3: SmoothFlow for Android is in this repository and does what the iPhone app does: projects and agents, their terminals, photos and files, the Mac's screen, sign-in approvals and the pearls in 3D.
+
 ## 0.116.0
 
 ### Minor Changes
