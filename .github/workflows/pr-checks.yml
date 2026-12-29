@@ -243,7 +243,7 @@ jobs:
                   if [ "$RUNNER_OS" = Linux ]; then
                       cargo build -p smooai-smooth-daemon --examples --features pty-host
                   fi
-                  cargo nextest run -p smooai-smooth-flow -p smooai-smooth-daemon -p smooai-smooth-cli \
+                  cargo nextest run --no-fail-fast -p smooai-smooth-flow -p smooai-smooth-daemon -p smooai-smooth-cli \
                       --features smooai-smooth-flow/pty-host,smooai-smooth-daemon/pty-host,smooai-smooth-cli/pty-host \
                       -E 'package(smooai-smooth-flow) | binary(agent_terminal) | (package(smooai-smooth-cli) & test(/^agent_/)) | binary(flow_host) | (binary(flow_e2e) & test(/(^|::)pty::|^restart::/))'
               env:

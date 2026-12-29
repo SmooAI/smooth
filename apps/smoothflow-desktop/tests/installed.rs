@@ -144,6 +144,8 @@ fn an_installed_copy_works_alone_and_its_shells_outlive_it() {
     let address = std::fs::read_to_string(home.join(".smooth/smoothflow-daemon.addr")).unwrap();
     first.end();
     drop(app);
+    // Nor does the shell's process keep its port: on Windows a child inherits
+    // sockets that aren't closed to it, and the next start would wait on it.
     assert!(std::net::TcpStream::connect(address.trim()).is_err(), "the daemon ended");
     assert!(first.locate().is_none());
 
