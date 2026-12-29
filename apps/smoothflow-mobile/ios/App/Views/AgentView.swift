@@ -349,8 +349,19 @@ struct AgentView: View {
 
     // MARK: - Composer
 
+    private var files: PhoneFiles { board.files(for: draftKey) }
+
     private var composer: some View {
+        VStack(spacing: 0) {
+            AttachedRow(files: files)
+            writingLine
+        }
+        .background(FlowTheme.panelGround)
+    }
+
+    private var writingLine: some View {
         HStack(alignment: .bottom, spacing: FlowTheme.Space.sm) {
+            AttachButton(files: files, id: "agent.composer.attach")
             TextField("Message \(agentName)…", text: draft, axis: .vertical)
                 .lineLimit(1 ... 4)
                 .font(FlowTheme.TextStyle.callout)
@@ -377,16 +388,15 @@ struct AgentView: View {
         }
         .padding(.horizontal, FlowTheme.Space.lg)
         .padding(.vertical, FlowTheme.Space.sm + 2)
-        .background(FlowTheme.panelGround)
     }
 
     private var canSend: Bool {
-        !trimmedDraft.isEmpty && !sending && agent != nil
+        files.canGo(with: trimmedDraft) && !sending && agent != nil
     }
 
     private func sendMessage() {
-        let text = trimmedDraft
-        guard !text.isEmpty, let agent, !sending else { return }
+        guard canSend, let agent else { return }
+        let text = files.message(trimmedDraft)
         sending = true
         refusal = nil
         if agent.needsYou { FlowHaptics.answer() }
@@ -396,6 +406,7 @@ struct AgentView: View {
             switch result {
             case .success:
                 board.drafts[draftKey] = ""
+                files.clear()
                 for key in [storyKey, ownKey].compactMap(\.self) { await board.read(key) }
             case let .failure(err):
                 refusal = err.text

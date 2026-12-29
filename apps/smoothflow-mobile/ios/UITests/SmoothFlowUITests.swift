@@ -669,6 +669,38 @@ final class SmoothFlowUITests: XCTestCase {
 
     /// A closed agent goes on where it left off, from its row and from its page,
     /// and a running one's terminal is one tap from Home.
+    /// SMOODEV-4336: from the photo library of the simulator, which has a few pictures.
+    func testAPhotoGoesToAnAgentAndIntoItsTerminal() throws {
+        scrollTo("home.agent.ivy").tap()
+        pickAPhoto("agent.composer.attach")
+        shoot("attach-chat")
+        waitFor("agent.composer.field").tap()
+        element("agent.composer.field").typeText("Look at this")
+        element("agent.composer.send").tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("attached.item").exists }, "it went with the message")
+        let said = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'phone-files' AND label CONTAINS 'Look at this'"))
+        XCTAssertTrue(waitUntil(timeout: 15) { said.firstMatch.exists }, "the agent reads where it is")
+        shoot("attach-sent")
+        element("agent.tab.terminal").tap()
+        pickAPhoto("session.terminal.attach")
+        shoot("attach-terminal")
+        XCTAssertEqual(element("session.terminal.writer.send").label, "Send")
+        element("session.terminal.writer.send").tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("attached.item").exists })
+    }
+
+    private func pickAPhoto(_ button: String) {
+        waitFor(button).tap()
+        app.buttons["Photos"].tap()
+        let first = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 20), "the photo library opens")
+        // Another app draws it, so it can only be tapped by its place.
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // The checkmark has no name of its own.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165)).tap()
+        XCTAssertTrue(waitUntil(timeout: 20) { self.element("attached.item").label.contains("On your Mac") }, "\(element("attached.item").label)")
+    }
+
     func testAClosedAgentIsResumedAndItsTerminalIsOneTapAway() throws {
         XCTAssertTrue(scrollTo("home.agent.max").label.contains("Closed 3h ago"))
         XCTAssertTrue(scrollTo("home.agent.max").label.contains("Codex, GPT-6.3 Astra"))
@@ -785,12 +817,15 @@ final class SmoothFlowUITests: XCTestCase {
         waitFor("home.start").tap()
         waitFor("start.said", timeout: 5).tap()
         element("start.said").typeText("look")
+        pickAPhoto("start.attach")
+        shoot("attach-start")
         waitFor("start.clone", timeout: 5).tap()
         waitFor("start.clone.from", timeout: 5).tap()
         element("start.clone.from").typeText("nonsense")
         element("start.go").tap()
         waitForText(containing: "is not a repository", timeout: 10)
         XCTAssertEqual(element("start.said").value as? String, "look")
+        XCTAssertTrue(element("attached.item").exists)
         shoot("start-refused")
     }
 

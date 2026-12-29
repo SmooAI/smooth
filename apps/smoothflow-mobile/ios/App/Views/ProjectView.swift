@@ -485,7 +485,9 @@ struct ProjectView: View {
                 }
             }
 
+            AttachedRow(files: files, inset: 0)
             HStack(alignment: .bottom, spacing: FlowTheme.Space.sm) {
+                AttachButton(files: files, id: "project.composer.attach")
                 TextField(composerPlaceholder, text: draft, axis: .vertical)
                     .lineLimit(1 ... 4)
                     .font(FlowTheme.TextStyle.callout)
@@ -527,13 +529,15 @@ struct ProjectView: View {
         (board.drafts[draftKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var files: PhoneFiles { board.files(for: draftKey) }
+
     private var canSend: Bool {
-        !trimmedDraft.isEmpty && !sending && (activeTarget != nil || project != nil || loose != nil)
+        files.canGo(with: trimmedDraft) && !sending && (activeTarget != nil || project != nil || loose != nil)
     }
 
     private func submitComposer() {
-        let text = trimmedDraft
-        guard !text.isEmpty, !sending else { return }
+        guard canSend else { return }
+        let text = files.message(trimmedDraft)
         sending = true
         refusal = nil
         Task {
@@ -551,6 +555,7 @@ struct ProjectView: View {
             switch result {
             case .success:
                 board.drafts[draftKey] = ""
+                files.clear()
                 await board.read(key)
             case let .failure(err):
                 refusal = err.text

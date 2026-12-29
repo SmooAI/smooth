@@ -18,7 +18,7 @@
 	     uses CryptoKit (OS-provided X25519 / HKDF / ChaCha20-Poly1305), which is
 	     the same exempt category as TLS. -->
 	<key>NSCameraUsageDescription</key>
-	<string>SmoothFlow scans the pairing QR shown on your Mac so the two can talk privately.</string>
+	<string>SmoothFlow scans the pairing QR shown on your Mac so the two can talk privately, and takes photos you add to a message.</string>
 	<!-- A yes to a sign-in on the Mac (SMOODEV-4325). -->
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID confirms that it is you before you see your Mac's screen, or an agent on it signs in with one of your logins.</string>

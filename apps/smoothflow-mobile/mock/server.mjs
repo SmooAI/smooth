@@ -48,6 +48,7 @@ import { readFileSync } from 'node:fs';
 import { WebSocketServer } from 'ws';
 
 import { begin, teams } from './board/begin.mjs';
+import { takeFile } from './board/files.mjs';
 import { fileAnswer, folder } from './board/folder.mjs';
 import { Screen } from './board/screen.mjs';
 import { Vault } from './board/vault.mjs';
@@ -499,6 +500,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             if (m.ask === 'card') return say(200, card);
             if (m.ask === 'graph') return say(200, graph);
             if (m.ask === 'folder') return say(200, folder);
+            if (m.ask === 'attach') return say(...takeFile(w));
             if (m.ask === 'file') return say(...fileAnswer(w.path));
             const who = board.agents.find((a) => a.name === w.to);
             if (m.ask === 'send' && !who) return say(400, { error: `${w.to} is not running` });
