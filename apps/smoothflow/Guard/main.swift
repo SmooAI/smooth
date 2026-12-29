@@ -43,10 +43,17 @@ final class GuardDelegate: NSObject, NSApplicationDelegate {
         screen.end()
     }
 
-    /// The SmoothFlow this one lies in: they come and go together.
+    /// The SmoothFlow this one is a copy from: they come and go together. A copy left from
+    /// an older SmoothFlow has none. The signature is in the program, so it is compared too.
     static func owner(of bundle: URL, among apps: [NSRunningApplication]) -> NSRunningApplication? {
-        let outer = bundle.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath().path
-        return apps.first { $0.bundleURL?.resolvingSymlinksInPath().path == outer }
+        apps.first { app in app.bundleURL.map { ships(bundle, in: $0) } ?? false }
+    }
+
+    static func ships(_ bundle: URL, in app: URL) -> Bool {
+        let name = "Contents/MacOS/SmoothFlow Guard"
+        let shipped = app.appendingPathComponent("Contents/Helpers/SmoothFlow Guard.app").appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: shipped.path)
+            && FileManager.default.contentsEqual(atPath: shipped.path, andPath: bundle.appendingPathComponent(name).path)
     }
 }
 

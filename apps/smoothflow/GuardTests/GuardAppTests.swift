@@ -3,11 +3,22 @@ import XCTest
 
 final class GuardAppTests: XCTestCase {
     /// Opened by itself, by anyone, it has no owner and quits.
-    func testItBelongsOnlyToTheSmoothFlowItLiesIn() throws {
-        let apps = NSWorkspace.shared.runningApplications
-        let finder = try XCTUnwrap(apps.first { $0.bundleIdentifier == "com.apple.finder" }), at = try XCTUnwrap(finder.bundleURL)
-        XCTAssertEqual(GuardDelegate.owner(of: at.appendingPathComponent("Contents/Helpers/SmoothFlow Guard.app"), among: apps), finder)
-        XCTAssertNil(GuardDelegate.owner(of: URL(fileURLWithPath: "/tmp/SmoothFlow Guard.app"), among: apps))
+    func testItBelongsOnlyToTheSmoothFlowItIsACopyFrom() throws {
+        let files = FileManager.default, dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: dir) }
+        func make(_ at: URL, _ program: String) throws {
+            let bin = at.appendingPathComponent("Contents/MacOS")
+            try files.createDirectory(at: bin, withIntermediateDirectories: true)
+            try Data(program.utf8).write(to: bin.appendingPathComponent("SmoothFlow Guard"))
+        }
+        let app = dir.appendingPathComponent("SmoothFlow.app"), copy = dir.appendingPathComponent("copy/SmoothFlow Guard.app")
+        try make(copy, "one")
+        XCTAssertFalse(GuardDelegate.ships(copy, in: app))
+        try make(app.appendingPathComponent("Contents/Helpers/SmoothFlow Guard.app"), "one")
+        XCTAssertTrue(GuardDelegate.ships(copy, in: app))
+        try make(copy, "two")
+        XCTAssertFalse(GuardDelegate.ships(copy, in: app), "left from another version")
+        XCTAssertNil(GuardDelegate.owner(of: copy, among: NSWorkspace.shared.runningApplications))
     }
 
     func testItAsksForNothingThatWouldLetOthersIn() {
