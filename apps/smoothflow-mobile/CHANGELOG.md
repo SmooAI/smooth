@@ -1,5 +1,12 @@
 # SmoothFlow for iPhone
 
+## 0.27.0
+
+- Watch an agent use your Mac's apps. Home says who uses which app, and a tap shows the agent's own window, even when others cover it on the Mac.
+- Answer from here when an agent asks to use an app.
+- Stop an agent, or take over: agents wait while you use the Mac yourself, until you hand it back. If this phone is away for ten minutes, they are stopped.
+- Needs SmoothFlow 0.2.30 on the Mac.
+
 ## 0.26.1
 
 - A pairing link opened from a web page, the camera app or another app now asks first, and shows the address it would connect to.

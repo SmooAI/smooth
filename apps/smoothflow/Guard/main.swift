@@ -28,9 +28,10 @@ final class GuardDelegate: NSObject, NSApplicationDelegate {
         self.window = window
         vault.openWindow = { window.show() }
         // Nobody is at the Mac: an agent asks again.
-        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [vault, screen] _ in
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [vault, screen, computer] _ in
             vault.lockUp()
             screen.stop("Your Mac was locked.")
+            MainActor.assumeIsolated { computer.leftAlone() }
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [vault] _ in vault.lockUp() }
         panel = ComputerPanel(use: computer, vault: vault, screen: screen)

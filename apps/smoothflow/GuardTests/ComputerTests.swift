@@ -246,4 +246,215 @@ final class ComputerTests: XCTestCase {
         XCTAssertFalse(ComputerUse.seesWindowNames([window(1, "mine"), window(2, nil), window(2, ""), window(3, "Menubar", layer: 24)], me: 1))
         XCTAssertTrue(ComputerUse.seesWindowNames([window(2, "Notes")], me: 1))
     }
+
+    // MARK: taking over
+
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var at = Date(timeIntervalSince1970: 1_000_000)
+        var now: Date { lock.withLock { at } }
+        func go(on s: TimeInterval) { lock.withLock { at += s } }
+    }
+
+    private final class Phone: @unchecked Sendable {
+        private let lock = NSLock()
+        private var all: [ScreenTalk.Agents] = []
+        let id = UUID()
+        var last: ScreenTalk.Agents? { lock.withLock { all.last } }
+        func come(to use: ComputerUse) { use.phoneCame(id) { [self] a, _ in lock.withLock { all.append(a) } } }
+    }
+
+    private static func said(_ e: Error?) -> String { (e as? ComputerError)?.message ?? "" }
+
+    /// One call of an agent, without an app: what `handle` does once it found one.
+    private func call(_ use: ComputerUse, _ method: String, stops: Int = 0, patience: TimeInterval = 5) async -> Error? {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                do { try use.run(method, stops, Date() + patience, "ivy", "Notes", "com.apple.Notes") {}; done.resume(returning: nil) } catch { done.resume(returning: error) }
+            }
+        }
+    }
+
+    @MainActor private func until(_ what: String, _ done: () -> Bool) async {
+        for _ in 0 ..< 500 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(done(), what)
+    }
+
+    @MainActor func testAgentsWaitWhileThePersonHasTheMac() async throws {
+        let use = ComputerUse()
+        let first = await call(use, "snapshot")
+        XCTAssertNil(first)
+        use.takeOver()
+        XCTAssertTrue(use.isHeld)
+        let late = await call(use, "snapshot", patience: 0.1)
+        XCTAssertTrue(Self.said(late).contains("took over"), Self.said(late))
+
+        async let reading = call(use, "snapshot")
+        async let acting = call(use, "click")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(use.work?.agent, "ivy")
+        use.handBack()
+        XCTAssertFalse(use.isHeld)
+        let (read, acted) = await (reading, acting)
+        XCTAssertNil(read, "reading goes on")
+        // Whichever came first: the click was meant for what was there before, unless the agent has looked since.
+        if let acted { XCTAssertTrue(Self.said(acted).contains("take a new snapshot"), Self.said(acted)) }
+        let after = await call(use, "click")
+        XCTAssertNil(after, "it has looked")
+    }
+
+    @MainActor func testAClickMeantForBeforeIsRefused() async throws {
+        let use = ComputerUse()
+        _ = await call(use, "snapshot")
+        use.takeOver()
+        async let waiting = call(use, "click")
+        try await Task.sleep(for: .milliseconds(200))
+        use.handBack()
+        let waited = await waiting
+        XCTAssertTrue(Self.said(waited).contains("take a new snapshot"), Self.said(waited))
+        // It didn't call while the person had the Mac: what it saw is as old.
+        let next = await call(use, "type")
+        XCTAssertTrue(Self.said(next).contains("take a new snapshot"), Self.said(next))
+        _ = await call(use, "screenshot")
+        let then = await call(use, "type")
+        XCTAssertNil(then)
+    }
+
+    @MainActor func testStopEndsATakeOverAndWhatWaited() async throws {
+        let use = ComputerUse()
+        use.takeOver()
+        async let waiting = call(use, "snapshot")
+        try await Task.sleep(for: .milliseconds(200))
+        use.stop()
+        XCTAssertFalse(use.isHeld)
+        XCTAssertNil(use.work)
+        let said = await Self.said(waiting)
+        XCTAssertTrue(said.contains("pressed Stop"), said)
+    }
+
+    @MainActor func testStopWhileNoAgentIsNamedStopsThemAll() async throws {
+        let use = ComputerUse()
+        use.patience = 0.1
+        func isAsked() -> Bool { (try? use.allow("ivy", app: "Notes", bundleId: "com.apple.Notes", isActing: true)) == nil }
+        XCTAssertTrue(isAsked())
+        await until("the question") { use.question != nil }
+        use.answer(.once)
+        XCTAssertFalse(isAsked())
+        use.takeOver()
+        XCTAssertNil(use.work)
+        use.stop()
+        XCTAssertFalse(use.isHeld)
+        XCTAssertTrue(isAsked())
+    }
+
+    @MainActor func testAPhoneThatIsGoneIsAStop() async throws {
+        let clock = Clock(), phone = Phone()
+        let use = ComputerUse(now: { clock.now })
+        use.patience = 0.1
+        func isAsked() -> Bool { (try? use.allow("ivy", app: "Notes", bundleId: "com.apple.Notes", isActing: true)) == nil }
+        XCTAssertTrue(isAsked())
+        await until("the question") { use.question != nil }
+        use.answer(.always)
+        XCTAssertFalse(isAsked())
+
+        phone.come(to: use)
+        use.phoneSaid(phone.id, .takeOver)
+        await until("the phone hears") { phone.last?.isHeld == true }
+        use.phoneLeft(phone.id)
+        clock.go(on: 9 * 60)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertTrue(use.isHeld, "it may come back")
+        phone.come(to: use)
+        try await Task.sleep(for: .milliseconds(100))
+        clock.go(on: 9 * 60)
+        // Still open, and it says so.
+        use.phoneSaid(phone.id, .agents)
+        try await Task.sleep(for: .milliseconds(100))
+        clock.go(on: 9 * 60)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertTrue(use.isHeld)
+        async let waiting = call(use, "snapshot")
+        try await Task.sleep(for: .milliseconds(200))
+        // A line that only looks open counts as gone, too.
+        clock.go(on: 61)
+        await until("the end") { !use.isHeld }
+        let said = await Self.said(waiting)
+        XCTAssertTrue(said.contains("pressed Stop"), said)
+        XCTAssertTrue(isAsked(), "no agent goes on by itself")
+    }
+
+    @MainActor func testTakenOverAtTheMacNoPhoneIsMissed() async throws {
+        let clock = Clock()
+        let use = ComputerUse(now: { clock.now })
+        use.takeOver()
+        clock.go(on: 3600)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertTrue(use.isHeld)
+        // Locking the Mac ends it all the same.
+        use.leftAlone()
+        XCTAssertFalse(use.isHeld)
+        // And without a take over, locking changes nothing here.
+        let other = ComputerUse()
+        other.leftAlone()
+        let fine = await call(other, "snapshot")
+        XCTAssertNil(fine)
+    }
+
+    @MainActor func testAPhoneAnswersOnlyTheQuestionItShows() async throws {
+        let use = ComputerUse(), phone = Phone()
+        use.patience = 0.05
+        func ask(_ app: String, _ id: String) -> Bool { (try? use.allow("ivy", app: app, bundleId: id, isActing: true)) != nil }
+        XCTAssertFalse(ask("Mail", "com.apple.mail"))
+        await until("the question") { use.question != nil }
+        let q = use.question!
+        // A phone that never came says nothing.
+        use.phoneSaid(phone.id, .answer(question: q.id, with: .once))
+        phone.come(to: use)
+        await until("the phone hears") { phone.last?.question?.id == q.id }
+        XCTAssertEqual(phone.last?.question, .init(id: q.id, agent: "ivy", app: "Mail", isSensitive: true))
+        for a: ScreenTalk.FromPhone in [.answer(question: UUID(), with: .once), .answer(question: q.id, with: .always)] { use.phoneSaid(phone.id, a) }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(use.question, q, "neither counts")
+        XCTAssertFalse(ask("Mail", "com.apple.mail"))
+        use.phoneSaid(phone.id, .answer(question: q.id, with: .once))
+        await until("the answer") { use.question == nil }
+        XCTAssertTrue(ask("Mail", "com.apple.mail"))
+        await until("the phone hears") { phone.last?.question == nil }
+
+        XCTAssertFalse(ask("Notes", "com.apple.Notes"))
+        await until("the next question") { use.question != nil }
+        use.phoneSaid(phone.id, .answer(question: q.id, with: .no))
+        use.phoneSaid(phone.id, .answer(question: use.question!.id, with: .always))
+        await until("the answer") { use.question == nil }
+        XCTAssertTrue(ask("Notes", "com.apple.Notes"))
+    }
+
+    /// Any program can ask this: names, and nothing to answer with.
+    @MainActor func testWhatIsGoingOnIsToldInNames() async throws {
+        let use = ComputerUse()
+        XCTAssertEqual(use.nowInNames as NSDictionary, ["held": false])
+        use.patience = 0.05
+        XCTAssertThrowsError(try use.allow("ivy", app: "Mail", bundleId: "com.apple.mail", isActing: true))
+        _ = await call(use, "snapshot")
+        use.takeOver()
+        await until("the question") { use.question != nil && use.work != nil }
+        XCTAssertEqual(use.nowInNames as NSDictionary, ["held": true, "question": ["agent": "ivy", "app": "Mail"], "work": ["agent": "ivy", "app": "Notes"]])
+        for m in ["answer", "stop", "takeOver", "takeover", "handBack", "handback", "stopAgents"] {
+            XCTAssertThrowsError(try use.handle(m, agent: "ivy", ["app": "nothing like it"]), m)
+        }
+        XCTAssertTrue(use.isHeld)
+        XCTAssertNotNil(use.question)
+    }
+
+    func testTheWindowInFrontIsTheOneShown() {
+        func window(_ id: CGWindowID, pid: Int32 = 7, layer: Int = 0, isOnScreen: Bool = true, _ r: CGRect = CGRect(x: 10, y: 20, width: 300, height: 200)) -> [String: Any] {
+            [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowNumber as String: id, kCGWindowBounds as String: r.dictionaryRepresentation, kCGWindowIsOnscreen as String: isOnScreen]
+        }
+        let all = [window(1, pid: 8), window(2, layer: 25), window(3, CGRect(x: 0, y: 0, width: 20, height: 20)), window(4, isOnScreen: false), window(5), window(6)]
+        XCTAssertEqual(AgentWindow.front(of: 7, in: all)?.id, 5)
+        XCTAssertEqual(AgentWindow.front(of: 7, in: [all[3]])?.id, 4, "on another space, better than none")
+        XCTAssertNil(AgentWindow.front(of: 9, in: all))
+        let d = AgentWindow(id: 5, frame: CGRect(x: -1900, y: 40, width: 300, height: 200), scale: 1).display(named: "Notes", from: CGPoint(x: -1920, y: 0))
+        XCTAssertEqual(d, .init(id: ScreenTalk.agentWindow, name: "Notes", size: CGSize(width: 300, height: 200), scale: 1, origin: CGPoint(x: 20, y: 40), takesInput: false))
+    }
 }

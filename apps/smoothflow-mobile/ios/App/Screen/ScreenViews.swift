@@ -83,6 +83,9 @@ struct MacScreenView: View {
                             .accessibilityIdentifier("screen.show")
                     }
                 }
+            if let a = screen.agents {
+                if let q = a.question { AgentQuestion(q: q) { screen.answer(q, $0) } } else if isBarShown || a.isHeld { AgentStrip(screen: screen, agents: a) }
+            }
             if isTyping { keys }
             if isBarShown {
                 if hasButtons { buttons }
@@ -243,7 +246,20 @@ private struct ScreenHelp: View {
     var body: some View {
         NavigationStack {
             List {
-                if screen.isUsable {
+                if screen.agents?.work != nil || screen.agents?.isHeld == true {
+                    Section("Agents") {
+                        row("eye", "Watch", "Shows the agent's own window, also when others cover it. You only look.")
+                        row("hand.raised", "Take over", "The agent waits and you use the Mac. Hand it back when you are done. If this phone is away for ten minutes, the agent is stopped.")
+                        row("stop", "Stop", "Ends what the agent is doing. It has to ask you again.")
+                    }
+                }
+                if screen.isWatching {
+                    Section("Looking") {
+                        row("hand.draw", "Drag", "Moves the picture.")
+                        row("arrow.up.left.and.arrow.down.right", "Pinch", "Makes it larger or smaller.")
+                        row("hand.tap", "Tap twice", "Reading size there, and back.")
+                    }
+                } else if screen.isUsable {
                     Section("Your fingers") {
                         row("hand.draw", "Drag", "Moves the pointer. It stays in the middle and the screen goes past.")
                         row("hand.tap", "Tap", "Clicks where the pointer is. Twice for a double click.")

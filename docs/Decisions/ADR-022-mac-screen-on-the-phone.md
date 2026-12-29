@@ -32,7 +32,6 @@ The Mac shows who is watching, with Stop, the whole time. Locking the Mac ends i
 ## Consequences
 
 - The Mac has to be awake and unlocked, and SmoothFlow open.
-- Watching agents use the Mac comes next.
 - `apps/smoothflow/Guard/Shared/ScreenLink.swift` is compiled into both apps. `apps/smoothflow-mobile/mock/board/screen.mjs` is a second implementation on purpose, and the UI test runs one against the other.
 
 ## Alternatives considered
@@ -62,3 +61,42 @@ The Mac shows who is watching, with Stop, the whole time. Locking the Mac ends i
 - **All displays are one more display**, number 0: the Guard puts them together before encoding, only the part in view. An older phone app shows it like any other.
 - **No typing to a stranger.** On a first connection the phone refuses a Mac that skips the comparison. Somebody in between who does ask can still show a fake screen to a person who never looks at the real one.
 - A held button is let go when the phone leaves.
+
+## Watching agents (SMOODEV-4324)
+
+An agent uses the Mac's apps in the background ([[../Engineering/Computer-Use]]). From the phone you see what it does, answer its question, stop it or take over.
+
+- **Only over the sealed line.** Agents can reach the daemon and `app.sock`. So answers, Stop, Take over and Hand back exist only on this line, which needs the allowed phone and a face. The daemon may read who uses which app, by name, for the phone's Home.
+- **The agent's own window.** Agents work in windows that others may cover, so the phone gets a picture of that window alone, as one more display with the number 4294967295 (`UInt32.max`). It takes no input there, because a click would land on what covers it.
+- **Taking over holds every agent.** Their calls wait up to 45 seconds, then fail. After the hand back an agent may read at once, but has to take a new snapshot before it clicks or types.
+- **No agent goes on by itself.** When the phone that took over has said nothing for ten minutes, or the Mac is locked, that counts as Stop, and every permission given to agents ends with it.
+
+### What is said
+
+JSON as Swift writes it, sealed like everything else here. Points and sizes are `[x, y]`, an id is an uppercase UUID.
+
+Both sides give up on a word they don't know. So the Mac first says that it knows these, with `tellsAgents: true` on each display, which older phones skip. The phone then says `agents`, and only after that does the Mac send any. To a Mac without `tellsAgents` the phone sends none of this.
+
+| From the phone                              | Meaning                                                                                                                                                                            |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{"agents":{}}`                             | Tell me about agents. Say it again about every 20 seconds: it shows that the phone is still there.                                                                                 |
+| `{"answer":{"question":"…","with":"once"}}` | `once` (an hour), `always` (until SmoothFlow quits) or `no`. Does nothing when another question shows by now, nor does `always` for a sensitive app, where it must not be offered. |
+| `{"stopAgents":{}}`                         | Stop, as on the Mac.                                                                                                                                                               |
+| `{"takeOver":{}}`, `{"handBack":{}}`        | Take over, and give it back.                                                                                                                                                       |
+
+The Mac answers with the whole state whenever something changes:
+
+```json
+{
+    "agents": {
+        "_0": {
+            "work": { "agent": "ivy", "app": "Notes" },
+            "question": { "id": "0D3C4C3C-…", "agent": "bob", "app": "Mail", "isSensitive": true },
+            "isHeld": false,
+            "window": { "id": 4294967295, "name": "Notes", "size": [800, 600], "scale": 2, "origin": [10, 20], "takesInput": false }
+        }
+    }
+}
+```
+
+`work`, `question` and `window` are left out when there is none; `isHeld` is always there. `origin` is where the window lies among the displays, as with any display. To watch, the phone looks at `window.id` like at a display. When `isHeld` turns true, a phone that asked for it or was watching goes to the display with the middle of the window.

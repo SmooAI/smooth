@@ -486,6 +486,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             const w = m.with ?? {};
             if (!m.ask) return say(200, board);
             if (m.ask === 'screen') return say(200, shared.ticket());
+            if (m.ask === 'agents') return say(200, shared.names);
             if (m.ask === 'vault') return Promise.resolve(vault.answer(w)).then((a) => say(...a));
             // An agent by itself: what it wrote down while it worked.
             if (m.ask === 'card' && [...board.agents, ...board.closed].some((a) => a.name === w.id))
@@ -594,6 +595,8 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             if (typeof m.allow === 'boolean') shared.answer(m.allow);
             // A Mac that is only seen, as before 0.2.28.
             if (typeof m.looking === 'boolean') shared.isUsable = !m.looking;
+            // What an agent does on the Mac: `work`, `question`, `window`, `isHeld`; null takes one away.
+            if (m.agents) shared.goOn(m.agents);
             ws.send(frame('flow.mock.screen.ok', { ref: m.ref ?? null, ...shared.told }));
         },
         'flow.mock.vault': (ws, m) => {

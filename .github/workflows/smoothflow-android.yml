@@ -116,7 +116,12 @@ jobs:
                   ram-size: 3072M
                   emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
                   working-directory: apps/smoothflow-mobile/android
-                  script: ./gradlew :app:connectedDebugAndroidTest
+                  # On a slow machine the emulator's own launcher can stop responding, and the dialog about it
+                  # covers the app for every test after it. Off before the first test, and one already there closed.
+                  script: |
+                      adb shell settings put global hide_error_dialogs 1
+                      adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
+                      ./gradlew :app:connectedDebugAndroidTest
 
             - name: Upload test results
               if: failure()

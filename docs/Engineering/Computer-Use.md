@@ -23,14 +23,14 @@ th computer … / MCP computer_*  ──►  ~/.smooth/computer/app.sock  ──
                                      same user only, no TCP            then accessibility
 ```
 
-| Piece     | Where                                                  | Notes                                                                          |
-| --------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| Commands  | `crates/smooth-cli/src/computer.rs`, `mcp_computer.rs` | macOS builds only. An act returns a fresh snapshot.                            |
-| Socket    | `apps/smoothflow/Guard/ComputerServer.swift`           | One JSON object per line: `{method, agent, params}` → `{result}` or `{error}`. |
-| Rules     | `ComputerPolicy.swift`                                 | Pure. Which app, which agent, until when.                                      |
-| Questions | `ComputerUse.swift`, `ComputerPanel.swift`             | The panel at the top right: the question, or who is using what, with Stop.     |
-| Starting  | `Sources/Computer/GuardLink.swift`                     | In SmoothFlow: opens the Guard, shows its permissions in Settings.             |
-| Engine    | `ComputerEngine.swift`, `ComputerOutline.swift`        | Reads windows as an outline; presses, fills, scrolls and chooses menus.        |
+| Piece     | Where                                                  | Notes                                                                                    |
+| --------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| Commands  | `crates/smooth-cli/src/computer.rs`, `mcp_computer.rs` | macOS builds only. An act returns a fresh snapshot.                                      |
+| Socket    | `apps/smoothflow/Guard/ComputerServer.swift`           | One JSON object per line: `{method, agent, params}` → `{result}` or `{error}`.           |
+| Rules     | `ComputerPolicy.swift`                                 | Pure. Which app, which agent, until when.                                                |
+| Questions | `ComputerUse.swift`, `ComputerPanel.swift`             | The panel at the top right: the question, or who is using what, with Take over and Stop. |
+| Starting  | `Sources/Computer/GuardLink.swift`                     | In SmoothFlow: opens the Guard, shows its permissions in Settings.                       |
+| Engine    | `ComputerEngine.swift`, `ComputerOutline.swift`        | Reads windows as an outline; presses, fills, scrolls and chooses menus.                  |
 
 ## Setting it up
 
@@ -56,6 +56,8 @@ A click prefers the element's own press action. Only when it has none is a mouse
 - **No** holds for an hour, so an agent can't ask until you give in.
 - The agent waits 45 seconds. The question stays for ten minutes, so you can answer later and the agent's next try goes through.
 - **Stop** refuses everything asked for before it and takes that agent's hour back. Apps allowed until SmoothFlow quits stay allowed; take one back in Settings, Permissions.
+- **Take over** makes every agent wait while you use the Mac. A call waits up to 45 seconds, then fails saying that you took over. After **Hand back**, reading goes on; clicking and typing is refused until the agent has taken a new snapshot, since the app has changed under it. Stop ends it, too.
+- Locking the Mac while you have taken over counts as Stop, and so does your phone being gone for ten minutes after you took over from it. Then even the apps allowed until SmoothFlow quits are asked for again: no agent goes on by itself.
 - Password fields show as `(hidden)`, and typing into them is refused.
 - Pictures go to `~/.smooth/computer/<app>.png`, readable only by you, one per app.
 
@@ -74,12 +76,22 @@ The Guard also shows the Mac's screen to a phone you allowed (SMOODEV-4327) and 
 | Between Mac and phone | `Guard/Shared/ScreenLink.swift`, `ScreenTalk…` | The handshake, the sealed messages, the view that follows. Used by both apps. |
 | In the daemon         | `crates/smooth-daemon/src/flow_screen.rs`      | Tickets, and carrying sealed bytes to `~/.smooth/computer/screen.sock`.       |
 
+### Watching an agent
+
+The phone also shows what agents do here and lets you answer, stop them or take over (SMOODEV-4324). All of that goes over the sealed line of the screen, so an agent, which can reach the daemon and `app.sock`, can't answer for you.
+
+- `Guard/Screen/AgentWindow.swift` finds the front window of the app an agent uses. The phone sees that window by itself, also when others cover it, and only to look at: a click there would land on whatever lies on top.
+- Take over from the phone brings the window to the front. The phone then shows the display it is on, where it can click and type.
+- `app.sock` has one new method, `now`: which agent uses which app, which one asks, and whether you have taken over. Names, nothing to answer with. The phone's Home gets it from the daemon as `flow.board` with `ask: "agents"`.
+
+What the two say to each other is in [[../Decisions/ADR-022-mac-screen-on-the-phone]].
+
 ## Limits
 
 - An app that draws its own controls (some games and canvases) has little to read; use the picture.
 - macOS only, and SmoothFlow has to be open.
-- Allowing from the phone isn't there yet (SMOODEV-4324).
+- Answering from the phone needs See the screen, as the answer goes over the screen's line.
 
 ## Tests
 
-`apps/smoothflow/GuardTests` covers the rules, the outline, keys, the socket and the questions, and runs the engine on a window of the test's own process, which needs no permission. Menus, pictures and using another process need the permissions, so they are checked by hand.
+`apps/smoothflow/GuardTests` covers the rules, the outline, keys, the socket and the questions, and runs the engine on a window of the test's own process, which needs no permission. Menus, pictures, an agent's window on the phone and using another process need the permissions, so they are checked by hand.

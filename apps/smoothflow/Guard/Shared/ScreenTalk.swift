@@ -26,6 +26,42 @@ enum ScreenTalk {
         case type(String)
         /// Written like "cmd+shift+s", "return" or "down".
         case key(String)
+        /// Tell me about agents. Only to a Mac whose displays say `tellsAgents`: an older one
+        /// gives up on a word it doesn't know. Said again now and then, as a sign of life.
+        case agents
+        /// Counts only for the question that is on the Mac's screen now.
+        case answer(question: UUID, with: Answer)
+        case stopAgents
+        /// Agents wait from here on, and the window they use comes to the front.
+        case takeOver
+        case handBack
+    }
+
+    /// Whether an agent may use an app: for an hour, until SmoothFlow quits, or not.
+    enum Answer: String, Codable, Sendable { case once, always, no }
+
+    /// What agents do on this Mac now.
+    struct Agents: Codable, Equatable, Sendable {
+        struct Work: Codable, Equatable, Sendable {
+            var agent: String
+            var app: String
+        }
+
+        struct Question: Codable, Equatable, Identifiable, Sendable {
+            var id: UUID
+            var agent: String
+            var app: String
+            /// `always` isn't offered then, and does nothing.
+            var isSensitive: Bool
+        }
+
+        var work: Work?
+        var question: Question?
+        /// The person has taken over.
+        var isHeld = false
+        /// The window the last agent used, as a display to look at: `agentWindow`. Its origin
+        /// is its place among all displays, whose own top left is zero.
+        var window: Display?
     }
 
     enum Button: String, Codable, Sendable { case left, middle, right }
@@ -40,12 +76,16 @@ enum ScreenTalk {
         var origin: CGPoint?
         /// Whether the Mac may be used, not only seen. nil from a Mac that can't yet.
         var takesInput: Bool?
+        /// Whether the Mac tells about agents when asked to. nil from one that can't yet.
+        var tellsAgents: Bool?
 
         var place: CGRect { CGRect(origin: origin ?? .zero, size: size) }
     }
 
     /// Stands for all displays together, arranged as they are on the Mac.
     static let everything: UInt32 = 0
+    /// Stands for the window an agent uses, which can be behind others. Only to look at.
+    static let agentWindow = UInt32.max
 
     /// What a phone may choose from, given displays where the Mac has them: with several, all together first.
     static func choices(_ all: [Display]) -> [Display] {
@@ -73,6 +113,8 @@ enum ScreenTalk {
         case displays([Display])
         case pointer(display: UInt32, at: CGPoint)
         case ended(String)
+        /// Only to a phone that said `agents`: an older one gives up on it.
+        case agents(Agents)
     }
 
     struct Picture: Equatable, Sendable {
@@ -174,6 +216,12 @@ struct ScreenWindow: Equatable, Sendable {
 
     func inView(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - rect.minX) * zoom, y: (p.y - rect.minY) * zoom) }
     func onMac(_ p: CGPoint) -> CGPoint { CGPoint(x: rect.minX + p.x / zoom, y: rect.minY + p.y / zoom) }
+
+    /// All of a part of the display, as large as it goes.
+    mutating func show(_ r: CGRect) {
+        zoom = min(max(min(view.width / max(r.width, 1), view.height / max(r.height, 1)), whole), Self.most)
+        jump(to: CGPoint(x: r.midX, y: r.midY))
+    }
 
     /// The place under the fingers stays there.
     mutating func pinch(to z: CGFloat, around p: CGPoint) {

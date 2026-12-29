@@ -146,6 +146,179 @@ final class MacScreenTests: XCTestCase {
         XCTAssertEqual(said, [])
     }
 
+    // MARK: agents
+
+    private let window = ScreenTalk.Display(id: ScreenTalk.agentWindow, name: "Notes", size: CGSize(width: 800, height: 600), scale: 2, origin: CGPoint(x: 2700, y: 100), takesInput: false)
+
+    /// A Mac with two displays that tells about agents, and what this phone said to it.
+    private func telling(takesInput: Bool = true) -> (MacScreen, () -> [ScreenTalk.FromPhone]) {
+        final class Said { var all: [ScreenTalk.FromPhone] = [] }
+        let s = MacScreen(phone: "p", mac: "m", face: PretendKey(), backing: MemoryPairingBacking()) { throw CancellationError() }, said = Said()
+        s.onSay = { m in if case .look = m { return }; said.all.append(m) }
+        s.resized(to: CGSize(width: 400, height: 800))
+        s.began(ScreenTalk.choices([.init(id: 5, name: "One", size: CGSize(width: 2560, height: 1440), scale: 2, origin: .zero, takesInput: takesInput),
+                                    .init(id: 6, name: "Two", size: CGSize(width: 1920, height: 1080), scale: 1, origin: CGPoint(x: 2560, y: 0), takesInput: takesInput)])
+                .map { var d = $0; d.tellsAgents = true; return d })
+        return (s, { said.all })
+    }
+
+    private func work(isHeld: Bool = false, at w: ScreenTalk.Display? = nil) -> ScreenTalk.Agents {
+        .init(work: .init(agent: "ivy", app: "Notes"), isHeld: isHeld, window: w ?? window)
+    }
+
+    func testOnlyAMacThatTellsIsAskedAboutAgents() {
+        let (old, before) = usable()
+        for i in 0 ..< 100 { old.tick(seconds: 1 / 60, now: Double(i), scale: 3, isPinching: false) }
+        XCTAssertFalse(before().contains(.agents), "an older Mac gives up on it")
+        XCTAssertNil(old.agents)
+        let (s, said) = telling()
+        XCTAssertEqual(said(), [.agents])
+        // Now and then, so that the Mac knows this phone is still there.
+        for i in 0 ..< 60 { s.tick(seconds: 1, now: 100 + Double(i), scale: 3, isPinching: false) }
+        XCTAssertEqual(said().filter { $0 == .agents }.count, 3)
+    }
+
+    func testWatchingShowsAllOfTheWindowAndClicksNothing() {
+        let (s, said) = telling()
+        s.moved(0, CGPoint(x: 100, y: 100))
+        s.heard(work())
+        XCTAssertFalse(s.isWatching, "not by itself")
+        s.watch(true)
+        XCTAssertTrue(s.isWatching)
+        XCTAssertEqual(s.window?.zoom, 0.5)
+        XCTAssertNil(s.pointer)
+        s.moved(5, CGPoint(x: 1, y: 1))
+        XCTAssertTrue(s.isWatching, "the Mac's pointer has no part in it")
+        s.click()
+        s.type("a")
+        XCTAssertEqual(said(), [.agents])
+        // It grows on the Mac: still all of it. Closer up it stays as close.
+        var large = window
+        large.size = CGSize(width: 1600, height: 1200)
+        s.heard(work(at: large))
+        XCTAssertEqual(s.window?.zoom, 0.25)
+        s.window?.pinch(to: 1, around: .zero)
+        s.heard(work())
+        XCTAssertEqual(s.window?.zoom, 1)
+        s.watch(false)
+        XCTAssertEqual(s.display?.id, ScreenTalk.everything)
+    }
+
+    func testTheWindowGoneItIsTheScreenAgain() {
+        let (s, _) = telling()
+        s.heard(work())
+        s.watch(true)
+        s.heard(.init())
+        XCTAssertEqual(s.display?.id, ScreenTalk.everything)
+        XCTAssertNotNil(s.window)
+    }
+
+    func testTakingOverGoesToTheWindowOnItsDisplayAndBack() {
+        let (s, said) = telling()
+        s.heard(work())
+        s.watch(true)
+        s.takeOver()
+        XCTAssertTrue(s.isWatching, "until the Mac says that agents wait")
+        s.heard(work(isHeld: true))
+        XCTAssertEqual(s.display?.id, 6)
+        XCTAssertTrue(s.isUsable)
+        s.tick(seconds: 1 / 60, now: 10, scale: 3, isPinching: false)
+        XCTAssertEqual(s.pointer, CGPoint(x: 540, y: 400))
+        XCTAssertTrue(s.window!.rect.contains(CGRect(x: 140, y: 100, width: 800, height: 600)))
+        XCTAssertEqual(said().suffix(2), [.takeOver, .point(display: 6, at: CGPoint(x: 540, y: 400))])
+        // It stays where the person goes from there.
+        s.choose(s.displays[1])
+        s.heard(work(isHeld: true))
+        XCTAssertEqual(s.display?.id, 5)
+        s.handBack()
+        s.heard(work(isHeld: true))
+        XCTAssertEqual(s.display?.id, 5, "the Mac hasn't heard it yet")
+        s.heard(work())
+        XCTAssertTrue(s.isWatching)
+        XCTAssertEqual(said().last, .handBack)
+        s.stopAgents()
+        XCTAssertEqual(said().last, .stopAgents)
+    }
+
+    /// The Mac drops what is clicked while it thinks the phone looks at the window.
+    func testTheMacHearsWhereItLooksBeforeThePointer() {
+        let (s, _) = telling()
+        var said: [ScreenTalk.FromPhone] = []
+        s.onSay = { said.append($0) }
+        s.heard(work())
+        s.watch(true)
+        s.tick(seconds: 1 / 60, now: 10, scale: 3, isPinching: false)
+        s.takeOver()
+        s.heard(work(isHeld: true))
+        said = []
+        s.tick(seconds: 1 / 60, now: 10.01, scale: 3, isPinching: false)
+        guard case let .look(l) = said.first else { return XCTFail("said \(said)") }
+        XCTAssertEqual(l.display, 6)
+        XCTAssertTrue(said.contains(.point(display: 6, at: CGPoint(x: 540, y: 400))))
+    }
+
+    func testTakenOverAtTheMacAPhoneElsewhereStaysThere() {
+        let (s, _) = telling()
+        s.choose(s.displays[1])
+        s.heard(work())
+        s.heard(work(isHeld: true))
+        XCTAssertEqual(s.display?.id, 5)
+    }
+
+    func testFromHomeItGoesToTheAgent() {
+        let (s, _) = telling()
+        s.goesToAgent = true
+        s.heard(.init(question: .init(id: UUID(), agent: "ivy", app: "Notes", isSensitive: false)))
+        XCTAssertFalse(s.isWatching)
+        s.heard(work())
+        XCTAssertTrue(s.isWatching)
+        s.watch(false)
+        s.heard(work())
+        XCTAssertFalse(s.isWatching, "once")
+    }
+
+    func testAMacThatIsOnlySeenShowsWhatWasTakenOver() {
+        let (s, said) = telling(takesInput: false)
+        s.heard(work())
+        s.takeOver()
+        s.heard(work(isHeld: true))
+        XCTAssertEqual(s.display?.id, 6)
+        s.tick(seconds: 1 / 60, now: 10, scale: 3, isPinching: false)
+        XCTAssertTrue(s.window!.rect.contains(CGRect(x: 140, y: 100, width: 800, height: 600)))
+        XCTAssertEqual(said(), [.agents, .takeOver])
+    }
+
+    func testAnAnswerNamesItsQuestion() {
+        let (s, said) = telling()
+        let q = ScreenTalk.Agents.Question(id: UUID(), agent: "ivy", app: "Mail", isSensitive: true)
+        s.answer(q, .always)
+        XCTAssertEqual(said(), [.agents], "not offered for such an app")
+        s.answer(q, .once)
+        XCTAssertEqual(said().last, .answer(question: q.id, with: .once))
+    }
+
+    func testHomeSaysWhoUsesTheMac() async throws {
+        final class Mac { var says: Result<String, any Error> = .success(#"{"work":null,"question":null,"held":false}"#) }
+        let mac = Mac(), a = MacAgents { try Data(mac.says.get().utf8) }
+        var pause = await a.refresh()
+        XCTAssertNil(a.now)
+        XCTAssertEqual(pause, 4)
+        for (json, words) in [(#"{"work":{"agent":"ivy","app":"Notes"},"question":null,"held":false}"#, "ivy is using Notes on your Mac"),
+                              (#"{"work":{"agent":"ivy","app":"Notes"},"question":{"agent":"bob","app":"Mail"},"held":false}"#, "bob wants to use Mail on your Mac"),
+                              (#"{"work":{"agent":"ivy","app":"Notes"},"held":true}"#, "You have taken over your Mac. ivy waits.")] {
+            mac.says = .success(json)
+            _ = await a.refresh()
+            XCTAssertEqual(a.now?.words, words)
+        }
+        mac.says = .failure(CancellationError())
+        _ = await a.refresh()
+        XCTAssertNotNil(a.now, "the line will be back")
+        mac.says = .failure(BoardStore.Refusal(text: "This Mac can't do that yet."))
+        pause = await a.refresh()
+        XCTAssertNil(a.now)
+        XCTAssertEqual(pause, 30)
+    }
+
     func testTheKeyboardDoesntMakeItSmaller() {
         let (s, _) = usable()
         s.window?.pinch(to: 0, around: .zero)

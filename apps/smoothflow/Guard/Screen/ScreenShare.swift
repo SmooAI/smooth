@@ -11,6 +11,8 @@ protocol ScreenSource: AnyObject, Sendable {
     func whole()
     /// A finger or a key.
     func input(_ m: ScreenTalk.FromPhone)
+    /// What `agentWindow` stands for from here on.
+    func follow(_ w: AgentWindow?)
     func stop()
 }
 
@@ -29,6 +31,8 @@ final class ScreenShare: ObservableObject, @unchecked Sendable {
     /// The phone that sees the screen now.
     @Published private(set) var watcher: String?
 
+    /// Who knows about agents.
+    weak var desk: (any AgentDesk)?
     private let phones: ScreenPhones
     private let name: String
     private let source: @Sendable () throws -> any ScreenSource
@@ -90,20 +94,48 @@ final class ScreenShare: ObservableObject, @unchecked Sendable {
                 let id = UUID(), shown = PhoneApproval.shownName(phone.reveal.name, "A phone")
                 take(id, wire, shown) { why in send(.said(.ended(why))) }
                 defer { leave(id) }
+                let desk = desk, pictures = source
+                if desk != nil { for i in displays.indices { displays[i].tellsAgents = true } }
                 send(.said(.displays(displays)))
                 try source.start(send)
                 defer { source.stop() }
+                defer { desk?.phoneLeft(id) }
+                let agents = Told()
+                var isListening = false, isWatching = false
                 while let m = try heard() {
                     switch m {
-                    case let .look(l): if let d = displays.first(where: { $0.id == l.display }) { source.look(ScreenTalk.bounded(l, on: d)) }
+                    case let .look(l):
+                        isWatching = l.display == ScreenTalk.agentWindow
+                        guard let d = isWatching ? agents.window : displays.first(where: { $0.id == l.display }) else { continue }
+                        source.look(ScreenTalk.bounded(l, on: d))
                     case let .drew(n): source.drew(n)
                     case .whole: source.whole()
-                    case .point, .button, .scroll, .type, .key: source.input(m)
+                    // A click on the picture of a window would land on whatever covers it. Letting go is fine.
+                    case .button(_, isDown: false): source.input(m)
+                    case .point, .button, .scroll, .type, .key: if !isWatching { source.input(m) }
+                    case .agents where !isListening:
+                        isListening = true
+                        desk?.phoneCame(id) { a, w in
+                            agents.window = a.window
+                            pictures.follow(w)
+                            send(.said(.agents(a)))
+                        }
+                    case .agents, .answer, .stopAgents, .takeOver, .handBack: if isListening { desk?.phoneSaid(id, m) }
                     }
                 }
             } catch let p as Problem { send(.said(.ended(p.text))) }
         } catch { NSLog("screen: a connection ended: \(error)") }
         wire.hangUp()
+    }
+
+    /// The window as the phone was last told of it.
+    private final class Told: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: ScreenTalk.Display?
+        var window: ScreenTalk.Display? {
+            get { lock.withLock { kept } }
+            set { lock.withLock { kept = newValue } }
+        }
     }
 
     private func meet(_ wire: any ScreenWire) throws -> (ScreenLink.Channel, (reveal: ScreenLink.Reveal, digits: String)) {

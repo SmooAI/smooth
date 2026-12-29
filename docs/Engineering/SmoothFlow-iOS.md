@@ -112,6 +112,20 @@ The display button at the top of Home shows the Mac's screen (`App/Screen/`, SMO
   again. The Mac's question stays for five minutes meanwhile, so you can answer it through a
   VNC app on the same phone.
 
+#### Agents that use the Mac
+
+With `App/Screen/AgentViews.swift` you follow an agent that uses the Mac's apps
+(SMOODEV-4324, [Computer use](Computer-Use.md)).
+
+- Home has a row while an agent uses an app or waits to be let in (`MacAgents`, names only).
+  A tap opens the Mac's screen, with Face ID as always, and goes to the agent's window.
+- On the screen's page a strip says who uses what. **Watch** shows the agent's own window,
+  also when others cover it, only to look at. **Take over** makes agents wait and goes to the
+  window on its display, where your fingers count. **Hand back** lets them go on.
+- A question shows as a card with the same words and choices as on the Mac.
+- When you have taken over and this phone is gone for ten minutes, the Mac stops the agent.
+- A Mac from before this doesn't say `tellsAgents`; then none of it shows.
+
 `ScreenDecoder` puts each picture where it belongs on the display, which can be behind what
 you look at by then; `ScreenWindow` (shared with the Mac) decides what that is.
 
