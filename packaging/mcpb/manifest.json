@@ -3,7 +3,7 @@
     "name": "smooth",
     "display_name": "Smooth — your business and your agents",
     "version": "0.54.2",
-    "description": "Smoo AI's `th` CLI as an MCP server. Run and manage coding agents with SmoothFlow (start Claude Code, Codex and others in a project, prompt them, approve, fan out), plus local work-tracking (pearls), notes and agent mail — all free, no sign-in. Org tools (the Smooth Operator agent, knowledge search, observability) unlock after Sign in with Smoo (`smoo auth login`).",
+    "description": "Smoo AI's `th` CLI as an MCP server. Run and manage coding agents with SmoothFlow (start Claude Code, Codex and others in a project, prompt them, approve), plus local work-tracking (pearls), notes and agent mail — all free, no sign-in. Org tools (the Smooth Operator agent, knowledge search, observability) unlock after Sign in with Smoo (`smoo auth login`).",
     "author": {
         "name": "SmooAI",
         "email": "brent@smoo.ai"
@@ -240,14 +240,6 @@
         {
             "name": "flow_close",
             "description": "Close a SmoothFlow session out: kill it if live and drop it from the fleet; optionally close its pearl and remove its worktree once the branch is merged. Confirm with the user first."
-        },
-        {
-            "name": "flow_fanout_new",
-            "description": "Race several agents on one prompt: each candidate gets its own worktree and child pearl. Pick the winner later with flow_fanout_pick."
-        },
-        {
-            "name": "flow_fanout_pick",
-            "description": "Pick a fan-out's winner: its branch is merged, the other candidates' worktrees and child pearls are cleaned up (transcripts kept). Confirm with the user first."
         },
         {
             "name": "flow_handoff",

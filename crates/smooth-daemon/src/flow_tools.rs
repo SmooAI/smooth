@@ -40,7 +40,6 @@ use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use smooth_flow::protocol::CandidateSpec;
 use smooth_flow::vocab::{self, session_line, turn_progress, Turn};
 use smooth_flow::{Decision, Engine, NewRequest, RemoteTarget, ServerFrame, Session, SessionKind};
 use smooth_operator::{Tool, ToolSchema};
@@ -49,10 +48,10 @@ use tokio::sync::broadcast;
 /// Read-only: no confirmation, and they survive the Plan-mode filter.
 pub const FLOW_READ_TOOLS: &[&str] = &["flow_list", "flow_snapshot", "flow_handoff", "flow_harnesses", "flow_repos", "flow_infer"];
 /// Start or steer work. Confirm-gated; gone in Plan mode.
-pub const FLOW_WRITE_TOOLS: &[&str] = &["flow_new", "flow_send", "flow_prompt_wait", "flow_fanout_new", "project_setup"];
+pub const FLOW_WRITE_TOOLS: &[&str] = &["flow_new", "flow_send", "flow_prompt_wait", "project_setup"];
 /// Lose work in flight or can't be undone (kill, close, merge-and-GC).
 /// Confirm-gated; gone in Plan mode.
-pub const FLOW_DESTRUCTIVE_TOOLS: &[&str] = &["flow_kill", "flow_close", "flow_fanout_pick"];
+pub const FLOW_DESTRUCTIVE_TOOLS: &[&str] = &["flow_kill", "flow_close"];
 /// Answering another agent's permission prompt: the user's call, always.
 pub const FLOW_APPROVE_TOOL: &str = "flow_approve";
 
@@ -116,13 +115,11 @@ enum Verb {
     Approve,
     Kill,
     Close,
-    FanoutNew,
-    FanoutPick,
     ProjectSetup,
 }
 
 impl Verb {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 13] = [
         Self::List,
         Self::Snapshot,
         Self::Handoff,
@@ -135,8 +132,6 @@ impl Verb {
         Self::Approve,
         Self::Kill,
         Self::Close,
-        Self::FanoutNew,
-        Self::FanoutPick,
         Self::ProjectSetup,
     ];
 
@@ -154,8 +149,6 @@ impl Verb {
             Self::Approve => "flow_approve",
             Self::Kill => "flow_kill",
             Self::Close => "flow_close",
-            Self::FanoutNew => "flow_fanout_new",
-            Self::FanoutPick => "flow_fanout_pick",
             Self::ProjectSetup => "project_setup",
         }
     }
@@ -179,8 +172,6 @@ impl Verb {
             Self::Approve => "Answer a SmoothFlow agent's pending permission request: allow, deny, or allow_session. ONLY with the user's explicit consent — relay what the agent wants to do and let the user decide.",
             Self::Kill => "Stop a SmoothFlow session's process (an agent killed mid-turn loses the work in flight). resume=true relaunches it resumed. Confirm with the user first.",
             Self::Close => "Close a SmoothFlow session out: kill it if live and drop it from the fleet; optionally close its pearl and remove its worktree once the branch is merged. Confirm with the user first.",
-            Self::FanoutNew => "Race several agents on one prompt: each candidate gets its own worktree and child pearl. Pick the winner later with flow_fanout_pick.",
-            Self::FanoutPick => "Pick a fan-out's winner: its branch is merged, the other candidates' worktrees and child pearls are cleaned up (transcripts kept). Confirm with the user first.",
             Self::ProjectSetup => "Set up a project and start a coding agent on it in one step: take a local repo path, or a git URL to clone under ~/dev (or clone_into); with a pearl_id or branch, create a worktree for the work; then start the harness (claude by default) there, optionally with a first prompt. Returns the checkout, the worktree and the session id. An agent started with a prompt is already working — watch it with flow_list, don't prompt it again.",
         }
     }
@@ -261,36 +252,6 @@ impl Verb {
                     "remove_worktree": { "type": "boolean", "description": "Also remove its worktree once the branch is merged. Default false." }
                 },
                 "required": ["id"]
-            }),
-            Self::FanoutNew => json!({
-                "type": "object",
-                "properties": {
-                    "prompt": { "type": "string", "description": "The one prompt every candidate gets." },
-                    "pearl_id": { "type": "string", "description": "The pearl the race is for (each candidate gets a child pearl + worktree)." },
-                    "candidates": {
-                        "type": "array",
-                        "description": "The racers.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "label": { "type": "string", "description": "Short label (becomes part of the branch name)." },
-                                "kind": { "type": "string", "description": "Harness kind (default claude)." },
-                                "model": { "type": "string", "description": "Model override." }
-                            },
-                            "required": ["label"]
-                        }
-                    },
-                    "project": { "type": "string", "description": "Main checkout to fan out from. Default: the daemon's workspace." }
-                },
-                "required": ["prompt", "pearl_id", "candidates"]
-            }),
-            Self::FanoutPick => json!({
-                "type": "object",
-                "properties": {
-                    "fan_out_id": { "type": "string", "description": "The fan-out id." },
-                    "winner_session_id": { "type": "string", "description": "The winning candidate's session id." }
-                },
-                "required": ["fan_out_id", "winner_session_id"]
             }),
             Self::ProjectSetup => json!({
                 "type": "object",
@@ -395,13 +356,6 @@ impl Tool for FlowTool {
                 .await?;
                 Ok(format!("Closed {id}.\n{}", serde_json::to_string_pretty(&out).unwrap_or_default()))
             }
-            Verb::FanoutNew => self.fanout_new(parse(args)?).await,
-            Verb::FanoutPick => {
-                let a: PickArgs = parse(args)?;
-                let (fan, win) = (a.fan_out_id.clone(), a.winner_session_id.clone());
-                blocking(&self.ctx.engine, move |e| e.fanout_pick(&a.fan_out_id, &a.winner_session_id)).await?;
-                Ok(format!("{win} won fan-out {fan}."))
-            }
             Verb::ProjectSetup => self.project_setup(parse(args)?).await,
         }
     }
@@ -486,30 +440,6 @@ struct CloseArgs {
     close_pearl: Option<bool>,
     #[serde(default)]
     remove_worktree: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CandidateArg {
-    label: String,
-    #[serde(default)]
-    kind: Option<String>,
-    #[serde(default)]
-    model: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FanoutArgs {
-    prompt: String,
-    pearl_id: String,
-    candidates: Vec<CandidateArg>,
-    #[serde(default)]
-    project: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PickArgs {
-    fan_out_id: String,
-    winner_session_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -706,27 +636,6 @@ impl FlowTool {
         let id = a.id.clone();
         blocking(&self.ctx.engine, move |e| e.approve(&id, &request_id, decision)).await?;
         Ok(format!("Answered {} with {}.", a.id, a.decision))
-    }
-
-    async fn fanout_new(&self, a: FanoutArgs) -> Result<String> {
-        let candidates = a
-            .candidates
-            .into_iter()
-            .map(|c| {
-                Ok(CandidateSpec {
-                    kind: kind_or_claude(c.kind.as_deref())?,
-                    model: c.model,
-                    label: c.label,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let project = a.project.map(|p| self.ctx.resolve(&p).to_string_lossy().into_owned());
-        let (fan, sessions) = blocking(&self.ctx.engine, move |e| e.fanout_new(&a.prompt, &a.pearl_id, &candidates, project.as_deref())).await?;
-        let mut out = format!("Fan-out {} started:\n", fan.id);
-        for s in &sessions {
-            let _ = writeln!(out, "{}", session_line(&row(s)));
-        }
-        Ok(out)
     }
 
     async fn project_setup(&self, a: SetupArgs) -> Result<String> {

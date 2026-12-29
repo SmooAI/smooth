@@ -47,7 +47,7 @@ smooth-policy.workspace = true
 # network through it.
 smooth-goalie.workspace = true
 # th-7f0af3 (epic th-6ac036): the SmoothFlow engine — agent/shell sessions under
-# tmux, PTY streaming over /api/flow/ws, supervision, fan-out. Hosted here via
+# tmux, PTY streaming over /api/flow/ws, supervision. Hosted here via
 # the operator's `serve_routes` seam; `th flow` and the apps are thin clients.
 smooth-flow.workspace = true
 # surface) via rust-embed.

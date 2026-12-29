@@ -1465,7 +1465,7 @@ impl ServerHandler for SmoothMcp {
                  records with what to change; `email_dmarc_summary`, `email_sending_sources` and `email_tls_summary` read the \
                  reports mailbox providers send about the org's own domains; `email_signature_status` shows who gets the managed \
                  signature. No reports is a setup problem (a wrong or missing `rua=`), never a clean domain — say so.\n\n\
-                 SMOOTHFLOW — free, local, no sign-in. The `flow_*` tools drive SmoothFlow, the fleet of coding                  agents (Claude Code, Codex, OpenCode, Antigravity, th code, shells) running on this machine. `flow_list` is                  the fleet; `flow_repos` finds a directory by name; `flow_new` starts an agent there (optionally with a                  prompt and a pearl); `flow_prompt_wait` sends a prompt and waits for the turn, `flow_send` does not wait;                  `flow_snapshot` shows the agent's screen. `flow_approve` answers an agent's permission request — ONLY                  with the user's explicit consent: show them what the agent wants to run and let them decide. `flow_kill`,                  `flow_close` and `flow_fanout_pick` end or merge work; confirm with the user first.\n\n\
+                 SMOOTHFLOW — free, local, no sign-in. The `flow_*` tools drive SmoothFlow, the fleet of coding                  agents (Claude Code, Codex, OpenCode, Antigravity, th code, shells) running on this machine. `flow_list` is                  the fleet; `flow_repos` finds a directory by name; `flow_new` starts an agent there (optionally with a                  prompt and a pearl); `flow_prompt_wait` sends a prompt and waits for the turn, `flow_send` does not wait;                  `flow_snapshot` shows the agent's screen. `flow_approve` answers an agent's permission request — ONLY                  with the user's explicit consent: show them what the agent wants to run and let them decide. `flow_kill` and                  `flow_close` end work; confirm with the user first.\n\n\
                  When an org tool reports the user isn't signed in, tell them to run `smoo auth login` — don't retry blindly."
                     .to_string(),
             )
@@ -1557,8 +1557,6 @@ mod tests {
             "flow_approve",
             "flow_kill",
             "flow_close",
-            "flow_fanout_new",
-            "flow_fanout_pick",
         ] {
             assert!(names.contains(&expected), "missing {expected} in {names:?}");
         }
@@ -1825,8 +1823,6 @@ mod tests {
             "flow_approve",
             "flow_kill",
             "flow_close",
-            "flow_fanout_new",
-            "flow_fanout_pick",
             "bookmarks_upsert",
             "bookmarks_remove",
             "bookmarks_restore",

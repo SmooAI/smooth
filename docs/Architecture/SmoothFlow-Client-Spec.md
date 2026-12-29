@@ -181,9 +181,6 @@ Normative words: **must**, **should**, **may**.
       forced close that is refused anyway offers nothing further. The Mac
       offers this on the Inbox card or in a sheet, and SmoothFlow Desktop in
       the refusal dialog.
-- **Fan out** runs one prompt against N candidates, each with its own
-  worktree and child pearl. **Pick winner** merges one and garbage-collects
-  the others.
 
 ## 8. Attention and notifications
 
@@ -209,7 +206,6 @@ Windows Terminal. The fleet-action family (`⌘⌥` on the Mac) is **Ctrl+Alt**.
 | Start Something New               | ⌃⌘N                   | -                                                             |
 | New Session                       | menu only             | Ctrl+Shift+N                                                  |
 | New Shell Here                    | ⌘N                    | Ctrl+Shift+Alt+T                                              |
-| Fan Out                           | ⌘⇧N                   | Ctrl+Shift+Alt+N                                              |
 | Steer Focused / Steer All Working | ⌘↩ / ⌘⌥↩              | Ctrl+Enter / Ctrl+Alt+Enter                                   |
 | Allow / Deny                      | ⌘⌥Y / ⌘⌥N             | Ctrl+Alt+Y / Ctrl+Alt+N                                       |
 | Kill & Resume / Kill              | ⌘⌥R / ⌘⌥K             | Ctrl+Alt+R / Ctrl+Alt+K                                       |

@@ -119,7 +119,6 @@ SmoothFlow runs agent sessions in the background, so they survive closing the te
 th up                            # start the local service first
 th flow new --kind claude        # or codex, opencode, a shell, …
 th flow ls
-th flow fanout --help            # give one prompt to several agents, keep the best result
 ```
 
 <p align="center"><img src="docs/Architecture/assets/smoothflow/engine-claude.png" alt="The SmoothFlow Mac app: sessions on the left, a Claude Code terminal in the middle, the session's task and handoff on the right" width="85%" /></p>

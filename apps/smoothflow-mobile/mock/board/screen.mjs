@@ -97,7 +97,8 @@ export class Screen {
         };
         ws.on('close', () => {
             clearInterval(timer);
-            if (this.waiting?.ws === ws) this.waiting = null;
+            // The question stays for a phone that left; a yes counts when it comes back.
+            if (this.waiting?.ws === ws) this.waiting.isGone = true;
         });
         ws.on('message', (raw) => {
             try {
@@ -127,6 +128,7 @@ export class Screen {
                     if (this.phones.has(b64(reveal.key))) return start();
                     say({ asking: {} });
                     this.waiting = (yes) => {
+                        if (yes && this.phones.add(b64(reveal.key)) && ws.readyState !== ws.OPEN) return;
                         if (yes) return start();
                         say({ ended: { _0: 'The person at the Mac said no.' } });
                         ws.close();

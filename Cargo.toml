@@ -238,7 +238,7 @@ smooth-diver = { version = "0.113.4", path = "crates/smooth-diver", package = "s
 smooth-tmux = { version = "0.113.4", path = "crates/smooth-tmux", package = "smooai-smooth-tmux" }
 # th cargo: rustc wrapper + machine-wide content-addressed build cache (SMOODEV-4275, ADR-016).
 smooth-buildcache = { version = "0.113.4", path = "crates/smooth-buildcache", package = "smooai-smooth-buildcache" }
-# SmoothFlow engine (epic th-6ac036, lane A th-7f0af3): sessions under tmux, PTY streaming, supervision, fan-out.
+# SmoothFlow engine (epic th-6ac036, lane A th-7f0af3): sessions under tmux, PTY streaming, supervision.
 smooth-flow = { version = "0.113.4", path = "crates/smooth-flow", package = "smooai-smooth-flow" }
 # The SmoothFlow session host's headless libghostty-vt (th-5025fb, ADR-011).
 smooth-flow-vt = { version = "0.113.4", path = "crates/smooth-flow-vt", package = "smooai-smooth-flow-vt" }

@@ -29,7 +29,6 @@ struct InboxView: View {
                 group("FINISHED · \(store.finished.count)") {
                     if store.finished.isEmpty { quiet("Nothing finished yet.") }
                     ForEach(store.finished) { s in finishedCard(s) }
-                    ForEach(Array(store.fanOuts.values), id: \.id) { f in fanOutCard(f) }
                 }
 
                 group("WORKING · \(store.working.count) · quiet") {
@@ -247,23 +246,6 @@ struct InboxView: View {
         .background(Color(Theme.dangerWash), in: shape)
         .overlay(shape.strokeBorder(Color(Theme.danger).opacity(0.4), lineWidth: 1))
         .padding(.top, Theme.Space.xxs)
-    }
-
-    private func fanOutCard(_ f: FanOut) -> some View {
-        let cands = (store.fanOutCandidates[f.id] ?? []).compactMap { store.sessions[$0] }
-        let done = cands.filter { $0.state == .done }.count
-        return card(isAttention: false) {
-            Text("Fan-out: \(f.prompt.prefix(60))")
-                .font(Theme.TextStyle.cardTitle)
-                .foregroundStyle(Color(Theme.ink))
-            Text("\(done) of \(cands.count) candidates done")
-                .font(Theme.TextStyle.caption)
-                .foregroundStyle(Color(Theme.muted))
-            HStack {
-                Button("Compare") { app.showFanOut(existing: f.id) }
-                    .buttonStyle(PresenceSecondaryButtonStyle())
-            }
-        }
     }
 
     private func title(_ t: String, _ s: Session, indicator: Theme.Indicator) -> some View {

@@ -35,7 +35,7 @@ final class FlowClient {
         return MacScreen(phone: env.settings.deviceId, mac: tailnet?.device ?? "mock", face: face, backing: backing) { [weak self] in
             struct Ticket: Decodable { var ticket: String }
             guard let self else { throw CancellationError() }
-            let t = try await JSONDecoder().decode(Ticket.self, from: askBoard("screen", .object([:])))
+            let t = try await JSONDecoder().decode(Ticket.self, from: reached { try await self.askBoard("screen", .object([:])) })
             let base = tailnet != nil ? tailnet?.socket : URL(string: env.settings.mockURL)
             guard let url = base.flatMap({ MacSocket.phoneURL($0, device: self.env.settings.deviceId) }) else { throw CancellationError() }
             return url.appending(queryItems: [URLQueryItem(name: "screen", value: t.ticket)])
@@ -149,6 +149,18 @@ final class FlowClient {
     // MARK: - Projects (SMOODEV-4311)
 
     private var boardAsks: [Int: CheckedContinuation<Data, Error>] = [:]
+
+    /// Coming back to the app, its connection takes a moment to come back as well.
+    private func reached<T>(_ ask: () async throws -> T) async throws -> T {
+        let until = Date() + 12
+        while true {
+            do { return try await ask() } catch is CancellationError {
+                try Task.checkCancellation()
+                guard Date() < until else { throw CancellationError() }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
 
     private func askBoard(_ what: String, _ with: JSONValue) async throws -> Data {
         guard store.connection == .connected else { throw CancellationError() }

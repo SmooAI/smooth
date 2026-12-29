@@ -153,11 +153,6 @@ pub enum FlowCommands {
         #[arg(long)]
         json: bool,
     },
-    /// Fan a prompt out to N candidate sessions, then pick the winner.
-    Fanout {
-        #[command(subcommand)]
-        cmd: FanoutCommands,
-    },
     /// Sessions that need you or finished unread.
     Inbox {
         #[arg(long)]
@@ -219,31 +214,6 @@ pub enum PairCommands {
     },
 }
 
-#[derive(Debug, Subcommand)]
-pub enum FanoutCommands {
-    /// Create N worktrees + sessions + child pearls for PROMPT.
-    New {
-        prompt: String,
-        #[arg(long)]
-        pearl: String,
-        /// `label[:kind[:model]]`, repeatable (default kind claude).
-        #[arg(long = "candidate", required = true)]
-        candidates: Vec<String>,
-        /// Main checkout to fan out from (default: the daemon's workspace).
-        #[arg(long)]
-        project: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Merge WINNER, GC the losers, close their child pearls.
-    Pick {
-        fan_out_id: String,
-        winner: String,
-        #[arg(long)]
-        json: bool,
-    },
-}
-
 /// The SmoothFlow skill, shipped in the smooth-agent plugin and printed by
 /// `th flow skill`, so one file serves every harness.
 const SKILL: &str = include_str!("../../../claude-plugins/smooth-agent/skills/smoothflow/SKILL.md");
@@ -297,21 +267,6 @@ fn ws_url() -> Result<String> {
     Ok(format!("ws://{}/api/flow/ws{token}", daemon_addr()?))
 }
 
-/// Parse one `label[:kind[:model]]` candidate spec.
-pub fn parse_candidate(spec: &str) -> Result<Value> {
-    let mut parts = spec.splitn(3, ':');
-    let label = parts.next().unwrap_or("").trim();
-    if label.is_empty() {
-        bail!("candidate needs a label: `label[:kind[:model]]`");
-    }
-    let kind = parts.next().map(str::trim).filter(|k| !k.is_empty()).unwrap_or("claude");
-    // Any harness manifest name is a kind (th-0f6126); the engine refuses one
-    // it has no manifest for, with the list to run.
-    let kind = kind.parse::<smooth_flow::SessionKind>().map_err(|e| anyhow!("candidate `{label}`: {e}"))?;
-    let model = parts.next().map(str::trim).filter(|m| !m.is_empty());
-    Ok(json!({ "label": label, "kind": kind.as_str(), "model": model }))
-}
-
 /// The two-line error contract: what failed, then what to do.
 fn api_error(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
     let msg = serde_json::from_str::<Value>(body)
@@ -346,38 +301,6 @@ pub(crate) async fn call(method: reqwest::Method, path: &str, body: Option<Value
         return Err(api_error(status, &text));
     }
     Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
-}
-
-/// One request/response over the flow WS: send `frame`, return the first
-/// reply whose type is in `want` (or the error).
-async fn ws_call(frame: Value, want: &[&str], timeout: Duration) -> Result<Value> {
-    let (ws, _) = tokio_tungstenite::connect_async(ws_url()?)
-        .await
-        .context("flow WS connect failed\n  → is Big Smooth running? (th up)")?;
-    let (mut sink, mut source) = ws.split();
-    // hello
-    let _ = tokio::time::timeout(Duration::from_secs(10), source.next()).await;
-    sink.send(Message::Text(frame.to_string().into())).await?;
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        let msg = tokio::time::timeout_at(deadline, source.next())
-            .await
-            .context("timed out waiting for the engine")?;
-        let Some(Ok(Message::Text(t))) = msg else {
-            bail!("flow WS closed before replying")
-        };
-        let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
-        let ty = v.get("type").and_then(Value::as_str).unwrap_or("");
-        if ty == "flow.error" {
-            bail!(
-                "{}\n  → see ~/.smooth/smooth.log",
-                v.get("message").and_then(Value::as_str).unwrap_or("engine error")
-            );
-        }
-        if want.contains(&ty) {
-            return Ok(v);
-        }
-    }
 }
 
 // ── rendering ─────────────────────────────────────────────────────────────────
@@ -687,7 +610,6 @@ pub async fn cmd_flow(cmd: FlowCommands) -> Result<()> {
             print!("{SKILL}");
             Ok(())
         }
-        FlowCommands::Fanout { cmd } => cmd_fanout(cmd).await,
         FlowCommands::Pair { cmd: None, qr, timeout, json } => cmd_pair(qr, timeout, json).await,
         FlowCommands::Pair {
             cmd: Some(PairCommands::List { json }),
@@ -1000,41 +922,6 @@ async fn cmd_approve(id: &str, request: Option<String>, decision: &str, json: bo
     emit(json, &v, |_| println!("{} {decision} → {id}", paint("●", |g| g.green().to_string())))
 }
 
-async fn cmd_fanout(cmd: FanoutCommands) -> Result<()> {
-    match cmd {
-        FanoutCommands::New {
-            prompt,
-            pearl,
-            candidates,
-            project,
-            json,
-        } => {
-            let cands = candidates.iter().map(|c| parse_candidate(c)).collect::<Result<Vec<_>>>()?;
-            let frame = json!({
-                "channel": "flow", "type": "flow.fanout.new",
-                "prompt": prompt, "pearl_id": pearl, "candidates": cands, "project": project,
-            });
-            let v = ws_call(frame, &["flow.fanout"], Duration::from_secs(300)).await?;
-            emit(json, &v, |v| {
-                println!(
-                    "{} fan-out {}",
-                    paint("●", |g| g.green().to_string()),
-                    v.pointer("/fan_out/id").and_then(Value::as_str).unwrap_or("?")
-                );
-                print_sessions(list_of(v, "candidates"));
-            })
-        }
-        FanoutCommands::Pick { fan_out_id, winner, json } => {
-            let frame = json!({ "channel": "flow", "type": "flow.fanout.pick", "fan_out_id": fan_out_id, "winner_session_id": winner });
-            let v = ws_call(frame, &["flow.fanout"], Duration::from_secs(600)).await?;
-            emit(json, &v, |v| {
-                println!("{} merged {winner} (fan-out {fan_out_id})", paint("●", |g| g.green().to_string()));
-                print_sessions(list_of(v, "candidates"));
-            })
-        }
-    }
-}
-
 /// Restores the terminal when `attach_session` returns by any path.
 struct RawGuard;
 
@@ -1284,20 +1171,6 @@ mod tests {
         assert_eq!(urlencoding("/a dir/with&and=signs"), "/a%20dir/with%26and%3Dsigns");
         assert_eq!(urlencoding("~/.smooth"), "~/.smooth");
         assert_eq!(urlencoding("/é"), "/%C3%A9", "non-ASCII is encoded byte by byte");
-    }
-
-    #[test]
-    fn candidate_spec_parsing() {
-        assert_eq!(parse_candidate("a").unwrap(), json!({"label":"a","kind":"claude","model":null}));
-        assert_eq!(parse_candidate("b:codex").unwrap(), json!({"label":"b","kind":"codex","model":null}));
-        assert_eq!(parse_candidate("c:claude:opus").unwrap(), json!({"label":"c","kind":"claude","model":"opus"}));
-        assert_eq!(parse_candidate("d::sonnet").unwrap()["kind"], "claude");
-        assert!(parse_candidate("").is_err());
-        // th-0f6126: any manifest name is a kind (the engine validates it);
-        // junk that can't be a name is refused here.
-        assert_eq!(parse_candidate("e:th-code").unwrap()["kind"], "th-code");
-        assert_eq!(parse_candidate("f:aider").unwrap()["kind"], "aider");
-        assert!(parse_candidate("x:Bad Kind").is_err());
     }
 
     #[test]

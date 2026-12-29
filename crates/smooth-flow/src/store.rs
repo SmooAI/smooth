@@ -255,8 +255,6 @@ pub struct Session {
     pub state: SessionState,
     #[serde(default)]
     pub attention: Option<Attention>,
-    #[serde(default)]
-    pub fan_out_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
@@ -299,18 +297,6 @@ pub struct Session {
     pub confirmed_at: Option<DateTime<Utc>>,
 }
 
-/// A fan-out: N candidate sessions racing one prompt.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FanOut {
-    pub id: String,
-    pub prompt: String,
-    pub base_commit: String,
-    pub pearl_id: String,
-    pub created_at: DateTime<Utc>,
-    #[serde(default)]
-    pub winner_session_id: Option<String>,
-}
-
 /// Fields set at creation; everything else defaults.
 #[derive(Debug, Clone, Default)]
 pub struct NewSession {
@@ -325,7 +311,6 @@ pub struct NewSession {
     pub tmux_session: Option<String>,
     pub tmux_socket: Option<String>,
     pub owner: Option<String>,
-    pub fan_out_id: Option<String>,
     /// See [`Session::adopted`] — only [`crate::engine::Engine::hook`] sets it.
     pub adopted: bool,
     /// See [`Session::host`]; `None` writes NULL, which reads as tmux.
@@ -347,12 +332,6 @@ pub const EVENT_BUFFER: usize = 200;
 /// `<session>-<seq>` — the mock's spelling, so phones need no special case.
 fn event_id(session_id: &str, seq: i64) -> String {
     format!("{session_id}-{seq}")
-}
-
-/// Mint a fan-out id: `fo-` + 8 hex.
-#[must_use]
-pub fn new_fan_out_id() -> String {
-    format!("fo-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
 }
 
 fn inferred() -> String {
@@ -427,7 +406,7 @@ impl FlowStore {
                  pid_start        INTEGER,
                  state            TEXT NOT NULL,
                  attention        TEXT,
-                 fan_out_id       TEXT,
+                 fan_out_id       TEXT, -- unused; an older `th` reads this file too
                  created_at       TEXT NOT NULL,
                  updated_at       TEXT NOT NULL,
                  ended_at         TEXT,
@@ -652,7 +631,6 @@ impl FlowStore {
             pid_start: row.get("pid_start")?,
             state: state.parse().unwrap_or(SessionState::Dead),
             attention: attention.and_then(|a| serde_json::from_str(&a).ok()),
-            fan_out_id: row.get("fan_out_id")?,
             created_at: parse_ts(&created),
             updated_at: parse_ts(&updated),
             ended_at: ended.as_deref().map(parse_ts),
@@ -688,8 +666,8 @@ impl FlowStore {
         self.conn
             .execute(
                 "INSERT INTO sessions (id, kind, title, project, worktree, branch, pearl_id, agent_session_id, argv, tmux_session,
-                                       state, fan_out_id, created_at, updated_at, tmux_socket, owner, adopted, host, remote)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'starting', ?11, ?12, ?12, ?13, ?14, ?15, ?16, ?17)",
+                                       state, created_at, updated_at, tmux_socket, owner, adopted, host, remote)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'starting', ?11, ?11, ?12, ?13, ?14, ?15, ?16)",
                 params![
                     id,
                     kind.as_str(),
@@ -701,7 +679,6 @@ impl FlowStore {
                     new.agent_session_id,
                     serde_json::to_string(&new.argv)?,
                     new.tmux_session,
-                    new.fan_out_id,
                     now.to_rfc3339(),
                     new.tmux_socket,
                     new.owner,
@@ -779,16 +756,6 @@ impl FlowStore {
         let mut stmt = self.conn.prepare("SELECT DISTINCT project FROM sessions")?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>().context("list projects")
-    }
-
-    /// Candidates of one fan-out.
-    ///
-    /// # Errors
-    /// On a database failure.
-    pub fn list_by_fan_out(&self, fan_out_id: &str) -> Result<Vec<Session>> {
-        let mut stmt = self.conn.prepare("SELECT * FROM sessions WHERE fan_out_id = ?1 ORDER BY created_at ASC")?;
-        let rows = stmt.query_map(params![fan_out_id], Self::row_to_session)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().context("list fan-out sessions")
     }
 
     /// Move a session to `state`, replacing its attention. Terminal states
@@ -1270,60 +1237,6 @@ impl FlowStore {
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>().context("list events")
     }
-
-    /// Insert a fan-out.
-    ///
-    /// # Errors
-    /// On a database failure.
-    pub fn create_fan_out(&self, prompt: &str, base_commit: &str, pearl_id: &str) -> Result<FanOut> {
-        let fo = FanOut {
-            id: new_fan_out_id(),
-            prompt: prompt.to_string(),
-            base_commit: base_commit.to_string(),
-            pearl_id: pearl_id.to_string(),
-            created_at: Utc::now(),
-            winner_session_id: None,
-        };
-        self.conn
-            .execute(
-                "INSERT INTO fan_outs (id, prompt, base_commit, pearl_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![fo.id, fo.prompt, fo.base_commit, fo.pearl_id, fo.created_at.to_rfc3339()],
-            )
-            .context("insert fan-out")?;
-        Ok(fo)
-    }
-
-    /// One fan-out by id.
-    ///
-    /// # Errors
-    /// On a database failure.
-    pub fn get_fan_out(&self, id: &str) -> Result<Option<FanOut>> {
-        self.conn
-            .query_row("SELECT * FROM fan_outs WHERE id = ?1", params![id], |row| {
-                let created: String = row.get("created_at")?;
-                Ok(FanOut {
-                    id: row.get("id")?,
-                    prompt: row.get("prompt")?,
-                    base_commit: row.get("base_commit")?,
-                    pearl_id: row.get("pearl_id")?,
-                    created_at: parse_ts(&created),
-                    winner_session_id: row.get("winner_session_id")?,
-                })
-            })
-            .optional()
-            .context("get fan-out")
-    }
-
-    /// Record the winner.
-    ///
-    /// # Errors
-    /// On a database failure.
-    pub fn set_fan_out_winner(&self, id: &str, winner: &str) -> Result<()> {
-        self.conn
-            .execute("UPDATE fan_outs SET winner_session_id = ?2 WHERE id = ?1", params![id, winner])
-            .context("set fan-out winner")?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -1463,7 +1376,6 @@ mod tests {
         let id = new_session_id();
         assert!(id.starts_with("fs-") && id.len() == 11, "{id}");
         assert!(id[3..].chars().all(|c| c.is_ascii_hexdigit()));
-        assert!(new_fan_out_id().starts_with("fo-"));
         assert_ne!(new_session_id(), new_session_id());
     }
 
@@ -1645,23 +1557,6 @@ mod tests {
         let s = st.create(n).unwrap();
         assert_eq!(st.get_by_agent_session("uuid-1").unwrap().unwrap().id, s.id);
         assert!(st.get_by_agent_session("uuid-2").unwrap().is_none());
-    }
-
-    #[test]
-    fn fan_out_crud() {
-        let st = store();
-        let fo = st.create_fan_out("do the thing", "abc123", "th-000001").unwrap();
-        assert!(fo.winner_session_id.is_none());
-        let mut n = new_shell();
-        n.fan_out_id = Some(fo.id.clone());
-        let a = st.create(n.clone()).unwrap();
-        let b = st.create(n).unwrap();
-        let cands = st.list_by_fan_out(&fo.id).unwrap();
-        assert_eq!(cands.len(), 2);
-        assert_eq!(cands[0].id, a.id);
-        st.set_fan_out_winner(&fo.id, &b.id).unwrap();
-        assert_eq!(st.get_fan_out(&fo.id).unwrap().unwrap().winner_session_id.as_deref(), Some(b.id.as_str()));
-        assert!(st.get_fan_out("fo-nope").unwrap().is_none());
     }
 
     #[test]

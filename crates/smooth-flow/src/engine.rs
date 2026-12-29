@@ -24,13 +24,13 @@ use crate::harness::{FlowEventName, HarnessInfo, Manifest, Prefs, PromptAs, Regi
 use crate::hook_auth::HookCaller;
 use crate::host::{Adopted, AttachStream, HostKind, HostNotice, HostNotify, Launch, PaneDeath, SessionHost, SessionRef};
 use crate::protocol::{
-    hook_event_text, map_hook_event, permission_detail, permission_reply, replay_budget, CandidateSpec, CloseOutcome, DaemonInfo, Decision, EventKind,
-    FlowEvent, HookEvent, HookOutcome, ReplayReason, ServerFrame,
+    hook_event_text, map_hook_event, permission_detail, permission_reply, replay_budget, CloseOutcome, DaemonInfo, Decision, EventKind, FlowEvent, HookEvent,
+    HookOutcome, ReplayReason, ServerFrame,
 };
 use crate::pty::OnOutput;
 use crate::remote::RemoteTarget;
 use crate::restore::{RESTORABLE, RESTORE_STAGGER, RESTORING};
-use crate::store::{Attention, FanOut, FlowStore, NewSession, Pairing, Session, SessionKind, SessionState};
+use crate::store::{Attention, FlowStore, NewSession, Pairing, Session, SessionKind, SessionState};
 use crate::{diff, limit, tmux};
 
 /// Between the keys of a multi-key approval (`Down`, `Down`, `Enter`): a TUI
@@ -170,7 +170,6 @@ pub struct NewRequest {
     pub argv: Option<Vec<String>>,
     pub title: Option<String>,
     pub model: Option<String>,
-    pub fan_out_id: Option<String>,
     /// The tmux socket to create the session on (default: the host's
     /// [`SessionHost::default_socket`]).
     pub tmux_socket: Option<String>,
@@ -1809,8 +1808,8 @@ impl Engine {
     }
 
     /// `flow.new`, all of it before returning: create the worktree, launch,
-    /// infer. For a caller that acts on the session next (a fan-out, an MCP
-    /// tool, `th flow new`) and wants a failure as an error.
+    /// infer. For a caller that acts on the session next (an MCP tool,
+    /// `th flow new`) and wants a failure as an error.
     ///
     /// # Errors
     /// When the worktree can't be resolved/created or tmux refuses.
@@ -1968,7 +1967,6 @@ impl Engine {
                 tmux_session: None,
                 tmux_socket: Some(req.tmux_socket.clone().unwrap_or_else(|| self.default_socket())),
                 owner: Some(self.default_socket()),
-                fan_out_id: req.fan_out_id.clone(),
                 adopted: false,
                 host: Some(self.inner.new_host),
                 remote: None,
@@ -2138,8 +2136,8 @@ impl Engine {
     /// worktree, no pearl and no hooks: state comes from reading the screen.
     fn new_remote(&self, req: &NewRequest, remote: &RemoteTarget) -> Result<Session> {
         let remote = RemoteTarget::new(&remote.host, remote.cwd.as_deref())?;
-        if req.worktree.is_some() || req.project.is_some() || req.pearl_id.is_some() || req.fan_out_id.is_some() {
-            bail!("a remote session has no local worktree, project, pearl or fan-out; give it a remote directory instead");
+        if req.worktree.is_some() || req.project.is_some() || req.pearl_id.is_some() {
+            bail!("a remote session has no local worktree, project or pearl; give it a remote directory instead");
         }
         let registry = self.registry();
         let explicit = req.argv.clone().filter(|a| !a.is_empty());
@@ -2231,12 +2229,11 @@ impl Engine {
             tmux_session: None,
             tmux_socket: Some(socket.clone()),
             owner: Some(self.default_socket()),
-            fan_out_id: req.fan_out_id.clone(),
             adopted: false,
             host: Some(self.inner.new_host),
             remote: None,
         };
-        let claimable = req.argv.is_none() && req.fan_out_id.is_none();
+        let claimable = req.argv.is_none();
         let spare = if claimable { self.claim_spare(worktree, &socket) } else { None };
         let session = if let Some(sp) = spare {
             let s = self.with_store(|st| st.create_with_id(&sp.id, row(sp.argv.clone())))?;
@@ -3488,7 +3485,6 @@ impl Engine {
                 tmux_session: None,
                 tmux_socket: None,
                 owner: Some(self.default_socket()),
-                fan_out_id: None,
                 adopted: true,
                 host: None,
                 remote: None,
@@ -4178,110 +4174,6 @@ impl Engine {
         Ok(())
     }
 
-    // ── fan-out ────────────────────────────────────────────────────────────
-
-    /// `flow.fanout.new`: N worktrees + N sessions + N child pearls.
-    ///
-    /// # Errors
-    /// When the project isn't a git repo or any candidate fails to launch.
-    pub fn fanout_new(&self, prompt: &str, pearl_id: &str, candidates: &[CandidateSpec], project: Option<&str>) -> Result<(FanOut, Vec<Session>)> {
-        if candidates.is_empty() {
-            bail!("a fan-out needs at least one candidate");
-        }
-        let project = project.map_or_else(|| self.inner.default_project.clone(), PathBuf::from);
-        let base = git(&project, &["rev-parse", "HEAD"])?;
-        let fo = self.with_store(|st| st.create_fan_out(prompt, &base, pearl_id))?;
-        let mut sessions = Vec::new();
-        for c in candidates {
-            let label = slugify(&c.label, 24);
-            let label = if label.is_empty() { "cand".to_string() } else { label };
-            let worktree = Self::create_worktree(&project, pearl_id, &label, &base)?;
-            let child = create_child_pearl(&project, pearl_id, &fo.id, &c.label, prompt).ok();
-            let s = self.new_session(NewRequest {
-                kind: c.kind.clone(),
-                worktree: Some(worktree.to_string_lossy().into_owned()),
-                project: Some(project.to_string_lossy().into_owned()),
-                pearl_id: child.clone().or_else(|| Some(pearl_id.to_string())),
-                prompt: Some(prompt.to_string()),
-                argv: None,
-                title: Some(format!("{pearl_id} · {}", c.label)),
-                model: c.model.clone(),
-                fan_out_id: Some(fo.id.clone()),
-                tmux_socket: None,
-                cwd_of: None,
-                remote: None,
-            })?;
-            sessions.push(s);
-        }
-        self.emit(ServerFrame::Fanout {
-            fan_out: fo.clone(),
-            candidates: sessions.clone(),
-        });
-        Ok((fo, sessions))
-    }
-
-    /// `flow.fanout.pick`: merge the winner (`th worktree merge` semantics),
-    /// GC the losers' worktrees + branches, close their child pearls, keep
-    /// every transcript (session rows stay).
-    ///
-    /// # Errors
-    /// When the fan-out/winner is unknown or the merge fails.
-    pub fn fanout_pick(&self, fan_out_id: &str, winner_session_id: &str) -> Result<(FanOut, Vec<Session>)> {
-        let fo = self
-            .with_store(|st| st.get_fan_out(fan_out_id))?
-            .ok_or_else(|| anyhow!("no such fan-out: {fan_out_id}"))?;
-        let cands = self.with_store(|st| st.list_by_fan_out(fan_out_id))?;
-        let winner = cands
-            .iter()
-            .find(|c| c.id == winner_session_id)
-            .ok_or_else(|| anyhow!("{winner_session_id} is not a candidate of {fan_out_id}"))?;
-        let project = Path::new(&winner.project);
-        let branch = winner.branch.clone().ok_or_else(|| anyhow!("winner has no branch"))?;
-        // Same steps as `th worktree merge`, run in the main checkout.
-        git(project, &["checkout", "main"])?;
-        if let Err(e) = git(project, &["pull", "--rebase"]) {
-            tracing::warn!(error = %e, "fan-out pick: pull --rebase failed; merging anyway");
-        }
-        git(
-            project,
-            &["merge", &branch, "--no-ff", "-m", &format!("{}: merge fan-out winner {branch}", fo.pearl_id)],
-        )?;
-        self.with_store(|st| st.set_fan_out_winner(fan_out_id, winner_session_id))?;
-        let mut closed = Vec::new();
-        for c in &cands {
-            if c.id == winner.id {
-                continue;
-            }
-            if !c.state.is_terminal() {
-                let _ = self.kill(&c.id, false);
-            }
-            let _ = git(project, &["worktree", "remove", "--force", &c.worktree]);
-            if let Some(b) = &c.branch {
-                let _ = git(project, &["branch", "-D", b]);
-            }
-            if let Some(p) = c.pearl_id.as_deref().filter(|p| *p != fo.pearl_id) {
-                closed.push(p.to_string());
-            }
-        }
-        if let Some(p) = winner.pearl_id.as_deref().filter(|p| *p != fo.pearl_id) {
-            closed.push(p.to_string());
-        }
-        if !closed.is_empty() {
-            let mut args = vec!["pearls", "close"];
-            args.extend(closed.iter().map(String::as_str));
-            if let Err(e) = th(project, &args) {
-                tracing::warn!(error = %e, "fan-out pick: closing child pearls failed");
-            }
-        }
-        let fo = self.with_store(|st| st.get_fan_out(fan_out_id))?.unwrap_or(fo);
-        let cands = self.with_store(|st| st.list_by_fan_out(fan_out_id))?;
-        self.emit(ServerFrame::Fanout {
-            fan_out: fo.clone(),
-            candidates: cands.clone(),
-        });
-        Ok((fo, cands))
-    }
-
     // ── pearl rail ─────────────────────────────────────────────────────────
 
     /// `GET /api/flow/sessions/{id}/handoff` — git facts from the engine,
@@ -4412,31 +4304,6 @@ fn state_line(s: &Session) -> String {
         }
     }
     line
-}
-
-/// `th pearls create` a child pearl in the main checkout; returns its id.
-fn create_child_pearl(project: &Path, parent: &str, fan_out_id: &str, label: &str, prompt: &str) -> Result<String> {
-    let short: String = prompt.chars().take(60).collect();
-    let title = format!("{parent} candidate {label}: {short}");
-    let desc = format!("Fan-out candidate `{label}` of {parent} (fan-out {fan_out_id}).\n\nPrompt:\n{prompt}");
-    let out = th(
-        project,
-        &[
-            "pearls",
-            "create",
-            "--title",
-            &title,
-            "--description",
-            &desc,
-            "--type",
-            "task",
-            "--priority",
-            "3",
-            "--label",
-            "fanout",
-        ],
-    )?;
-    parse_pearl_id(&out).ok_or_else(|| anyhow!("no pearl id in `th pearls create` output: {out}"))
 }
 
 /// The first `xx-hhhhhh` pearl id in `text`.

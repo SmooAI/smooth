@@ -28,10 +28,8 @@ sessions(
   pid INTEGER NULL, pid_start INTEGER NULL, -- liveness index (pid + start time)
   state TEXT,             -- "starting"|"working"|"idle"|"needs_you"|"limited"|"done"|"dead"
   attention TEXT NULL,    -- JSON: {"reason":"permission"|"question"|"usage_limit"|"crashed"|"held", "detail":..., "resume_at": rfc3339|null, "request_id":...}
-  fan_out_id TEXT NULL,   -- groups candidates of one fan-out
   created_at TEXT, updated_at TEXT, ended_at TEXT NULL, exit_code INTEGER NULL
 )
-fan_outs(id TEXT PK, prompt TEXT, base_commit TEXT, pearl_id TEXT, created_at TEXT, winner_session_id TEXT NULL)
 ```
 
 Timestamps: UTC RFC3339 text, compared with Rust `Utc::now()` literals, never SQLite `now`.
@@ -45,7 +43,6 @@ Timestamps: UTC RFC3339 text, compared with Rust `Utc::now()` literals, never SQ
 - `flow.replay` `{id, cols, rows, seq:u64, data_b64, reason, part?, parts?}` (th-c61966) — a VT snapshot (screen, history, modes, cursor) current through `seq`, sent to attached clients only: on a `replay:true` attach, after the client lagged, after every resize (to every attached client), and when the session moves to a new host. Client: reset to a fresh `cols`×`rows` terminal, feed `data_b64`, then apply only `flow.output` with `seq` > the replay's; buffer output while a replay is awaited; the latest replay always wins. `part`/`parts` (relay only, ≤16 KiB each) — render nothing until every part has arrived; a gap ⇒ re-attach. Empty `data_b64` (a tmux-host session, followed by a forced tmux redraw; or a snapshot where nothing fit) still resets. The session host answers DA/DSR queries itself, so for a session with `host:"pty"` clients must not send their own query replies as `flow.input`. Full rules: `docs/Architecture/SmoothFlow.md#replay`; shared logic + vectors: `smooth_flow_client::replay`, `spec/vectors/replay.json`.
 - `flow.screen` `{id, cols, rows, text}` — plain-text snapshot of the visible pane (from tmux capture), reply to `flow.snapshot`. This is what the phone renders when not streaming.
 - `flow.attention` `{id, attention}` — emitted in addition to `flow.session` so notifications can key on it.
-- `flow.fanout` `{fan_out: FanOut, candidates:[Session]}`
 - `flow.error` `{ref:<client seq>|null, code, message}` — error objects, never bare strings.
 
 ## Frames, client → engine
@@ -58,8 +55,6 @@ Timestamps: UTC RFC3339 text, compared with Rust `Utc::now()` literals, never SQ
 - `flow.send` `{id, text}` — steer: text + Enter into the agent's prompt (tmux bracketed paste), NOT raw bytes.
 - `flow.approve` `{id, request_id, decision:"allow"|"deny"|"allow_session"}` — answers a permission attention. For hook-reported permission requests the engine replies to the hook's pending HTTP request; for scraped ones it sends the keystroke.
 - `flow.kill` `{id, resume:bool}` — kill the pid tree; if `resume`, relaunch with `claude --resume <agent_session_id>` (duplicate-resume guard: refuse if another live pid owns that session id).
-- `flow.fanout.new` `{prompt, pearl_id, candidates:[{kind, model|null, label}]}` → creates N worktrees + N sessions + N child pearls.
-- `flow.fanout.pick` `{fan_out_id, winner_session_id}` → `th worktree merge` the winner, GC the losers' worktrees, close their child pearls, keep transcripts.
 - `flow.mark_read` `{id}`
 
 ## Hooks (state comes from hooks, scraping is the fallback)
@@ -79,7 +74,7 @@ State mapping: `UserPromptSubmit|PreToolUse|PostToolUse` ⇒ working; `Stop` ⇒
 
 ## `th flow` CLI (thin client, in smooth-cli)
 
-`th flow ls|new|attach|send|approve|kill|snapshot|fanout new|fanout pick|inbox` — JSON with `--json`, human table otherwise. `attach` streams output to the terminal (raw mode) until Ctrl-\.
+`th flow ls|new|attach|send|approve|kill|snapshot|inbox` — JSON with `--json`, human table otherwise. `attach` streams output to the terminal (raw mode) until Ctrl-\.
 
 ## Pearl rail data
 

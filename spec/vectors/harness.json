@@ -103,7 +103,7 @@
       }
     },
     {
-      "name": "no shell row when the caller has none (fan-out)",
+      "name": "no shell row when the caller has none",
       "input": {
         "harnesses": [
           {

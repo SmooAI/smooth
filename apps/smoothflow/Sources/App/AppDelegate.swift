@@ -86,7 +86,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         session.addItem(item(.newShell))
         session.addItem(item(.newShellInDirectory))
         session.addItem(item(.newSession))
-        session.addItem(item(.fanOut))
         session.addItem(item(.newProject))
         session.addItem(.separator())
         session.addItem(item(.steerAll))
@@ -298,7 +297,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .findPrevious: center?.navigateFind(forward: false)
         case .newSession: app.showNewSession()
         case .newShellInDirectory: app.showNewShellInDirectory()
-        case .fanOut: app.showFanOut()
         case .steerAll: center?.steerAll()
         case .steerFocused: center?.focusSteer()
         case .allow: if let s = app.store.focused { app.approve(s, .allow) }

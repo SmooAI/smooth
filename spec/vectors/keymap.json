@@ -211,11 +211,6 @@
             "display": "⌘N"
           },
           {
-            "action": "fanOut",
-            "wire": "shift+cmd+n",
-            "display": "⇧⌘N"
-          },
-          {
             "action": "steerFocused",
             "wire": "cmd+enter",
             "display": "⌘↩"
@@ -456,11 +451,6 @@
             "action": "newShell",
             "wire": "ctrl+opt+shift+t",
             "display": "Ctrl+Shift+Alt+T"
-          },
-          {
-            "action": "fanOut",
-            "wire": "ctrl+opt+shift+n",
-            "display": "Ctrl+Shift+Alt+N"
           },
           {
             "action": "steerFocused",

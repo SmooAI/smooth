@@ -6,7 +6,7 @@
 //   SMOOTHFLOW_DAEMON_ADDR=127.0.0.1:8790 open SmoothFlow.app
 //
 // Serves flow.hello with the wireframe's fixture fleet, echoes flow.input back
-// as flow.output, answers flow.approve / flow.kill / flow.new / flow.fanout.*,
+// as flow.output, answers flow.approve / flow.kill / flow.new,
 // and flips states on a timer so the inbox has something to show.
 
 import { createHash } from 'node:crypto';
@@ -33,7 +33,6 @@ const mk = (id, o) => ({
     pid: 40000 + Math.floor(Math.random() * 999),
     state: 'working',
     attention: null,
-    fan_out_id: null,
     created_at: now(),
     updated_at: now(),
     ended_at: null,
@@ -86,7 +85,7 @@ const seed = [
         ended_at: now(),
         unread: false,
     }),
-    mk('fs-19cca5c0', { pearl_id: 'th-19cca5', title: 'fan-out C', state: 'working', fan_out_id: 'fo-1' }),
+    mk('fs-19cca5c0', { pearl_id: 'th-19cca5', title: 'checkout rewrite', state: 'working' }),
     mk('fs-shell001', {
         kind: 'shell',
         title: 'zsh · smoo-hub ssh',
@@ -130,10 +129,6 @@ function closeSession(s, m) {
     broadcast({ type: 'flow.session.removed', id: s.id });
     return out;
 }
-const fanOuts = new Map([
-    ['fo-1', { id: 'fo-1', prompt: 'pearls sync API shape', base_commit: '30ddeeb0', pearl_id: 'th-19cca5', created_at: now(), winner_session_id: null }],
-]);
-const fanOutCandidates = new Map([['fo-1', ['fs-19cca5c0']]]);
 
 const handoff = (s) => ({
     pearl: {
@@ -482,43 +477,6 @@ function handle(c, m) {
             newSession(m);
             return;
         }
-        case 'flow.fanout.new': {
-            const fid = `fo-${counter++}`;
-            const f = { id: fid, prompt: m.prompt, base_commit: '30ddeeb0', pearl_id: m.pearl_id, created_at: now(), winner_session_id: null };
-            fanOuts.set(fid, f);
-            const cands = (m.candidates || []).map((cd, i) =>
-                mk(newId(), {
-                    kind: cd.kind,
-                    title: cd.label,
-                    pearl_id: m.pearl_id ? `${m.pearl_id}-${'abc'[i] || i}` : null,
-                    fan_out_id: fid,
-                    state: 'working',
-                }),
-            );
-            for (const cd of cands) sessions.set(cd.id, cd);
-            fanOutCandidates.set(
-                fid,
-                cands.map((x) => x.id),
-            );
-            broadcast({ type: 'flow.fanout', fan_out: f, candidates: cands });
-            cands.forEach((cd, i) => setTimeout(() => sessionChanged(cd, { state: 'done', exit_code: 0, ended_at: now(), unread: true }), 5000 + i * 4000));
-            return;
-        }
-        case 'flow.fanout.pick': {
-            const f = fanOuts.get(m.fan_out_id);
-            if (!f) return;
-            f.winner_session_id = m.winner_session_id;
-            for (const id of fanOutCandidates.get(f.id) || []) {
-                if (id === m.winner_session_id) continue;
-                sessions.delete(id);
-                broadcast({ type: 'flow.session.removed', id });
-            }
-            fanOutCandidates.set(f.id, [m.winner_session_id]);
-            broadcast({ type: 'flow.fanout', fan_out: f, candidates: [sessions.get(m.winner_session_id)].filter(Boolean) });
-            return;
-        }
-        // th-26f5b9: SmoothFlow Diff — a canned structured diff for any
-        // session, and acknowledgements for the hunk actions and reviews.
         case 'flow.diff': {
             if (!s) return send(c, { type: 'flow.error', ref: m.seq ?? null, code: 'not_found', message: `no such session: ${m.id}` });
             return send(c, { type: 'flow.diff', id: m.id, base: m.base, ...(m.path ? { path: m.path } : {}), diff: mockDiff(m.base, m.path) });
@@ -823,8 +781,6 @@ server.on('upgrade', (req, socket) => {
     socket.on('close', () => clients.delete(c));
     socket.on('error', () => clients.delete(c));
     send(c, { type: 'flow.hello', daemon: { version: 'mock-0.1', machine_label: 'mock', home: '/Users/mock' }, sessions: [...sessions.values()] });
-    for (const [fid, f] of fanOuts)
-        send(c, { type: 'flow.fanout', fan_out: f, candidates: (fanOutCandidates.get(fid) || []).map((id) => sessions.get(id)).filter(Boolean) });
 });
 
 server.listen(PORT, '127.0.0.1', () => console.log(`mock flow engine on ws://127.0.0.1:${PORT}/api/flow/ws`));

@@ -156,7 +156,7 @@ fn bare_origin(dir: &Path) -> std::path::PathBuf {
 fn every_tool_is_registered_once_in_exactly_one_permission_class() {
     let rig = Rig::new();
     let names: Vec<String> = rig.tools.iter().map(|t| t.schema().name).collect();
-    assert_eq!(names.len(), 15);
+    assert_eq!(names.len(), 13);
     let mut classed: Vec<&str> = FLOW_READ_TOOLS
         .iter()
         .chain(FLOW_WRITE_TOOLS)
@@ -181,8 +181,6 @@ fn every_tool_is_registered_once_in_exactly_one_permission_class() {
     let required = |n: &str| rig.tool(n).schema().parameters["required"].clone();
     assert_eq!(required("flow_send"), json!(["id", "text"]));
     assert_eq!(required("flow_approve"), json!(["id", "decision"]));
-    assert_eq!(required("flow_fanout_new"), json!(["prompt", "pearl_id", "candidates"]));
-    assert_eq!(required("flow_fanout_pick"), json!(["fan_out_id", "winner_session_id"]));
     assert_eq!(required("project_setup"), json!(["repo"]));
     assert!(rig.tool("flow_approve").schema().description.contains("explicit consent"));
 }
@@ -332,7 +330,7 @@ async fn prompt_wait_refuses_a_blocked_agent_without_typing_anything() {
     }
 }
 
-// ── approve / kill / close / fan-out ──────────────────────────────────────────
+// ── approve / kill / close ──────────────────────────────────────────
 
 #[tokio::test]
 async fn approve_answers_the_pending_request_and_validates_its_input() {
@@ -372,24 +370,6 @@ async fn kill_stops_the_process_and_close_drops_the_session() {
     assert!(out.starts_with(&format!("Closed {b}.")), "{out}");
     assert!(rig.engine.get(&b).unwrap().is_none(), "closed sessions leave the fleet");
     assert!(rig.call("flow_kill", json!({"id": "fs-nope"})).await.is_err());
-}
-
-#[tokio::test]
-async fn fanout_errors_surface_as_tool_errors() {
-    let rig = Rig::new();
-    let err = rig
-        .call(
-            "flow_fanout_new",
-            json!({"prompt": "p", "pearl_id": "th-1", "candidates": [{"label": "a", "kind": "Bad Kind"}]}),
-        )
-        .await
-        .unwrap_err();
-    assert!(format!("{err}").contains("invalid session kind"), "{err}");
-    assert!(rig.call("flow_fanout_new", json!({"prompt": "p"})).await.is_err(), "missing fields");
-    assert!(rig
-        .call("flow_fanout_pick", json!({"fan_out_id": "fo-nope", "winner_session_id": "fs-nope"}))
-        .await
-        .is_err());
 }
 
 // ── project_setup ─────────────────────────────────────────────────────────────
