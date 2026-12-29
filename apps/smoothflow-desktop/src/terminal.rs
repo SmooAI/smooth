@@ -15,8 +15,9 @@ use crate::theme::Terminal as Colors;
 /// An sRGB color, `0xRRGGBB`.
 pub type Rgb = u32;
 
-/// Lines of history libghostty-vt keeps.
-const SCROLLBACK: usize = 10_000;
+/// Bytes of history, as much as Ghostty keeps by itself: some 10,000 lines of
+/// 100 columns.
+const SCROLLBACK: usize = 10_000_000;
 
 /// The most wheel lines one event turns into reports or arrow keys: a fling
 /// on a trackpad must not type hundreds of arrows into vim.
@@ -898,6 +899,13 @@ mod tests {
         for i in 1..=n {
             t.feed(format!("line {i}\r\n").as_bytes());
         }
+    }
+
+    #[test]
+    fn thousands_of_lines_stay_in_the_history() {
+        let mut t = TerminalModel::new(100, 30, C);
+        numbered(&mut t, 8000);
+        assert_eq!(t.scrollbar().total, 8001);
     }
 
     #[test]

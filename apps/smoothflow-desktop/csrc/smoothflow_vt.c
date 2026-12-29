@@ -164,7 +164,7 @@ void sf_vt_set_theme(SfVt *t, uint32_t fg, uint32_t bg, uint32_t cursor, const u
     }
 }
 
-/// A terminal of `cols` x `rows` with `scrollback` lines of history, on the
+/// A terminal of `cols` x `rows` with `scrollback` bytes of history, on the
 /// given theme (`palette` is 256 0xRRGGBB entries). NULL on failure.
 SfVt *sf_vt_new(uint16_t cols, uint16_t rows, size_t scrollback, uint32_t fg, uint32_t bg, uint32_t cursor, const uint32_t *palette) {
     if (cols == 0 || rows == 0) return NULL;

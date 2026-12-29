@@ -3,7 +3,7 @@
 #![cfg(all(windows, feature = "pty-host"))]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, reason = "test assertions")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -38,16 +38,17 @@ fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
 }
 
 type Exits = Arc<Mutex<Vec<(Option<i32>, Option<i32>)>>>;
+type Output = Arc<Mutex<Vec<u8>>>;
 
-fn watch() -> (Exits, OnEvent) {
-    let exits = Exits::default();
-    let sink = exits.clone();
-    let on_event: OnEvent = Arc::new(move |e| {
-        if let HostEvent::Exit { code, signal, .. } = e {
-            sink.lock().unwrap().push((code, signal));
-        }
+fn watch() -> (Exits, Output, OnEvent) {
+    let (exits, output) = (Exits::default(), Output::default());
+    let sink = (exits.clone(), output.clone());
+    let on_event: OnEvent = Arc::new(move |e| match e {
+        HostEvent::Exit { code, signal, .. } => sink.0.lock().unwrap().push((code, signal)),
+        HostEvent::Output { data, .. } => sink.1.lock().unwrap().extend(data),
+        _ => {}
     });
-    (exits, on_event)
+    (exits, output, on_event)
 }
 
 fn exit_of(exits: &Exits) -> (Option<i32>, Option<i32>) {
@@ -69,6 +70,8 @@ struct Session {
     record: HostRecord,
     client: HostClient,
     exits: Exits,
+    /// What came since we connected.
+    output: Output,
 }
 
 impl Rig {
@@ -99,7 +102,7 @@ impl Rig {
     fn start(&self, id: &str, argv: &[&str]) -> Session {
         let req = self.request(argv);
         let spawned = spawn_host(&host_cmd(), id, &req, READY_TIMEOUT * 4).unwrap();
-        let (exits, on_event) = watch();
+        let (exits, output, on_event) = watch();
         let client = HostClient::connect(&spawned.socket, &req.token, OFFER, on_event).unwrap();
         Session {
             id: id.into(),
@@ -107,6 +110,7 @@ impl Rig {
             record: read_record(&record_path(&self.dir, id)).unwrap(),
             client,
             exits,
+            output,
         }
     }
 
@@ -141,11 +145,21 @@ fn a_program_runs_and_its_last_words_and_exit_code_are_kept() {
     assert!(s.client.screen().unwrap().text.contains("hello from cmd"));
 
     // A lot of output right before the end.
-    let s = rig.powershell("fs-0000a002", "1..1500 | % { \"line $_\" }; exit 260");
+    let s = rig.powershell("fs-0000a002", "$x = Read-Host 'ready'; 1..1500 | % { \"line $_\" }; exit 260");
+    s.screen("ready");
+    s.client.input(b"\r").unwrap();
     assert_eq!(exit_of(&s.exits), (Some(260), None), "more than a byte of it");
     assert!(s.client.screen().unwrap().text.contains("line 1500"));
     let all = s.client.snapshot(1 << 22).unwrap();
-    assert!(String::from_utf8_lossy(&all.data).contains("line 700"));
+    assert!(String::from_utf8_lossy(&all.data).contains("line 1300"));
+    // Nothing is lost on the way, also what the history no longer has.
+    let output = String::from_utf8_lossy(&s.output.lock().unwrap()).into_owned();
+    let came: BTreeSet<u32> = output
+        .split("line ")
+        .filter_map(|s| s.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .collect();
+    let lost: Vec<_> = (1..=1500).filter(|n| !came.contains(n)).collect();
+    assert!(lost.is_empty(), "{} lines never came: {lost:?}", lost.len());
 
     s.client.release().unwrap();
     gone(s.record.pid);

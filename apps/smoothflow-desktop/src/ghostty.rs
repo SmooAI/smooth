@@ -240,8 +240,9 @@ pub struct Vt {
 unsafe impl Send for Vt {}
 
 impl Vt {
-    /// A `cols` x `rows` terminal (both at least 1) with `scrollback` lines of
-    /// history. `None` when libghostty-vt cannot allocate one.
+    /// A `cols` x `rows` terminal (both at least 1) with `scrollback` bytes of
+    /// history, which is what libghostty-vt counts whatever its header says.
+    /// `None` when libghostty-vt cannot allocate one.
     #[must_use]
     pub fn new(cols: u16, rows: u16, scrollback: usize, theme: &Theme<'_>) -> Option<Self> {
         // SAFETY: plain values and a pointer to 256 u32s that outlives the
