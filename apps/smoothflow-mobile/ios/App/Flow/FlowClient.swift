@@ -142,13 +142,20 @@ final class FlowClient {
         let old = socket
         socket = nil
         if let old { Task { await old.close() } }
-        for (_, waiting) in boardAsks { waiting.resume(throwing: CancellationError()) }
-        boardAsks = [:]
+        dropBoardAsks()
     }
 
     // MARK: - Projects (SMOODEV-4311)
 
     private var boardAsks: [Int: CheckedContinuation<Data, Error>] = [:]
+
+    /// What was asked on a socket that is gone gets no answer any more. Waiting for one took
+    /// 35 seconds, and then blamed the Mac for being too old.
+    private func dropBoardAsks() {
+        let waiting = boardAsks.values
+        boardAsks = [:]
+        for ask in waiting { ask.resume(throwing: CancellationError()) }
+    }
 
     /// Coming back to the app, its connection takes a moment to come back as well.
     private func reached<T>(_ ask: () async throws -> T) async throws -> T {
@@ -218,6 +225,7 @@ final class FlowClient {
             // Replies to requests sent on the dead socket never come; without this a
             // listing in flight swallowed the hello's refetch and the tab hung.
             dropDiffRequests()
+            dropBoardAsks()
         case let .frame(data):
             await receive(data)
         }

@@ -290,6 +290,8 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
     const diffs = new Map();
     // Bumped by flow.mock.reset; a timer from an older generation does nothing.
     let generation = 0;
+    // Files the connection gets lost under, set by flow.mock.lose.
+    let losses = 0;
     const seed = () => {
         [board, card] = ['board', 'card'].map((f) => JSON.parse(readFileSync(new URL(`./board/${f}.json`, import.meta.url), 'utf8')));
         vault = new Vault();
@@ -318,7 +320,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
     };
     let seq = 0;
     const log = (...a) => {
-        if (!quiet) console.log('[mock-flow]', ...a);
+        if (!quiet) console.log('[mock-flow]', new Date().toISOString().slice(11, 23), ...a);
     };
 
     const frame = (type, body) => JSON.stringify({ channel: 'flow', type, ...body });
@@ -500,7 +502,14 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             if (m.ask === 'card') return say(200, card);
             if (m.ask === 'graph') return say(200, graph);
             if (m.ask === 'folder') return say(200, folder);
-            if (m.ask === 'attach') return say(...takeFile(w));
+            if (m.ask === 'attach') {
+                // The connection is lost while a file is under way.
+                if (w.at > 0 && losses > 0) {
+                    losses -= 1;
+                    return ws.terminate();
+                }
+                return say(...takeFile(w));
+            }
             if (m.ask === 'file') return say(...fileAnswer(w.path));
             const who = board.agents.find((a) => a.name === w.to);
             if (m.ask === 'send' && !who) return say(400, { error: `${w.to} is not running` });
@@ -567,9 +576,15 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
         },
         'flow.mock.reset': (ws) => {
             generation += 1;
+            losses = 0;
             seed();
             for (const c of wss.clients) if (c.readyState === 1) handlers['flow.hello'](c);
             ws.send(frame('flow.mock.reset.ok', {}));
+        },
+        // TEST HOOK: the next file loses its connection halfway.
+        'flow.mock.lose': (ws) => {
+            losses = 1;
+            ws.send(frame('flow.mock.lose.ok', { ref: null }));
         },
         // TEST HOOK: an agent wants a login (`agent`, `choices`), if one is named; the reply
         // has the code's link and what the phone answered so far.
@@ -644,7 +659,8 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
                 log('ignored', m.type);
                 return;
             }
-            log('←', m.type, m.id ?? '');
+            // What was asked, too: a stuck test and a slow one look the same without.
+            log('←', m.type, m.id ?? [m.ask, m.with?.at, m.with?.data?.length].filter((x) => x != null).join(' '));
             h(ws, m);
         };
         ws.on('message', (rawMsg) => {

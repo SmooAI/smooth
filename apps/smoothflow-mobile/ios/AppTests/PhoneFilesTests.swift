@@ -43,7 +43,7 @@ final class PhoneFilesTests: XCTestCase {
     }
 
     func testWhatWentWrongIsSaidAndItCanBeTriedAgain() async {
-        let mac = Mac(), files = PhoneFiles(piece: 4) { try mac.take($0, $1) }
+        let mac = Mac(), files = PhoneFiles(piece: 4, patience: .zero) { try mac.take($0, $1) }
         mac.answer = { if $0 == 1 { throw CancellationError() } }
         files.add(Data("01234567".utf8), name: "a.txt")
         await settled(files)
@@ -63,6 +63,17 @@ final class PhoneFilesTests: XCTestCase {
         XCTAssertFalse(files.canRetry(files.items[1]))
         files.remove(files.items[1].id)
         XCTAssertTrue(files.isReady)
+    }
+
+    func testALostConnectionOnlyRepeatsThePieceItLost() async {
+        let mac = Mac(), files = PhoneFiles(piece: 4, patience: .seconds(20)) { try mac.take($0, $1) }
+        var losses = 2
+        mac.answer = { if $0 == 1, losses > 0 { losses -= 1; throw CancellationError() } }
+        files.add(Data("0123456789".utf8), name: "a.txt")
+        await settled(files)
+        XCTAssertEqual(files.items[0].state, .sent(path: "/m/a.txt"))
+        XCTAssertEqual(losses, 0)
+        XCTAssertEqual(mac.pieces.map { $0["at"] }, [.number(0), .number(4), .number(8)])
     }
 
     private func picture(_ size: CGSize) -> UIImage {

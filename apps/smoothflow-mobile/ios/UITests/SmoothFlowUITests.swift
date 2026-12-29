@@ -678,6 +678,11 @@ final class SmoothFlowUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 15) { said.firstMatch.exists }, "the agent reads where it is")
         shoot("attach-sent")
         element("agent.tab.terminal").tap()
+        // The connection is lost halfway, and the photo gets there all the same.
+        let mac = try MockObserver(url: mockURL)
+        mac.send(["channel": "flow", "type": "flow.mock.lose"])
+        XCTAssertTrue(mac.wait(timeout: 10) { $0["type"] as? String == "flow.mock.lose.ok" })
+        mac.close()
         pickAPhoto("session.terminal.attach")
         shoot("attach-terminal")
         XCTAssertEqual(element("session.terminal.writer.send").label, "Send")
