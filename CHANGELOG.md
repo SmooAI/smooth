@@ -1,5 +1,11 @@
 # @smooai/smooth
 
+## 0.116.2
+
+### Patch Changes
+
+- 0d967a8: Watch an agent use your Mac's apps from your iPhone: see its window, answer its question, stop it or take over and hand back. The Mac's own panel has Take over, too.
+
 ## 0.116.1
 
 ### Patch Changes
