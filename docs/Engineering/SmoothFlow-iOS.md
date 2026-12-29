@@ -1,7 +1,8 @@
 # SmoothFlow for iPhone
 
 Source: `apps/smoothflow-mobile`. `ios/` is the app (SwiftUI, iOS 18 and later),
-`mock/` the server it is tested against. The Android app is not in this repository.
+`mock/` the server it is tested against. The Android app is in `android/`:
+[SmoothFlow for Android](SmoothFlow-Android.md).
 
 ## How it connects
 
@@ -146,7 +147,7 @@ same pin (`apps/smoothflow/scripts/ghosttykit.lock`).
 
 **Pearls** (`PearlsView`) is the Mac app's 3D view: `project.yml` builds
 `apps/smoothflow/Sources/PearlSpace` into this app too, so a change there needs both
-apps' tests. It asks the Mac for `flow.board` `graph` once each time it opens. See
+apps' tests. Android has it in Kotlin. It asks the Mac for `flow.board` `graph` once each time it opens. See
 [the Mac app](../Architecture/SmoothFlow-macOS.md#the-pearls-in-3d-smoodev-4313).
 
 ## Tests
@@ -193,4 +194,3 @@ Once, before the first upload:
 ## Not there yet
 
 - Notifications while the app is closed. Alerts the app raises itself work.
-- Android with this connection.

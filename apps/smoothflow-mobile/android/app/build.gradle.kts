@@ -16,6 +16,11 @@ kotlin {
 }
 
 android {
+    lint {
+        // This check of androidx.lifecycle crashes with this Kotlin. It is about LiveData, which the app doesn't use.
+        disable += "NullSafeMutableLiveData"
+    }
+
     namespace = "ai.smoo.smoothflow.app"
     compileSdk = 35
 

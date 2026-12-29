@@ -46,6 +46,7 @@ The Mac shows who is watching, with Stop, the whole time. Locking the Mac ends i
 - [[ADR-021-vault-yes-from-the-phone]]
 - [[../Engineering/Computer-Use]]
 - [[../Engineering/SmoothFlow-iOS]]
+- [[../Engineering/SmoothFlow-Android]]
 
 ## After the first real try (0.2.23)
 

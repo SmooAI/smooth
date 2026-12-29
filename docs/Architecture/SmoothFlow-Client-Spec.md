@@ -7,12 +7,12 @@
 
 ## 1. Clients and the parity rule
 
-| Client                     | Platform       | Stack                                                    | Terminal                                                                  |
-| -------------------------- | -------------- | -------------------------------------------------------- | ------------------------------------------------------------------------- |
-| **SmoothFlow for Mac**     | macOS          | Swift/AppKit (`apps/smoothflow`)                         | libghostty, Metal                                                         |
-| **SmoothFlow Desktop**     | Linux, Windows | Rust + GPUI (`apps/smoothflow-desktop`)                  | libghostty-vt (static, from source), GPUI GPU renderer (Vulkan / DirectX) |
-| **SmoothFlow for iOS**     | iPhone, iPad   | SwiftUI (`apps/smoothflow-mobile/ios`)                   | libghostty, Metal: live `flow.output` from the Mac                        |
-| **SmoothFlow for Android** | Android        | Kotlin/Compose (`smooai/apps/smoothflow-mobile/android`) | libghostty-vt + hardware-accelerated grid (planned; text snapshot today)  |
+| Client                     | Platform       | Stack                                             | Terminal                                                                  |
+| -------------------------- | -------------- | ------------------------------------------------- | ------------------------------------------------------------------------- |
+| **SmoothFlow for Mac**     | macOS          | Swift/AppKit (`apps/smoothflow`)                  | libghostty, Metal                                                         |
+| **SmoothFlow Desktop**     | Linux, Windows | Rust + GPUI (`apps/smoothflow-desktop`)           | libghostty-vt (static, from source), GPUI GPU renderer (Vulkan / DirectX) |
+| **SmoothFlow for iOS**     | iPhone, iPad   | SwiftUI (`apps/smoothflow-mobile/ios`)            | libghostty, Metal: live `flow.output` from the Mac                        |
+| **SmoothFlow for Android** | Android        | Kotlin/Compose (`apps/smoothflow-mobile/android`) | libghostty-vt, hardware-accelerated grid: live `flow.output` from the Mac |
 
 **Every client renders its terminals on the GPU.** The four clients above follow
 this spec. The [web app](SmoothFlow-Web.md) does not: it is a page the daemon

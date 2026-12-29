@@ -2,6 +2,7 @@ package ai.smoo.smoothflow.app
 
 import ai.smoo.smoothflow.app.flow.FlowState
 import ai.smoo.smoothflow.app.flow.str
+import android.util.Base64
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -372,14 +373,14 @@ class MockFlowUiTest : MockTest() {
     }
 
     /**
-     * Pairing with the mock: pass the link it printed as
-     * `-Pandroid.testInstrumentationRunnerArguments.pairLink=smoothflow://pair?…`; skipped without.
+     * Pairing with the mock: pass the link it printed in base64, since the device's shell stops at
+     * its `&`, as `-Pandroid.testInstrumentationRunnerArguments.pairLink=…`; skipped without.
      * The whole way on a device: pasted link, pairing, encrypted session, sealed frames. The mock's
      * link works once per start of the mock.
      */
     @Test
     fun pairsWithTheMockOverThePastedLink() {
-        val link = argument("pairLink")
+        val link = argument("pairLink")?.let { String(Base64.decode(it, Base64.DEFAULT)).trim() }
         assumeTrue("no pairLink argument", link != null)
         tap("sessions.connection")
         tap("connect.pair")
