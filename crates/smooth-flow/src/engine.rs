@@ -4700,7 +4700,9 @@ mod tests {
             .unwrap()
         };
         let tail = |kind: &str, id: Option<&str>, model: Option<&str>, prompt: Option<&str>| argv(kind, id, model, prompt)[1..].to_vec();
-        assert!(argv("claude", None, None, None)[0].ends_with("claude"));
+        // The program's name, which ends in ".exe" on Windows.
+        let program = |kind: &str| Path::new(&argv(kind, None, None, None)[0]).file_stem().unwrap().to_string_lossy().into_owned();
+        assert_eq!(program("claude"), "claude");
         assert_eq!(
             tail("claude", Some("u"), Some("opus"), Some("hi")),
             vec!["--session-id", "u", "--model", "opus", "hi"]
@@ -4709,11 +4711,11 @@ mod tests {
         assert_eq!(tail("codex", None, None, Some("p")), vec!["p"]);
         assert_eq!(tail("codex", None, Some("m"), Some("p")), vec!["--model", "m", "p"]);
         assert_eq!(tail("opencode", None, Some("m"), Some("p")), vec!["--model", "m", "--prompt", "p"]);
-        assert!(argv("opencode", None, None, None)[0].ends_with("opencode"));
+        assert_eq!(program("opencode"), "opencode");
         assert_eq!(argv("shell", None, None, None), crate::programs::shell());
         // th code: the prompt is pasted, not passed; env carries the flow id + daemon.
         assert_eq!(tail("th-code", Some("fs-1"), Some("m"), Some("p")), vec!["code", "--model", "m"]);
-        assert!(argv("th-code", None, None, None)[0].ends_with("th"));
+        assert_eq!(program("th-code"), "th");
         assert!(default_argv(&r, &"nosuchtool".parse().unwrap(), &Vars::default())
             .unwrap_err()
             .to_string()
