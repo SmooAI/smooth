@@ -14,7 +14,6 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,6 +26,7 @@ use super::protocol::{
     classify, code, read_frame, write_frame, Classified, ClientMsg, ExitInfo, HostMsg, KillSignal, Modes, Ready, SpawnRequest, HOST_TYPES, PROTOCOL,
     PROTOCOL_MIN,
 };
+use super::sys::{self, Stream};
 
 /// How long [`spawn_host`] waits for the ready line, per the spec.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -77,15 +77,15 @@ pub struct Spawned {
 /// When it can't be started, reports `ready:false` (the error is its
 /// message, for the row's `launch_failed` detail), or says nothing in time.
 pub fn spawn_host(cmd: &HostCommand, id: &str, req: &SpawnRequest, timeout: Duration) -> Result<Spawned> {
-    let mut child = Command::new(&cmd.program)
+    let mut command = Command::new(&cmd.program);
+    command
         .args(&cmd.args)
         .arg("--id")
         .arg(id)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("spawn {}", cmd.program.display()))?;
+        .stderr(Stdio::null());
+    let mut child = sys::spawn_apart(&mut command).with_context(|| format!("spawn {}", cmd.program.display()))?;
     if let Some(mut stdin) = child.stdin.take() {
         // A host that died early closes stdin; its silence is reported below.
         let _ = serde_json::to_writer(&mut stdin, req);
@@ -240,8 +240,8 @@ struct Pending {
 /// A connection to one host.
 pub struct HostClient {
     /// For `shutdown`; reads happen on the reader thread's clone.
-    stream: UnixStream,
-    writer: Mutex<UnixStream>,
+    stream: Stream,
+    writer: Mutex<Stream>,
     pending: Arc<Mutex<Pending>>,
     next_req: AtomicU64,
     hello: HostHello,
@@ -276,7 +276,7 @@ impl HostClient {
     }
 
     fn open(socket: &Path, token: &str, offer: (u32, u32), viewer: bool, on_event: OnEvent) -> Result<Self, ClientError> {
-        let stream = UnixStream::connect(socket).map_err(ClientError::Connect)?;
+        let stream = sys::connect(socket).map_err(ClientError::Connect)?;
         stream.set_read_timeout(Some(HELLO_TIMEOUT))?;
         stream.set_write_timeout(Some(HELLO_TIMEOUT))?;
         let hello = ClientMsg::Hello {
@@ -557,7 +557,7 @@ impl Drop for HostClient {
     }
 }
 
-fn read_loop(mut r: BufReader<UnixStream>, pending: &Mutex<Pending>, on_event: &OnEvent) {
+fn read_loop(mut r: BufReader<Stream>, pending: &Mutex<Pending>, on_event: &OnEvent) {
     while let Ok(Some(frame)) = read_frame(&mut r) {
         let Classified::Known(msg) = classify::<HostMsg>(&frame, HOST_TYPES) else {
             // A newer host's message this build doesn't know: ignore it.

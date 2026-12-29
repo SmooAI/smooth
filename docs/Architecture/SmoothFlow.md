@@ -150,7 +150,7 @@ Big Smooth.app / th up ──► smooth-daemon ──► smooth_flow::Engine ─
   row's `host` column records where it runs, and a row is always driven by
   the host it was launched on: live tmux sessions finish on tmux after the
   env flips, and a resume relaunches on the row's host. A daemon without the
-  `pty-host` feature (or on Windows, th-2b32a6) has no pty host: it says so
+  `pty-host` feature has no pty host: it says so
   at boot, launches on tmux, and leaves `pty` rows alone (one warning each).
 - **Ownership is unchanged.** `PtyHost` reports the tmux host's socket name
   as its `default_socket`, and writes it as each host record's `owner`, so

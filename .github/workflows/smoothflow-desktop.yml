@@ -101,12 +101,12 @@ jobs:
               run: |
                   cargo build --locked -p smooai-smooth-daemon --bin smooth-daemon
                   echo "SMOOTHFLOW_E2E_DAEMON=$GITHUB_WORKSPACE/target/debug/smooth-daemon" >>"$GITHUB_ENV"
-            # Windows has no native tmux (the engine runs inside WSL2 until
-            # th-2fbc9c), so tests/e2e.rs is `#![cfg(unix)]` and the e2e is
-            # skipped there; the unit tests still run.
+            # tests/e2e.rs drives a daemon on tmux with shell scripts, so it is
+            # `#![cfg(unix)]`; the unit tests still run on Windows. The daemon's
+            # own Windows terminals are tested in pr-checks.yml (th-2b32a6).
             - name: Note the e2e skip (Windows)
               if: runner.os == 'Windows'
-              run: echo "::notice::SmoothFlow Desktop e2e skipped on Windows — no native tmux (the flow engine runs in WSL2; th-2fbc9c)"
+              run: echo "::notice::SmoothFlow Desktop e2e skipped on Windows (it needs tmux and a Unix shell)"
             # Unit tests + the e2e. SMOOTH_E2E_STRICT turns a missing
             # prerequisite (tmux) into a failure instead of a silent skip.
             - name: Test

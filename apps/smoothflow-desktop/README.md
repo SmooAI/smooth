@@ -142,7 +142,7 @@ It's its own Cargo workspace, so GPUI never enters the main `th` build. The
 first build also builds libghostty-vt (below), which takes a few minutes. On
 Linux it needs the X11/Wayland/Vulkan/fontconfig/D-Bus/PipeWire development
 packages; `.github/workflows/smoothflow-desktop.yml` lists them. On Windows the
-flow engine runs inside WSL2 until the native PTY host lands (th-2fbc9c).
+flow engine runs natively, or in WSL2 for agents that live there.
 
 ## libghostty-vt
 

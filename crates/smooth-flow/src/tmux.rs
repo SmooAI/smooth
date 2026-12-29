@@ -275,8 +275,8 @@ pub fn launch_with(socket: &str, session: &str, cwd: &Path, argv: &[String], env
 /// # Errors
 /// A human message naming the program and where it was looked for.
 pub fn check_program(argv0: &str, env: &[(String, String)]) -> Result<()> {
-    if argv0.contains('/') {
-        if smooth_tmux::bin::is_executable(Path::new(argv0)) {
+    if crate::programs::is_path(argv0) {
+        if crate::programs::at(Path::new(argv0)).is_some() {
             return Ok(());
         }
         return Err(anyhow!("`{argv0}` does not exist or is not executable"));
@@ -284,9 +284,9 @@ pub fn check_program(argv0: &str, env: &[(String, String)]) -> Result<()> {
     let path = env
         .iter()
         .rev()
-        .find(|(k, _)| k == "PATH")
+        .find(|(k, _)| k == "PATH" || (cfg!(windows) && k.eq_ignore_ascii_case("PATH")))
         .map_or_else(|| std::env::var_os("PATH").unwrap_or_default(), |(_, v)| v.into());
-    if std::env::split_paths(&path).any(|d| smooth_tmux::bin::is_executable(&d.join(argv0))) {
+    if crate::programs::on_path(argv0, &path).is_some() {
         return Ok(());
     }
     Err(anyhow!(

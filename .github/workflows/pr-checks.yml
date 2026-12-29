@@ -225,7 +225,9 @@ jobs:
             # lives behind the off-by-default `pty-host` feature (it links the
             # Zig-built libghostty-vt above), so the plain Test step never
             # compiles it. Both legs: Linux runs the real-process protocol
-            # tests; Windows proves the stub and the shared protocol build.
+            # tests; Windows runs its own (th-2b32a6: a named pipe, ConPTY and
+            # job objects, tests/session_host_windows.rs) and the daemon's
+            # `flow_host`.
             #
             # th-dc9822: PtyHost and the engine on it (smooth-flow's
             # tests/pty_host.rs), and the flow e2e suite's pty half: every

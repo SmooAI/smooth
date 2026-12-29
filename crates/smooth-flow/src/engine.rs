@@ -646,12 +646,6 @@ fn refuse_remote_diff(s: &Session) -> Result<()> {
     }
 }
 
-/// The login shell argv for `kind = shell`.
-fn shell_argv() -> Vec<String> {
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-    vec![shell, "-l".into()]
-}
-
 /// Build the argv for a fresh session: the login shell, or the manifest's
 /// resolved binary + rendered `launch.argv` (th-0f6126; the per-kind launch
 /// table of th-5c5457 is now the built-in manifests).
@@ -660,7 +654,7 @@ fn shell_argv() -> Vec<String> {
 /// When `kind` has no manifest.
 pub fn default_argv(registry: &Registry, kind: &SessionKind, vars: &Vars<'_>) -> Result<Vec<String>> {
     if !kind.is_agent() {
-        return Ok(shell_argv());
+        return Ok(crate::programs::shell());
     }
     let m = manifest_for(registry, kind)?;
     let mut v = vec![m.resolve_binary()];
@@ -2241,7 +2235,7 @@ impl Engine {
             tracing::info!(session = %s.id, dir = %worktree.display(), "flow: new shell claimed a pre-warmed spare");
             self.require(&s.id)?
         } else {
-            let argv = req.argv.clone().filter(|a| !a.is_empty()).unwrap_or_else(shell_argv);
+            let argv = req.argv.clone().filter(|a| !a.is_empty()).unwrap_or_else(crate::programs::shell);
             let s = self.with_store(|st| st.create(row(argv.clone())))?;
             self.launch(&s, &argv, &[])?
         };
@@ -2379,7 +2373,7 @@ impl Engine {
     /// already reserved `dir`).
     fn warm_now(&self, dir: &Path, socket: &str) {
         let id = crate::store::new_session_id();
-        let argv = shell_argv();
+        let argv = crate::programs::shell();
         let Some(host) = self.spare_host() else {
             self.rt().spares.abandon(dir);
             return;

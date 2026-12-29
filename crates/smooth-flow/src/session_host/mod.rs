@@ -11,15 +11,11 @@
 //! - [`server`]: the host process itself ([`server::run`]).
 //! - [`client`]: spawn a host and drive it ([`client::HostClient`]).
 //! - [`adopt`]: re-attach to the hosts a previous daemon left running.
-//!
-//! Unix only for now: on Windows `server::run` reports `ready:false` and
-//! the client and adoption are not built (th-2b32a6, the named pipe).
+//! - [`sys`]: what differs between Unix and Windows.
 
+pub mod adopt;
+pub mod client;
 pub mod protocol;
 pub mod record;
 pub mod server;
-
-#[cfg(unix)]
-pub mod adopt;
-#[cfg(unix)]
-pub mod client;
+pub mod sys;
