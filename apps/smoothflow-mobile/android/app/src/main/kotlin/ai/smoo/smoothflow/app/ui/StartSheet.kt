@@ -161,7 +161,7 @@ fun StartSheet(graph: FlowGraph, root: String?, onStarted: (HomeRoute) -> Unit, 
         }
         LaunchedEffect(isBusy) { if (isBusy) focusManager.clearFocus() }
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            QuietButton("Cancel", onDismiss, Modifier.widthIn(min = 88.dp), enabled = !isBusy)
+            QuietButton("Cancel", onDismiss, Modifier.widthIn(min = 88.dp).testTag("start.cancel"), enabled = !isBusy)
             Text("Start", Modifier.weight(1f).semantics { heading() }, style = Type.title, color = Flow.ink, textAlign = TextAlign.Center)
             Spacer(Modifier.width(88.dp))
         }

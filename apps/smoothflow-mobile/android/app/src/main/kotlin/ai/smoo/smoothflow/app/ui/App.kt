@@ -3,7 +3,7 @@ package ai.smoo.smoothflow.app.ui
 import ai.smoo.smoothflow.app.FlowGraph
 import ai.smoo.smoothflow.app.flow.FlowConnection
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
@@ -60,6 +60,7 @@ fun App(graph: FlowGraph) {
     var ready by remember { mutableStateOf(false) }
     val pending by graph.pendingSessionId.collectAsStateWithLifecycle()
     val pendingPair by graph.pendingPairingLink.collectAsStateWithLifecycle()
+    val approvalLink by graph.pendingApprovalLink.collectAsStateWithLifecycle()
     val state by graph.store.state.collectAsStateWithLifecycle()
     val settings by graph.settings.settings.collectAsStateWithLifecycle()
 
@@ -83,6 +84,14 @@ fun App(graph: FlowGraph) {
             showPair = true
         }
     }
+    LaunchedEffect(approvalLink) {
+        if (approvalLink != null) {
+            showConnect = false
+            showSetup = false
+            showPair = false
+            graph.pendingPairingLink.value = null
+        }
+    }
     val isOffline = state.connection is FlowConnection.Offline
     LaunchedEffect(ready, isOffline, settings.useMock, settings.tailnetMac, showSetup) {
         // Without a Mac there is nothing else to do here.
@@ -91,6 +100,9 @@ fun App(graph: FlowGraph) {
     // Projects and agents are fresh on every page, for as long as the app is in front.
     val isConnected = state.connection == FlowConnection.Connected
     WhileSeen(isConnected) { if (isConnected) graph.board.follow() }
+    val approvals = graph.approvals
+    LaunchedEffect(Unit) { approvals.read() }
+    WhileSeen(isConnected, approvals.mac?.blob) { if (isConnected) approvals.follow() }
     LaunchedEffect(showConnect, showSetup) { if (!showConnect && !showSetup) graph.finder.stop() }
 
     val held = rememberSaveableStateHolder()
@@ -100,18 +112,30 @@ fun App(graph: FlowGraph) {
             SetupFlow(graph) { showSetup = false }
             return@Surface
         }
+        graph.watched?.let {
+            MacScreenView(it, graph::unwatch)
+            return@Surface
+        }
         BackHandler(pages.stack.isNotEmpty()) { pages.back() }
         val top = pages.stack.lastOrNull()
-        held.SaveableStateProvider("${pages.stack.size}:$top") {
-            when (top) {
-                null -> SessionsScreen(graph, onOpen = pages::open, onConnect = { showConnect = true })
-                is HomeRoute.Session -> SessionScreen(graph, top.id, pages::back)
-                is HomeRoute.OfFolder -> FolderScreen(graph, top.root, pages::open, pages::back)
-                is HomeRoute.OfProject -> ProjectScreen(graph, top.root, top.id, null, pages::open, pages::back)
-                is HomeRoute.OfAgent -> AgentScreen(graph, top.name, top.terminal, pages::open, pages::back)
-                is HomeRoute.OfPearl -> ProjectScreen(graph, top.root, top.id, top, pages::open, pages::back)
-                HomeRoute.Search -> SearchScreen(graph, pages::open, pages::back)
+        // Beneath the page, not over it: Home has its own buttons at the bottom.
+        Column(Modifier.fillMaxSize()) {
+            val hasLater = approvals.waiting.isNotEmpty() && approvals.shown == null
+            val below = WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
+            Box(Modifier.weight(1f).then(if (hasLater) Modifier.consumeWindowInsets(below) else Modifier)) {
+                held.SaveableStateProvider("${pages.stack.size}:$top") {
+                    when (top) {
+                        null -> SessionsScreen(graph, onOpen = pages::open, onConnect = { showConnect = true })
+                        is HomeRoute.Session -> SessionScreen(graph, top.id, pages::back)
+                        is HomeRoute.OfFolder -> FolderScreen(graph, top.root, pages::open, pages::back)
+                        is HomeRoute.OfProject -> ProjectScreen(graph, top.root, top.id, null, pages::open, pages::back)
+                        is HomeRoute.OfAgent -> AgentScreen(graph, top.name, top.terminal, pages::open, pages::back)
+                        is HomeRoute.OfPearl -> ProjectScreen(graph, top.root, top.id, top, pages::open, pages::back)
+                        HomeRoute.Search -> SearchScreen(graph, pages::open, pages::back)
+                    }
+                }
             }
+            if (hasLater) SignInLater(approvals, Modifier.windowInsetsPadding(below))
         }
         if (showConnect) ConnectSheet(graph, onSetup = { showConnect = false; showSetup = true }, onDismiss = { showConnect = false })
         if (showPair) {
@@ -120,5 +144,8 @@ fun App(graph: FlowGraph) {
                 graph.pendingPairingLink.value = null
             }
         }
+        approvalLink?.let { ConnectApprovals(graph, it) { graph.pendingApprovalLink.value = null } }
+        // Not over another sheet: it comes right after.
+        approvals.shown?.takeIf { openSheets == 0 }?.let { asked -> key(asked.id) { SignInQuestion(graph, asked) } }
     }
 }

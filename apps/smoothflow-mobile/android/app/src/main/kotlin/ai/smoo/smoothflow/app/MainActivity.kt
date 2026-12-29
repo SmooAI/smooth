@@ -1,15 +1,21 @@
 package ai.smoo.smoothflow.app
 
 import ai.smoo.smoothflow.app.flow.FlowDeepLink
+import ai.smoo.smoothflow.app.guard.GuardProblem
+import ai.smoo.smoothflow.app.guard.PhoneApproval
 import ai.smoo.smoothflow.app.ui.App
 import ai.smoo.smoothflow.app.ui.FlowTheme
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 
-/** The one activity. `smoothflow://session/<id>` opens that session, `smoothflow://pair?…` pairs with a Mac. */
+/**
+ * The one activity. `smoothflow://session/<id>` opens that session, `smoothflow://pair?…` pairs with a
+ * Mac, `smoothflow://approvals?…` lets this phone approve sign-ins there.
+ */
 class MainActivity : ComponentActivity() {
     private val graph get() = (application as SmoothFlowApplication).graph
 
@@ -33,7 +39,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        graph.disappeared()
+        // Not when Android only builds the window anew.
+        if (!isChangingConfigurations) graph.disappeared()
         super.onStop()
     }
 
@@ -41,5 +48,12 @@ class MainActivity : ComponentActivity() {
         val link = intent?.data?.toString()
         FlowDeepLink.sessionId(link)?.let { graph.pendingSessionId.value = it }
         FlowDeepLink.pairingLink(link)?.let { graph.pendingPairingLink.value = it }
+        if (link != null && PhoneApproval.Link.looksLike(link)) {
+            try {
+                graph.pendingApprovalLink.value = PhoneApproval.Link.parse(link)
+            } catch (e: GuardProblem) {
+                Toast.makeText(this, e.text, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 }

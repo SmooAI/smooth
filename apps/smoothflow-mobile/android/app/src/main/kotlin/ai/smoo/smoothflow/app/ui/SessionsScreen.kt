@@ -25,7 +25,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -70,7 +72,7 @@ fun SessionsScreen(graph: FlowGraph, onOpen: (HomeRoute) -> Unit, onConnect: () 
     val working = maxOf(state.count(FlowBucket.WORKING), board?.agents?.count { it.isWorking } ?: 0)
 
     Column(Modifier.fillMaxSize().background(Flow.ground).safeDrawingPadding()) {
-        Header(state, settings, onConnect)
+        Header(state, settings, graph::watch.takeIf { graph.face.isPossible }, onConnect)
         FlowErrorBanner(state.lastError, graph.store::dismissError)
         Chips(state, needYou, graph.store::setFilter)
         LazyColumn(
@@ -172,10 +174,13 @@ private fun Dock(canStart: Boolean, onStart: () -> Unit, onSearch: () -> Unit) {
 private fun projectLabel(session: FlowSession) = if (session.kind == "shell") "shell" else FlowClientRules.projectName(session)
 
 @Composable
-private fun Header(state: FlowStoreState, settings: FlowSettings, onConnect: () -> Unit) {
+private fun Header(state: FlowStoreState, settings: FlowSettings, onScreen: (() -> Unit)?, onConnect: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("SmoothFlow", Modifier.semantics { heading() }, style = Type.pageTitle, color = Flow.ink)
         Spacer(Modifier.weight(1f))
+        if (onScreen != null && state.connection == FlowConnection.Connected) {
+            IconButton(onScreen, Modifier.size(Flow.touch).testTag("home.screen")) { Icon(Icons.Outlined.DesktopWindows, "See your Mac's screen", Modifier.size(20.dp), tint = Flow.muted) }
+        }
         Row(
             Modifier.heightIn(min = Flow.touch).clip(CircleShape).clickable(role = Role.Button, onClick = onConnect).padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),

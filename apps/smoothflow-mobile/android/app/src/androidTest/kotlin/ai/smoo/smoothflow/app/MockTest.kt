@@ -53,6 +53,10 @@ abstract class MockTest {
         // An emulator's system UI stops responding now and then; its dialog would take the focus.
         shell("settings put global hide_error_dialogs 1")
         shell("pm grant ${BuildConfig.APPLICATION_ID} android.permission.POST_NOTIFICATIONS")
+        // And its lesson about leaving a full screen, once for every phone.
+        shell("settings put secure immersive_mode_confirmations confirmed")
+        // Every picture of a test in the dark: `-e dark true`.
+        shell("cmd uimode night ${if (argument("dark") != null) "yes" else "no"}")
         // The mock remembers what happened: back to its seed, the order of tests is no contract.
         MockObserver(mockUrl).use { mac ->
             assertTrue("the mock at $mockUrl never accepted a connection: ${mac.lastError}", mac.isOpen)

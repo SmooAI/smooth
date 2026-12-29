@@ -58,6 +58,9 @@ android {
     // into the gitignored ../.ghostty-vt. Without it the terminal shows plain-text snapshots, so a
     // plain `./gradlew` still builds.
     sourceSets["main"].jniLibs.srcDir(rootProject.file(".ghostty-vt/jniLibs"))
+
+    // A picture from the Guard's own encoder, for the decoder's test.
+    sourceSets["androidTest"].assets.srcDir(rootProject.file("../mock/board"))
 }
 
 // The terminal font: the same files the iPhone app has (ios/App/Fonts, OFL), copied in at build time.

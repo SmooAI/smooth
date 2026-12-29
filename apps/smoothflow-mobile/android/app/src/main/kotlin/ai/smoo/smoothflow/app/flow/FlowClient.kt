@@ -359,6 +359,14 @@ class FlowClient(
         }
     }
 
+    /** Where the Mac's screen answers: the same Mac, with a ticket that is good once. */
+    fun screenAddress(ticket: String): String {
+        val now = settings.value
+        val base = tailnet?.socket ?: now.mockUrl.takeIf { now.useMock }
+        val address = base?.let { MacSocket.phoneUrl(it, now.deviceId) } ?: throw NotConnected()
+        return "$address&screen=${java.net.URLEncoder.encode(ticket, "UTF-8")}"
+    }
+
     // Asking the Mac (`flow.board`)
 
     private val boardAsks = HashMap<Int, CompletableDeferred<JsonElement>>()

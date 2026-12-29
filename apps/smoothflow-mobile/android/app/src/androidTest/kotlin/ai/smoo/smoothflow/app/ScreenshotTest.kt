@@ -96,8 +96,10 @@ class ScreenshotTest : MockTest() {
         node("start.change").performScrollTo()
         tap("start.change")
         waitForTag("start.who.build")
+        back() // The keyboard only.
+        node("start.who.build").performScrollTo()
         shot("start-who")
-        back()
+        tap("start.cancel")
         gone("start.go")
         scrollToTag("sessions.row.fs-d3e842aa.needs_you")
         tap("sessions.row.fs-d3e842aa.needs_you")

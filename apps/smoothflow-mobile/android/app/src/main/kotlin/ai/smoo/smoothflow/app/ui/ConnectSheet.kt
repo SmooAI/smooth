@@ -78,6 +78,7 @@ fun ConnectSheet(graph: FlowGraph, onSetup: (() -> Unit)? = null, onDismiss: () 
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 YourMac(graph, onPair = { pairing = true })
+                if (graph.approvals.isPossible) ApprovalsCard(graph)
                 NotificationsSection(graph, onSetup?.let { setup -> { onDismiss(); setup() } })
                 Developer(useMock, { useMock = it }, mockUrl, { mockUrl = it })
             }

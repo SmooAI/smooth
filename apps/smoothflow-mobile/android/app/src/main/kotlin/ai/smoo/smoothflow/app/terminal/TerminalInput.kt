@@ -33,7 +33,7 @@ interface TerminalInputSink {
 
 /**
  * The terminal's keyboard endpoint (th-ce191b), on the canvas itself: while the canvas holds
- * Compose focus it owns a platform text-input session whose [TerminalInputConnection] the soft
+ * Compose focus it owns a platform text-input session whose [RawInputConnection] the soft
  * keyboard talks to, and Compose delivers hardware keys to it via [KeyInputModifierNode]. One
  * focus target, so a key can never land on a sibling view that isn't listening — the Android
  * counterpart of iOS's `UIKeyInput` surface.
@@ -67,7 +67,7 @@ private class TerminalInputNode(var sink: TerminalInputSink) : Modifier.Node(), 
             session = coroutineScope.launch {
                 establishTextInputSession {
                     showKeyboard(view)
-                    startInputMethod(PlatformTextInputMethodRequest { outAttrs -> TerminalInputConnection(view, sink, outAttrs) })
+                    startInputMethod(PlatformTextInputMethodRequest { outAttrs -> RawInputConnection(view, outAttrs, { sink.text(it) }) { sink.keyBytes(TerminalKeyEncoder.encode(TerminalKeyEncoder.Special.BACKSPACE)) } })
                 }
             }
         } else {
@@ -116,7 +116,7 @@ internal fun dispatchKey(keyCode: Int, event: KeyEvent, sink: TerminalInputSink)
  * with nothing pending arrives as [deleteSurroundingText] → DEL. Key events the IME sends
  * (Enter, arrows…) are dispatched to the focused Compose node → [dispatchKey].
  */
-internal class TerminalInputConnection(view: View, private val sink: TerminalInputSink, outAttrs: EditorInfo) : BaseInputConnection(view, true) {
+internal class RawInputConnection(view: View, outAttrs: EditorInfo, private val onText: (String) -> Unit, private val onBackspace: () -> Unit) : BaseInputConnection(view, true) {
     init {
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE
@@ -139,7 +139,7 @@ internal class TerminalInputConnection(view: View, private val sink: TerminalInp
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
         val pending = editable
         if (pending != null && pending.isNotEmpty()) return super.deleteSurroundingText(beforeLength, afterLength)
-        repeat(beforeLength.coerceAtMost(MAX_REPEAT)) { sink.keyBytes(TerminalKeyEncoder.encode(TerminalKeyEncoder.Special.BACKSPACE)) }
+        repeat(beforeLength.coerceAtMost(MAX_REPEAT)) { onBackspace() }
         return true
     }
 
@@ -148,7 +148,7 @@ internal class TerminalInputConnection(view: View, private val sink: TerminalInp
         if (e.isEmpty()) return
         val text = e.toString()
         e.clear()
-        sink.text(text)
+        onText(text)
     }
 
     private companion object {

@@ -304,10 +304,18 @@ fun TopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier, 
     }
 }
 
+/** How many sheets are open: a question from the Mac waits until there is none. */
+internal var openSheets by mutableIntStateOf(0)
+    private set
+
 /** A sheet from below that opens all the way. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FlowSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun FlowSheet(onDismiss: () -> Unit, /** A question from the Mac waits for it to close. */ counts: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    if (counts) DisposableEffect(Unit) {
+        openSheets++
+        onDispose { openSheets-- }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         // Below the clock, so its handle can be seen.

@@ -7,6 +7,13 @@ import ai.smoo.smoothflow.app.flow.FlowStore
 import ai.smoo.smoothflow.app.flow.MacFinder
 import ai.smoo.smoothflow.app.flow.NearbyAnnouncements
 import ai.smoo.smoothflow.app.flow.PairingLink
+import ai.smoo.smoothflow.app.flow.str
+import ai.smoo.smoothflow.app.guard.Approvals
+import ai.smoo.smoothflow.app.guard.ChipKey
+import ai.smoo.smoothflow.app.guard.FaceKey
+import ai.smoo.smoothflow.app.guard.GuardProblem
+import ai.smoo.smoothflow.app.guard.PhoneApproval
+import ai.smoo.smoothflow.app.screen.MacScreen
 import ai.smoo.smoothflow.app.store.FlowSettings
 import ai.smoo.smoothflow.app.store.FlowSettingsRepository
 import ai.smoo.smoothflow.app.store.PairingRepository
@@ -14,6 +21,9 @@ import ai.smoo.smoothflow.app.store.SecureStore
 import ai.smoo.smoothflow.app.ui.ShownFile
 import android.app.Application
 import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +31,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 
 /** Everything the app is made of, built once per process. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -38,6 +49,33 @@ class FlowGraph(app: Application) {
     val client = FlowClient(store, settings, pairings, scope, Build.MODEL.orEmpty(), onReset = { board.reset() })
     /** What the person set going, such as sending a message, isn't stopped by leaving the page. */
     val doing = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** The key that needs the person's finger or face; the tests put a pretended one here. */
+    var face: FaceKey = ChipKey(app)
+    private val screens = secure.text("screens")
+
+    /** Sign-ins on the Mac that this phone may approve. */
+    val approvals = Approvals({ face }, secure.text("approvals")) { client.askBoard("vault", it) }
+
+    /** The Mac's screen, while it is looked at. */
+    var watched by mutableStateOf<MacScreen?>(null)
+        private set
+
+    fun watch() {
+        watched?.close()
+        watched = screen().also(MacScreen::open)
+    }
+
+    fun unwatch() {
+        watched?.close()
+        watched = null
+    }
+
+    /** For one time looking at it. */
+    internal fun screen() = MacScreen(doing, settings.value.deviceId, settings.value.tailnetMac?.device ?: "mock", Build.MODEL.orEmpty(), face, screens) {
+        val answer = client.reached { client.askBoard("screen", JsonObject(emptyMap())) }
+        client.screenAddress((answer as? JsonObject)?.str("ticket") ?: throw GuardProblem("Update SmoothFlow here and on the Mac."))
+    }
+
     private val attached = File(app.cacheDir, "attached")
     val board: BoardStore = BoardStore({ ask -> PhoneFiles(doing, attached, ask = ask) }, client::askBoard)
     val finder = MacFinder(
@@ -50,6 +88,9 @@ class FlowGraph(app: Application) {
 
     /** Links that opened the app, waiting for their screen. */
     val pendingPairingLink = MutableStateFlow<PairingLink?>(null)
+
+    /** The code from the vault's window on the Mac (`smoothflow://approvals?…`). */
+    val pendingApprovalLink = MutableStateFlow<PhoneApproval.Link?>(null)
     val pendingSessionId = MutableStateFlow<String?>(null)
 
     @Volatile private var onScreen = false
@@ -66,6 +107,7 @@ class FlowGraph(app: Application) {
     }
 
     fun appeared() {
+        watched?.back()
         onScreen = true
         notifications.refresh()
         notifications.clear()
@@ -73,6 +115,7 @@ class FlowGraph(app: Application) {
     }
 
     fun disappeared() {
+        watched?.left()
         onScreen = false
     }
 }

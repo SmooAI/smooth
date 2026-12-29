@@ -2,6 +2,8 @@ package ai.smoo.smoothflow.app.ui
 
 import ai.smoo.smoothflow.app.FlowGraph
 import ai.smoo.smoothflow.app.flow.PairingLink
+import ai.smoo.smoothflow.app.guard.GuardProblem
+import ai.smoo.smoothflow.app.guard.PhoneApproval
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -48,6 +50,14 @@ fun PairPage(graph: FlowGraph, incoming: PairingLink? = null) {
     var sent by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun pair(text: String) {
+        if (PhoneApproval.Link.looksLike(text)) {
+            try {
+                graph.pendingApprovalLink.value = PhoneApproval.Link.parse(text)
+            } catch (e: GuardProblem) {
+                client.say(e.text)
+            }
+            return
+        }
         val link = runCatching { PairingLink.parse(text) }.getOrNull() ?: return client.say("That isn't a SmoothFlow pairing link.")
         if (sent == link.url && state.isPairing) return
         sent = link.url
@@ -98,7 +108,7 @@ fun PairPage(graph: FlowGraph, incoming: PairingLink? = null) {
                     style = Type.monoBody, singleLine = true, keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                 )
                 Spacer(Modifier.height(12.dp))
-                SecondaryButton("Pair", { pair(pasted) }, Modifier.fillMaxWidth().testTag("pair.submit"), enabled = PairingLink.looksLike(pasted) && !state.isPairing)
+                SecondaryButton("Pair", { pair(pasted) }, Modifier.fillMaxWidth().testTag("pair.submit"), enabled = (PairingLink.looksLike(pasted) || PhoneApproval.Link.looksLike(pasted)) && !state.isPairing)
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
