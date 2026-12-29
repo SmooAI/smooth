@@ -1,5 +1,11 @@
 # @smooai/smooth
 
+## 0.114.1
+
+### Patch Changes
+
+- d6a263b: SmoothFlow for Mac lets a phone you allowed control the Mac, not only see it: pointer, clicks, dragging, scrolling and typing. All displays show at once.
+
 ## 0.114.0
 
 ### Minor Changes
