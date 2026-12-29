@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 /// SmoothFlow — the phone companion for SmoothFlow on your Mac.
 @main
@@ -147,6 +148,7 @@ struct RootView: View {
         .task(id: Following(isOpen: scenePhase == .active && client.store.connection == .connected, key: client.approvals.mac?.blob)) {
             if scenePhase == .active, client.store.connection == .connected { await client.approvals.follow() }
         }
+        .task(id: Reachable(isConnected: client.store.connection == .connected, at: env.pushToken)) { await client.registerForPush() }
         .fullScreenCover(isPresented: $showSetup) {
             SetupView(
                 client: client,
@@ -172,11 +174,18 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await notifications.refresh() }
+                // Whoever looks now sees what they were about.
+                UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             }
         }
         // Nobody is looking at the list any more.
         .onChange(of: showConnect || showSetup) { _, looking in if !looking { finder.stop() } }
         .onChange(of: env.pendingSessionId) { _, _ in consumePendingSession() }
+        .onChange(of: env.pendingMac, initial: true) { _, waits in
+            guard waits else { return }
+            path = []
+            (showConnect, showSetup, showBigSmooth) = (false, false, false)
+        }
         .onChange(of: env.pendingPairingLink) { _, _ in consumePendingPairing() }
         .onChange(of: env.pendingApprovalLink) { _, _ in consumePendingApprovals() }
         .onChange(of: client.store.connection, initial: true) { _, state in
@@ -184,6 +193,11 @@ struct RootView: View {
                 showConnect = true
             }
         }
+    }
+
+    private struct Reachable: Equatable {
+        var isConnected: Bool
+        var at: String?
     }
 
     private struct Following: Equatable {

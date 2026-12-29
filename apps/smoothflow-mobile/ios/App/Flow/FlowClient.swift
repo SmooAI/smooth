@@ -31,6 +31,20 @@ final class FlowClient {
         guard let self else { throw CancellationError() }
         return try await askBoard("agents", .object([:]))
     }
+    /// Tells the Mac where Apple reaches this phone, so that it can say "Approval needed" while
+    /// SmoothFlow is closed. Each connection says it again: the Mac may have changed.
+    func registerForPush() async {
+        // A build from Xcode has an address that the Mac's key can't reach.
+        #if !DEBUG
+            await register(env.pushToken)
+        #endif
+    }
+
+    func register(_ token: String?) async {
+        guard let token, store.connection == .connected else { return }
+        // A Mac that can't send any says no. There is nothing to do about it here.
+        _ = try? await askBoard("push", .object(["device": .string(env.settings.deviceId), "token": .string(token)]))
+    }
     /// The Mac's screen, for one time looking at it.
     func screen(atAgent: Bool = false) -> MacScreen {
         let s = makeScreen()

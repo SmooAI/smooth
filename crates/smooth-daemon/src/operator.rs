@@ -1409,12 +1409,14 @@ pub async fn serve_local_flavor(addr: SocketAddr) -> Result<()> {
         crate::relay_status::RelayStatusHandle::disabled()
     };
     let engine_ws = Arc::new(std::sync::OnceLock::new());
+    let flow_push_engine = flow_engine.clone();
     let pairing = Arc::new(crate::flow_e2e::PairingState::new(
         flow_engine,
         relay_identity.device.clone(),
         relay_identity.label.clone(),
         crate::flow_e2e::PairingState::required_from_env(),
     ));
+    crate::flow_push::watch(flow_push_engine, board.clone(), pairing.clone());
     let nearby = Arc::new(crate::flow_nearby::Nearby::new(pairing.clone()));
     let phone_share = Arc::new(crate::flow_phone_share::PhoneShare::new(pairing.clone()));
 

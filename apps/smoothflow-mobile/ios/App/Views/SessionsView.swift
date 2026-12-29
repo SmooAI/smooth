@@ -136,6 +136,13 @@ struct SessionsView: View {
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: $watched) { MacScreenView(screen: $0) }
         .sheet(isPresented: $starts) { StartSheet(client: client, onStarted: onStarted) }
+        // From a notification. Only a connected phone knows which Mac's screen that is.
+        .onChange(of: env.pendingMac && store.connection == .connected, initial: true) { _, goes in
+            guard goes else { return }
+            env.pendingMac = false
+            starts = false
+            if watched == nil { watched = client.screen(atAgent: true) }
+        }
         .task(id: store.connection) {
             guard store.connection == .connected else { return }
             await client.board.follow()

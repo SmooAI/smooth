@@ -82,7 +82,7 @@ The phone also shows what agents do here and lets you answer, stop them or take 
 
 - `Guard/Screen/AgentWindow.swift` finds the front window of the app an agent uses. The phone sees that window by itself, also when others cover it, and only to look at: a click there would land on whatever lies on top.
 - Take over from the phone brings the window to the front. The phone then shows the display it is on, where it can click and type.
-- `app.sock` has one new method, `now`: which agent uses which app, which one asks, and whether you have taken over. Names, nothing to answer with. The phone's Home gets it from the daemon as `flow.board` with `ask: "agents"`.
+- `app.sock` has one new method, `now`: which agent uses which app, which one asks, and whether you have taken over. Names, nothing to answer with. It also says that a sign-in waits for the phone and how long nobody has touched the Mac, for [[SmoothFlow-iOS#Notifications]]. The phone's Home gets it from the daemon as `flow.board` with `ask: "agents"`.
 
 What the two say to each other is in [[../Decisions/ADR-022-mac-screen-on-the-phone]].
 

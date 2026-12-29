@@ -52,6 +52,8 @@ pub struct BoardState {
     guard: Arc<Path>,
     /// Where files from a phone go.
     files: Arc<Path>,
+    /// The key and the phones for notifications.
+    push: Arc<Path>,
     overview: Arc<Mutex<Option<(Instant, Value)>>>,
     folders: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
 }
@@ -71,6 +73,7 @@ impl BoardState {
             db: smooth_pearls::default_db_path().into(),
             guard: dirs_next::home_dir().unwrap_or_default().join(".smooth/computer/app.sock").into(),
             files: crate::flow_files::folder().into(),
+            push: crate::flow_push::folder().into(),
             overview: Arc::default(),
             folders: Arc::default(),
         }
@@ -87,6 +90,22 @@ impl BoardState {
         let v = self.run(None, &["all"]).await?;
         *kept = Some((Instant::now(), v.clone()));
         Ok(v)
+    }
+
+    /// The board as a client gets it, for the daemon itself. `None` when it can't be read.
+    pub(crate) async fn now(&self) -> Option<Value> {
+        self.overview().await.ok()
+    }
+
+    pub(crate) fn push_folder(&self) -> &Path {
+        &self.push
+    }
+
+    /// All that SmoothFlow Guard says about what goes on; null when it isn't there.
+    pub(crate) async fn guard_now(&self) -> Value {
+        ask_guard(&self.guard, &json!({"method": "now", "agent": "phone", "params": {}}))
+            .await
+            .map_or(Value::Null, |v| v["result"].clone())
     }
 
     /// Only repos the overview lists: a path from the page is not run in as is.
@@ -234,6 +253,10 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
                 .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
                 .map(Json)
                 .map_err(|why| failure(StatusCode::BAD_REQUEST, &why)),
+            // Where Apple reaches this phone, for "Approval needed" on its lock screen.
+            "push" => crate::flow_push::register(&st.push, with)
+                .map(Json)
+                .map_err(|why| failure(StatusCode::BAD_REQUEST, &why)),
             // The screen itself has its own socket: `flow_screen`.
             "screen" => Ok(Json(json!({"ticket": crate::flow_screen::issue_ticket()}))),
             _ => Err(failure(StatusCode::NOT_FOUND, "This Mac can't do that yet. Update Smooth on it.")),
@@ -293,6 +316,12 @@ async fn ask_guard(guard: &Path, line: &Value) -> Result<Value, Failure> {
         return Err(shut());
     };
     serde_json::from_str(&said).map_err(|_| shut())
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unused_async, reason = "the same call as on a Mac")]
+async fn ask_guard(_: &Path, _: &Value) -> Result<Value, Failure> {
+    Err(failure(StatusCode::NOT_FOUND, "Only a Mac has SmoothFlow Guard for now."))
 }
 
 #[cfg(not(unix))]
@@ -1012,5 +1041,19 @@ mod tests {
         for asked in guard.await.unwrap() {
             assert_eq!(asked, json!({"method": "now", "agent": "phone", "params": {}}));
         }
+    }
+
+    #[tokio::test]
+    async fn a_phone_says_where_notifications_reach_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = state(tmp.path().to_str().unwrap());
+        st.push = tmp.path().into();
+        let with = json!({"device": "phone", "token": "a".repeat(64)});
+        let (status, v) = answer(st.clone(), "push", with.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "no key: {v}");
+        std::fs::write(tmp.path().join("AuthKey_X.p8"), "").unwrap();
+        assert_eq!(answer(st.clone(), "push", with).await, (StatusCode::OK, json!({"on": true})));
+        st.guard = tmp.path().join("nobody").into();
+        assert_eq!(st.guard_now().await, Value::Null);
     }
 }

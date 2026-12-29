@@ -246,6 +246,29 @@ final class SmoothFlowUITests: XCTestCase {
         _ = waitFor("sessions.list")
     }
 
+    /// SmoothFlow was closed, and a tap on "Approval needed" starts it (SMOODEV-4340).
+    func testATappedNotificationGoesToTheQuestion() throws {
+        let mac = try MockObserver(url: mockURL)
+        defer { mac.close() }
+        func ask(_ ref: Int, _ with: [String: Any]) {
+            mac.send(["channel": "flow", "type": "flow.mock.screen", "ref": ref].merging(with) { $1 })
+            XCTAssertTrue(mac.wait(timeout: 10) { $0["type"] as? String == "flow.mock.screen.ok" && $0["ref"] as? Int == ref })
+        }
+        ask(4001, ["agents": ["question": ["id": UUID().uuidString, "agent": "ivy", "app": "Notes", "isSensitive": false]]])
+        app.terminate()
+        app.launchEnvironment["SMOOTHFLOW_TAPPED"] = "smoothflow://mac"
+        app.launch()
+        XCTAssertTrue(waitUntil(timeout: 20) { self.element("screen.digits").exists || self.element("screen.canvas").exists })
+        if element("screen.digits").exists { ask(4002, ["allow": true]) }
+        waitFor("screen.question.once").tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { self.element("screen.agent").exists && self.element("screen.agent").label.contains("ivy is using Notes") })
+        // Once: closing it doesn't bring it back.
+        waitFor("screen.close").tap()
+        _ = waitFor("sessions.list")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertFalse(element("screen.canvas").exists)
+    }
+
     /// From Home to the agent's window, then over to the person and back (SMOODEV-4324).
     func testAnAgentIsWatchedTakenOverHandedBackAndStopped() throws {
         let mac = try MockObserver(url: mockURL)
