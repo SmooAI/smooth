@@ -100,6 +100,7 @@ final class PhoneFilesTests: XCTestCase {
         let mac = Mac(), files = PhoneFiles { try mac.take($0, $1) }
         await files.add(photo: try XCTUnwrap(picture(CGSize(width: 64, height: 64)).heicData()), name: "IMG_1.HEIC")
         await files.add(photo: Data("x".utf8), name: "broken")
+        XCTAssertEqual(["Photo-07.59.12", "IMG_1.HEIC", "a.b.png"].map(Photo.stem), ["Photo-07.59.12", "IMG_1", "a.b"])
         await settled(files)
         XCTAssertEqual(files.items.map(\.name), ["IMG_1.jpg", "broken"])
         XCTAssertNotNil(files.items[0].picture)

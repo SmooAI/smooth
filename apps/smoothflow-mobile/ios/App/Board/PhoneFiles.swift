@@ -68,7 +68,7 @@ final class PhoneFiles {
     func add(photo data: Data, name: String) async {
         let ready = await Task.detached { Photo.forAgents(data) }.value
         guard let ready else { return fail(name, "This phone can't read that picture.") }
-        add(ready.data, name: (name as NSString).deletingPathExtension + "." + ready.type, picture: UIImage(data: ready.small))
+        add(ready.data, name: Photo.stem(name) + "." + ready.type, picture: UIImage(data: ready.small))
     }
 
     /// From the Files app, which lends the file for as long as this reads it.
@@ -171,6 +171,12 @@ enum Photo {
         if let type = known[kind], data.count <= largest, side <= longest { return Ready(data: data, type: type, small: small) }
         guard let whole = jpeg(source, longest: min(side, longest)) else { return nil }
         return Ready(data: whole, type: "jpg", small: small)
+    }
+
+    /// The name without what kind of picture it was: the seconds in "Photo-07.59.12" are no kind.
+    static func stem(_ name: String) -> String {
+        let kind = UTType(filenameExtension: (name as NSString).pathExtension)
+        return kind?.conforms(to: .image) == true ? (name as NSString).deletingPathExtension : name
     }
 
     private static func jpeg(_ source: CGImageSource, longest: Int) -> Data? {
