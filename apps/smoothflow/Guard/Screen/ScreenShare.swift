@@ -32,10 +32,11 @@ final class ScreenShare: ObservableObject, @unchecked Sendable {
     private let source: @Sendable () throws -> any ScreenSource
     /// Guards what follows; signalled by an answer.
     private let lock = NSCondition()
-    private var asked: (q: Question, key: Data, answer: Bool?, isOld: Bool)?
+    private var asked: (q: Question, key: Data, answer: Bool?, isOld: Bool, isGone: Bool)?
     private var current: (id: UUID, wire: any ScreenWire, bye: (String) -> Void)?
     private var server: ComputerServer?
-    var patience: TimeInterval = 120
+    /// Enough to leave the phone's app and get to this Mac another way.
+    var patience: TimeInterval = 300
 
     init(drawer: any VaultDrawer = KeychainDrawer(), name: String = Host.current().localizedName ?? "Mac", source: @escaping @Sendable () throws -> any ScreenSource) {
         (phones, self.name, self.source) = (ScreenPhones(drawer: drawer), PhoneApproval.shownName(name, "Mac"), source)
@@ -126,12 +127,15 @@ final class ScreenShare: ObservableObject, @unchecked Sendable {
             asked?.isOld = true
             lock.broadcast()
         }
-        // A question whose phone is gone takes a moment to go.
+        // A question whose phone left still counts, but not before one whose phone is here.
         let free = Date() + 1
-        while asked != nil, lock.wait(until: free) {}
+        while asked != nil, Date() < free {
+            if asked?.isGone == true { asked?.isOld = true; lock.broadcast() }
+            _ = lock.wait(until: min(free, Date() + 0.05))
+        }
         guard asked == nil else { throw Problem("Your Mac is already asking about a phone. Answer that first.") }
         let q = Question(name: PhoneApproval.shownName(r.name, "A phone"), digits: digits)
-        asked = (q, r.key, nil, false)
+        asked = (q, r.key, nil, false, false)
         DispatchQueue.main.async { self.question = q }
         defer {
             asked = nil
@@ -141,12 +145,15 @@ final class ScreenShare: ObservableObject, @unchecked Sendable {
         let until = Date() + patience
         while asked?.answer == nil {
             if asked?.isOld == true { throw Problem("This iPhone asked again.") }
-            if wire.isGone { throw Problem("gone") }
+            // The person may be on their way here: iOS cuts the line as soon as they leave the app.
+            // A yes is remembered, and the phone comes back with the key that was allowed.
+            if wire.isGone { asked?.isGone = true }
             guard Date() < until else { throw Problem("Nobody answered on your Mac.") }
             _ = lock.wait(until: min(until, Date() + 0.25))
         }
         guard asked?.answer == true else { throw Problem("Your Mac said no.") }
         do { try phones.add(r, now: Date()) } catch { throw Problem("Your Mac couldn't remember this phone: \(error.localizedDescription)") }
+        if wire.isGone { throw Problem("gone") }
     }
 
     @MainActor func answer(_ yes: Bool, to q: Question) {

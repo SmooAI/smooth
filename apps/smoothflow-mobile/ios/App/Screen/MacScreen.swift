@@ -22,7 +22,12 @@ final class MacScreen: Identifiable {
         /// What finds this phone's own key in the chip.
         var blob: Data
         var key: Data
+        /// The Mac was still asking when this was kept. The same key has to come back for its yes to count.
+        var isAsked: Bool?
     }
+
+    /// Somebody else answered than the Mac that was asking.
+    fileprivate struct OtherMac: Error {}
 
     private(set) var state: State = .connecting
     private(set) var displays: [ScreenTalk.Display] = []
@@ -44,6 +49,8 @@ final class MacScreen: Identifiable {
     private let backing: any PairingBacking
     @ObservationIgnored private var line: ScreenLine?
     @ObservationIgnored private var running: Task<Void, Never>?
+    /// Closed only because the person left the app.
+    @ObservationIgnored private var isAway = false
     @ObservationIgnored private var asked: ScreenTalk.Look?
     @ObservationIgnored private var askedAt: Double = 0
 
@@ -53,6 +60,7 @@ final class MacScreen: Identifiable {
 
     func open() {
         close()
+        isAway = false
         (state, displays, display, window, pointer, asked, last) = (.connecting, [], nil, nil, nil, nil, nil)
         running = Task { [weak self] in
             guard let self else { return }
@@ -77,7 +85,14 @@ final class MacScreen: Identifiable {
     }
 
     /// iOS cuts the connection soon after; better to say so than to show an old picture.
-    func left() { if running != nil { end("Closed while you were in another app.") } }
+    func left() {
+        guard running != nil else { return }
+        // The digits stay for a look back: the person may be on their way to the Mac's question.
+        if case .compare = state { close() } else { end("Closed while you were in another app.") }
+        isAway = true
+    }
+
+    func back() { if isAway { open() } }
 
     private func run() async throws {
         var all = try await read()
@@ -88,6 +103,10 @@ final class MacScreen: Identifiable {
         let channel: ScreenLink.Channel, digits: String, kept: Known
         do {
             (channel, digits, kept) = try await line.meet(phone: phone, name: UIDevice.current.name, known: known, face: face)
+        } catch is OtherMac {
+            all[mac] = nil
+            await write(all)
+            throw FaceError.said("Your Mac didn't answer as before. Connect again and compare the numbers.")
         } catch FaceError.changed {
             // The chip threw the key away: from here on this is a new phone to the Mac.
             all[mac] = nil
@@ -101,13 +120,24 @@ final class MacScreen: Identifiable {
         while let m = try await line.hear() {
             try Task.checkCancellation()
             switch m {
-            case .said(.asking): state = .compare(digits)
+            case .said(.asking):
+                // Before the digits show: with them the person may leave for the Mac.
+                var waiting = kept
+                waiting.isAsked = true
+                all[mac] = waiting
+                await write(all)
+                state = .compare(digits)
             case let .said(.displays(d)):
                 all[mac] = kept
                 await write(all)
                 began(d)
             case let .said(.pointer(id, at)): moved(id, at)
-            case let .said(.ended(why)): throw ScreenLink.Problem(why)
+            case let .said(.ended(why)):
+                if all[mac]?.isAsked == true {
+                    all[mac] = nil
+                    await write(all)
+                }
+                throw ScreenLink.Problem(why)
             case let .picture(p): decoder.take(p)
             }
         }
@@ -232,6 +262,7 @@ final class ScreenLine: @unchecked Sendable {
         let reveal = ScreenLink.Reveal(phone: phone, name: PhoneApproval.shownName(name, "iPhone"), key: own.publicKey, once: once.publicKey), commit = reveal.commit
         try await task.send(.data(JSONEncoder().encode(commit)))
         let offer = try await JSONDecoder().decode(ScreenLink.Offer.self, from: receive())
+        if let known, known.isAsked == true, known.mac != offer.mac { throw MacScreen.OtherMac() }
         try offer.check(commit, known: known?.mac)
         let secret = try await face.agree(own.blob, with: offer.once, "See \(PhoneApproval.shownName(offer.name, "your Mac"))'s screen")
         try await task.send(.data(JSONEncoder().encode(reveal)))

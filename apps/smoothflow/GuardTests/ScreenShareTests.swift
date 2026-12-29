@@ -131,6 +131,31 @@ final class ScreenShareTests: XCTestCase {
         XCTAssertEqual(other.hear(), .said(.displays(source.displays)))
     }
 
+    /// Somebody who sees the Mac through another app on the same phone has to leave SmoothFlow to answer.
+    @MainActor func testAYesCountsForAPhoneThatLeft() throws {
+        let gone = try Phone(share, face: face)
+        XCTAssertEqual(gone.hear(), .said(.asking))
+        until("the question") { share.question != nil }
+        gone.wire.hangUp()
+        RunLoop.main.run(until: Date() + 0.8)
+        XCTAssertEqual(share.question?.digits, gone.digits, "it waits for the person")
+        share.answer(true, to: share.question!)
+        until("the question goes") { share.question == nil }
+        XCTAssertFalse(source.isRunning)
+        XCTAssertNil(share.watcher)
+        XCTAssertEqual(try Phone(share, face: face).hear(), .said(.displays(source.displays)))
+    }
+
+    @MainActor func testAPhoneThatLeftIsntAskedAboutForever() throws {
+        share.patience = 0.5
+        let gone = try Phone(share, face: face)
+        XCTAssertEqual(gone.hear(), .said(.asking))
+        until("the question") { share.question != nil }
+        gone.wire.hangUp()
+        until("the question goes") { share.question == nil }
+        XCTAssertTrue(share.allowed.isEmpty)
+    }
+
     @MainActor func testTheSamePhoneAskingAgainReplacesItsQuestion() throws {
         let first = try Phone(share, face: face)
         XCTAssertEqual(first.hear(), .said(.asking))

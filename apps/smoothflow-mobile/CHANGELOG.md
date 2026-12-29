@@ -1,5 +1,11 @@
 # SmoothFlow for iPhone
 
+## 0.24.0
+
+- Your Mac's screen: you can leave the app to allow it on the Mac, for example through a VNC app. The Mac keeps asking for five minutes, and the screen connects when you come back.
+- It also connects again by itself after you were in another app.
+- Needs SmoothFlow 0.2.27 on the Mac.
+
 ## 0.23.0
 
 - See your Mac's screen: tap the display button at the top of Home. The view follows the pointer, so you can read a big screen on the phone. Pinch, drag, or double tap to see all of it.

@@ -85,7 +85,9 @@ The display button at the top of Home shows the Mac's screen (`App/Screen/`, SMO
   pointer button starts it again. Pinch to zoom, double tap for all of the screen and back.
 - With several displays it goes along to the one the pointer is on, or you pick one.
 - The Mac has to be awake and unlocked. Looking only for now: no clicks or typing yet.
-- Leaving the app ends it, because iOS would cut the connection anyway.
+- Leaving the app ends it, because iOS would cut the connection anyway. Coming back connects
+  again. The Mac's question stays for five minutes meanwhile, so you can answer it through a
+  VNC app on the same phone.
 
 `ScreenDecoder` puts each picture where it belongs on the display, which can be behind what
 you look at by then; `ScreenWindow` (shared with the Mac) decides what that is.

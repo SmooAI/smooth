@@ -23,7 +23,7 @@ struct MacScreenView: View {
                     Text(digits)
                         .font(.system(size: 44, weight: .semibold, design: .monospaced))
                         .accessibilityIdentifier("screen.digits")
-                    text("Only if it shows the same number. Next time it takes just \(ChipKey.name).")
+                    text("Only if it shows the same number. You can leave this app to do it: your Mac asks for five minutes. Next time it takes just \(ChipKey.name).")
                 }
             case let .ended(why):
                 note {
@@ -51,7 +51,12 @@ struct MacScreenView: View {
         }
         .onChange(of: screen.state) { _, s in UIApplication.shared.isIdleTimerDisabled = s == .live }
         // Not for .inactive: Face ID itself makes the app that.
-        .onChange(of: phase) { _, p in if p == .background { screen.left() } }
+        .onChange(of: phase) { _, p in switch p {
+            case .background: screen.left()
+            case .active: screen.back()
+            default: break
+            }
+        }
     }
 
     private var controls: some View {

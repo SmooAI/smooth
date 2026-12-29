@@ -103,7 +103,7 @@ struct ComputerPanelView: View {
                     Text("Let \(q.name) see this Mac's screen?")
                         .font(Theme.TextStyle.cardTitle)
                         .foregroundStyle(Color(Theme.ink))
-                    Text("Only if your phone shows the same number. After this it needs just your face.")
+                    Text("Only if your phone shows the same number, or did before you left it. After this it needs just your face.")
                         .font(Theme.TextStyle.callout)
                         .foregroundStyle(Color(Theme.muted))
                         .fixedSize(horizontal: false, vertical: true)
