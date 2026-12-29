@@ -24,6 +24,8 @@ struct AgentView: View {
         case tasks = "Task"
         case docs = "Docs"
         var id: String { rawValue }
+        /// Only what was sent with `th msg`, not the whole conversation.
+        var title: String { self == .chat ? "Messages" : rawValue }
     }
 
     private var agent: Agent? { board.board?.known(agentName) }
@@ -219,7 +221,7 @@ struct AgentView: View {
                 Button {
                     withAnimation(FlowTheme.transition(reduceMotion: reduceMotion)) { tab = item }
                 } label: {
-                    Text(item.rawValue)
+                    Text(item.title)
                         .font(FlowTheme.TextStyle.label)
                         .foregroundStyle(selected ? FlowTheme.ink : FlowTheme.muted)
                         .padding(.horizontal, FlowTheme.Space.md)

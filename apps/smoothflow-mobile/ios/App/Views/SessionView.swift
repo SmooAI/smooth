@@ -313,6 +313,7 @@ struct LiveTerminalTab: View {
     @State private var ctrlLatched = false
     @State private var handle = TerminalHandle()
     @State private var written = ""
+    @State private var isKeyboardUp = false
     @AppStorage private var writes: Bool
 
     /// Agents are written to in sentences. In a shell a corrected command is a wrong one.
@@ -442,6 +443,30 @@ struct LiveTerminalTab: View {
     }
 
     private var keyBar: some View {
+        HStack(spacing: FlowTheme.Space.xs) {
+            keys
+            keyboardKey.padding(.trailing, FlowTheme.Space.lg)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in isKeyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in isKeyboardUp = false }
+    }
+
+    /// Beside the keys that scroll, so that the way to put the keyboard away is always there.
+    private var keyboardKey: some View {
+        Button { handle.toggleKeyboard() } label: {
+            Image(systemName: isKeyboardUp ? "keyboard.chevron.compact.down" : "keyboard")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(FlowTheme.ink)
+                .frame(width: FlowTheme.touchTarget, height: FlowTheme.touchTarget)
+                .background(FlowTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.sm, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.sm, style: .continuous).strokeBorder(FlowTheme.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isKeyboardUp ? "Hide keyboard" : "Show keyboard")
+        .accessibilityIdentifier("session.terminal.key.keyboard")
+    }
+
+    private var keys: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: FlowTheme.Space.xs) {
                 writesKey
@@ -474,20 +499,8 @@ struct LiveTerminalTab: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Paste")
                 .accessibilityIdentifier("session.terminal.key.paste")
-
-                Button { handle.toggleKeyboard() } label: {
-                    Image(systemName: "keyboard")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(FlowTheme.ink)
-                        .frame(width: FlowTheme.touchTarget, height: FlowTheme.touchTarget)
-                        .background(FlowTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.sm, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.sm, style: .continuous).strokeBorder(FlowTheme.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Keyboard")
-                .accessibilityIdentifier("session.terminal.key.keyboard")
             }
-            .padding(.horizontal, FlowTheme.Space.lg)
+            .padding(.leading, FlowTheme.Space.lg)
         }
     }
 }

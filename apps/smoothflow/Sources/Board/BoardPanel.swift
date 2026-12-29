@@ -52,6 +52,9 @@ struct BoardPanel: View {
 enum PanelTab: String {
     case chat = "Chat", tasks = "Tasks", task = "Task", team = "Team", docs = "Docs", changes = "Changes"
 
+    /// Only what was sent with `th msg`, not the whole conversation.
+    var title: String { self == .chat ? "Messages" : rawValue }
+
     /// The tabs to show and the one that is open. `all`: those with something in
     /// them. While that is still being read, the one picked last stays.
     static func choose(_ picked: PanelTab, of all: [PanelTab], isReading: Bool) -> (all: [PanelTab], shown: PanelTab) {
@@ -74,7 +77,7 @@ private struct Tabs<Content: View>: View {
         if all.count > 1 {
             HStack(spacing: Theme.Space.lg) {
                 ForEach(all, id: \.self) { tab in
-                    PanelTabButton(title: tab.rawValue, isSelected: tab == shown) { picked = tab }
+                    PanelTabButton(title: tab.title, isSelected: tab == shown) { picked = tab }
                         .accessibilityIdentifier("panel.tab.\(tab.rawValue)")
                         .accessibilityAddTraits(tab == shown ? .isSelected : [])
                 }

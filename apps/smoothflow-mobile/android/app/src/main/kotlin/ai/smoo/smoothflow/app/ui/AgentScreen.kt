@@ -44,7 +44,7 @@ fun AgentScreen(graph: FlowGraph, name: String, terminal: Boolean, onOpen: (Home
     val tasks = story?.tasks.orEmpty() + own?.tasks.orEmpty()
 
     val tabs = buildList {
-        add(PageTab("chat", "Chat"))
+        add(PageTab("chat", "Messages"))
         if (agent?.canBeShown == true) add(PageTab("terminal", "Terminal"))
         if (job?.card != null || own?.tasks?.isNotEmpty() == true) add(PageTab("task", "Task"))
         if (docs.isNotEmpty()) add(PageTab("docs", "Docs"))

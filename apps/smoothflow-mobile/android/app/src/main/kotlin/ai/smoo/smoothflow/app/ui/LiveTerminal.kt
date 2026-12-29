@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -107,6 +108,7 @@ private class ClientLink(private val client: FlowClient, private val sessionId: 
     override fun input(bytes: ByteArray) = client.input(sessionId, bytes)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiveTerminalTab(graph: FlowGraph, id: String, controller: TerminalController) {
     val state by graph.store.state.collectAsStateWithLifecycle()
@@ -177,24 +179,28 @@ private fun LiveTerminalTab(graph: FlowGraph, id: String, controller: TerminalCo
                 }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TerminalKey("session.terminal.writes", "Write with autocorrect", active = writes, state = if (writes) "on" else "off", onClick = {
-                writes = !writes
-                prefs.edit().putBoolean(remembered, writes).apply()
-            }) { Text("Aa", style = Type.label, color = it) }
-            if (!writes) AttachButton(files, "session.terminal.attach")
-            val latched by controller.ctrlLatched
-            TerminalAccessoryKey.entries.forEach { key ->
-                val ctrl = key == TerminalAccessoryKey.CTRL
-                TerminalKey("session.terminal.key.${key.id}", key.description, active = ctrl && latched, state = if (!ctrl) null else if (latched) "on" else "off", onClick = { controller.press(key) }) {
-                    Text(key.label, style = if (key.label.length == 1 && !key.label[0].isLetterOrDigit()) Type.body else Type.mono, color = it)
+        Row(Modifier.padding(end = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TerminalKey("session.terminal.writes", "Write with autocorrect", active = writes, state = if (writes) "on" else "off", onClick = {
+                    writes = !writes
+                    prefs.edit().putBoolean(remembered, writes).apply()
+                }) { Text("Aa", style = Type.label, color = it) }
+                if (!writes) AttachButton(files, "session.terminal.attach")
+                val latched by controller.ctrlLatched
+                TerminalAccessoryKey.entries.forEach { key ->
+                    val ctrl = key == TerminalAccessoryKey.CTRL
+                    TerminalKey("session.terminal.key.${key.id}", key.description, active = ctrl && latched, state = if (!ctrl) null else if (latched) "on" else "off", onClick = { controller.press(key) }) {
+                        Text(key.label, style = if (key.label.length == 1 && !key.label[0].isLetterOrDigit()) Type.body else Type.mono, color = it)
+                    }
                 }
+                TerminalKey("session.terminal.key.paste", "Paste", onClick = {
+                    val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clip?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controller::paste)
+                }) { Icon(Icons.Default.ContentPaste, null, Modifier.size(18.dp), tint = it) }
             }
-            TerminalKey("session.terminal.key.paste", "Paste", onClick = {
-                val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                clip?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controller::paste)
-            }) { Icon(Icons.Default.ContentPaste, null, Modifier.size(18.dp), tint = it) }
-            TerminalKey("session.terminal.key.keyboard", "Keyboard", onClick = toggleKeyboard) { Icon(Icons.Default.Keyboard, null, Modifier.size(18.dp), tint = it) }
+            // Beside the keys that scroll, so that the way to put the keyboard away is always there.
+            val isUp = WindowInsets.isImeVisible
+            TerminalKey("session.terminal.key.keyboard", if (isUp) "Hide keyboard" else "Show keyboard", onClick = toggleKeyboard) { Icon(if (isUp) Icons.Default.KeyboardHide else Icons.Default.Keyboard, null, Modifier.size(18.dp), tint = it) }
         }
         AttachedRow(files)
         if (writes) {

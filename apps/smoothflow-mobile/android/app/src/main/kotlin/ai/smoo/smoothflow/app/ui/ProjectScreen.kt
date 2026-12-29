@@ -65,7 +65,7 @@ fun ProjectScreen(graph: FlowGraph, root: String, id: String, loose: HomeRoute.O
     val taskCount = story?.tasks?.size ?: project?.card?.total ?: 0
     val fileCount = story?.changes?.sumOf { it.files.size } ?: 0
     val tabs = buildList {
-        add(PageTab("chat", "Chat"))
+        add(PageTab("chat", "Messages"))
         if (taskCount > 0) add(PageTab("tasks", "Tasks · $taskCount"))
         if (story?.docs?.isNotEmpty() == true) add(PageTab("docs", "Docs · ${story.docs.size}"))
         if (story?.changes?.isNotEmpty() == true) add(PageTab("changes", if (fileCount > 0) "Changes · $fileCount" else "Changes"))

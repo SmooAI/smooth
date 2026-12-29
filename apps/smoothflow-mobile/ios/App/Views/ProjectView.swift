@@ -253,7 +253,7 @@ struct ProjectView: View {
 
     private func tabTitle(_ item: Tab) -> String {
         switch item {
-        case .chat: return "Chat"
+        case .chat: return "Messages"
         case .tasks:
             let count = story?.tasks.count ?? project?.card.total ?? 0
             return count > 0 ? "Tasks · \(count)" : "Tasks"
