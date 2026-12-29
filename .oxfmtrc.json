@@ -24,6 +24,7 @@
         "docs/model-leaderboard.json",
         "crates/smooth-web/web/src/model-scores.json",
         "crates/smooth-api-client/openapi.json",
-        "spec/vectors/**"
+        "spec/vectors/**",
+        "apps/smoothflow-mobile/android/app/src/test/resources/*-vectors.json"
     ]
 }

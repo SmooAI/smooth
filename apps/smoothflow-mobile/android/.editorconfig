@@ -1,0 +1,23 @@
+# Shared editor + ktlint config for the Android app. ktlint reads ktlint_*
+# keys from .editorconfig. 4-space indent to match the repo's Prettier/TS style.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{kt,kts}]
+indent_style = space
+indent_size = 4
+max_line_length = 160
+ij_kotlin_allow_trailing_comma = true
+ij_kotlin_allow_trailing_comma_on_call_site = true
+ktlint_standard_filename = disabled
+ktlint_standard_no-wildcard-imports = disabled
+ktlint_function_naming_ignore_when_annotated_with = Composable, Test
+
+[*.{xml,yml,yaml,toml,json}]
+indent_style = space
+indent_size = 2

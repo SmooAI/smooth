@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only the window before the app draws; the rest is ui/Theme.kt. -->
+    <style name="Theme.SmoothFlow" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/flow_ground</item>
+    </style>
+</resources>

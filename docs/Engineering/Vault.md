@@ -38,7 +38,7 @@ From then on the question also comes up in SmoothFlow on the phone while it is o
 ## Developing
 
 - Swift: `apps/smoothflow/Guard/Vault/`, tests in `apps/smoothflow/GuardTests/VaultTests.swift` with a pretend finger and Keychain.
-- Phone: `apps/smoothflow-mobile/ios/App/Approvals/`. The protocol is `apps/smoothflow/Guard/Shared/PhoneApproval.swift`, in both apps; the mock has its own (`mock/board/vault.mjs`). The daemon only carries it (`vault` in `board_route.rs`).
+- Phone: `apps/smoothflow-mobile/ios/App/Approvals/`, and `guard/` in the [Android app](SmoothFlow-Android.md). The protocol is `apps/smoothflow/Guard/Shared/PhoneApproval.swift`, in the Mac and the iPhone app; the mock has its own (`mock/board/vault.mjs`). The daemon only carries it (`vault` in `board_route.rs`).
 - Extension: `vault.js` (key, sealed boxes, what is sealed) and `vaultLook`/`vaultFill`/`needEval` in `background.js`. `node scripts/chrome-vault-smoke.mjs` loads the real extension in headless Chrome and tries to get the password out. A new way to read a page needs a line there.
 - `scripts/chrome-vault-parcel.json` and `crates/smooth-vault/tests/fixtures/` hold made-up logins with their keys, on purpose.
 

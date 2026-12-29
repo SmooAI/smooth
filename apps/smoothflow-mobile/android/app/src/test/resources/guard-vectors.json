@@ -1,0 +1,330 @@
+{
+  "approval" : {
+    "answerKey" : "fFjxid6QjzwgjEIfWL1xu31IJh9gyUtaxYevwNRb8e0=",
+    "asked" : "{\"connected\":true,\"questions\":[{\"question\":\"eyJjaG9pY2VzIjpbeyJ1c2VybmFtZSI6InlvdUBleGFtcGxlLmNvbSIsInRpdGxlIjoiR2l0SHViIiwiaWQiOiJhIn0seyJ1c2VybmFtZSI6IiIsInRpdGxlIjoiV29yayIsImlkIjoiYiJ9XSwicGhvbmUiOiJwaG9uZS0xIiwiaGFsZiI6IkJEWklMTVRUWk5zZVVXMXhcL2NBQU52eEY0RjZaVHF2RmhPYjBjVUtOamQrU05CSEJyNThrR0U1N0pYd2EwU2NpYWdJXC9hd2kyNzQ3SklIY0JtM0R4Rlp3PSIsImlkIjoicTEiLCJhZ2VudCI6Iml2eSIsInNpdGUiOiJnaXRodWIuY29tXC9sb2dpbiIsInVudGlsIjoxOTAwMDAwMDAwLCJhcm91bmQiOiJleGFtcGxlLmNvbSIsImFuc3dlclRvIjoiQktOUkoxZWM1WjR5dVhDQVhoaktnT3owdnErTFVcLzZGSkRYQWlkNmVINUp0TmtrV1hadWg2YmdMSDl0MHlud0tMQVR5SWV2V2VLUzZFWVFjY3NsbkttRT0ifQ==\",\"signature\":\"9fGZJ80EsCg3xXMH1Y634tiZ3YKnVTzduSfLpazSABB\\/xm+yA2HUvZQr4hX6kEh1nKgOXcqWZchuU6gLQvad4Q==\"}],\"seen\":\"s1\"}",
+    "hello" : "{\"name\":\"Tür 7\",\"phone\":\"phone-1\",\"proof\":\"WTKPfrLYI9tcclqm\\/7Amyqv6oOmNIcP\\/RtxDvFSSz1c=\",\"key\":\"BA5TZXAalT8VPUaHfTjQFFXESj3sNTRg5b7HPicgMbc67q\\/oRwe+tGyh7DthVZl0qRRmUnMtyaTwdP+XCAEV0Y0=\"}",
+    "lasting" : "KHNLcr6TuU+rI3sV952NHrczTJ6YlaDvbphz/ZBdBCw=",
+    "link" : "smoothflow://approvals?v=1&k=BGg1HDfOhhBS_c2u5vLR66vHK_M4Kd5E-xw_vdXnNoYOQJiFw7jkermgofzgOva4FeqR4iD93MsWmjsPzAJFnxA&s=__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA&n=Zo%C3%AB%20%26%20Bob's%20Mac+",
+    "linkName" : "Zoë & Bob's Mac+",
+    "mac" : "BGg1HDfOhhBS/c2u5vLR66vHK/M4Kd5E+xw/vdXnNoYOQJiFw7jkermgofzgOva4FeqR4iD93MsWmjsPzAJFnxA=",
+    "names" : [
+      [
+        "  My‮ phone\n ",
+        "My phone"
+      ],
+      [
+        "\u0000",
+        "none"
+      ],
+      [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      [
+        "a\tb",
+        "ab"
+      ]
+    ],
+    "no" : "NvnRdVbfyxUPzfxRrcAHbB+3WPX/z+4jzc2GT9TPmDg=",
+    "phoneKey" : "WEaWmQOAInPAprDz9t4EgKAMpjh4T4OZ1Qc6k05kjFE=",
+    "sealed" : "{\"box\":\"3UIsmhKkK2cjAzXispsNFmSG637IgkYAhD4VK0krI+reZW82kfLyAoihND8YTf2oV9si6XBX7AhGxjKNkm0fDF0P69200CwEM\\/U51Lj3L3eNv80ztYq1KGtpIs3Ls04=\",\"from\":\"BH7QsXJZCajH99pc6TRXsA0Kkv\\/sJIIwvHwwX34FjUCbOlm\\/tlyLyRqqjbxE8UOKeEV\\/MbNaKCXH8zWPJPj6VG0=\"}",
+    "secret" : "//79/Pv6+fj39vX08/Lx8O/u7ezr6uno5+bl5OPi4eA=",
+    "wrapping" : "XHrDactFh4aefr7KaGJrkFFSTjSjSyGXxDuvU76UyBg="
+  },
+  "screen" : {
+    "commit" : "{\"v\":1,\"hash\":\"mFKdjJckrHZQyJzSWyMpD15n0UHNrVg46h+ajHQPr0c=\"}",
+    "digits" : "984 838",
+    "face" : "oHvSm9wR5utK7PdwZsMPpTHBJrLo9d9GCSaJBmUnmdg=",
+    "fromMac" : [
+      "18xLyCJpAErXCXUYvGmBPUOiKvlV",
+      "bIMWH3QbDidlxA80hK4WhcjVD2AiBA==",
+      "a6XvlgDpeEuULjgeP9Hjvg=="
+    ],
+    "fromPhone" : [
+      "yiKg9NBZ5xTHPPdINDnSRODr0KRI",
+      "r1+6AgAgdcjnMTBifkAVdq6cY8zcxA==",
+      "IMai6hYXocVq1AioTVVDng=="
+    ],
+    "name" : "Tür 7",
+    "offer" : "{\"once\":\"BKdNWSOWsgkdB2XWtuyJYS3+K9WvCPgOnAt0AbnzA6OnNBsm5jXHM4HvLLLNBJLrv0QYkPHCm0chWlLyC5h2PEI=\",\"mac\":\"BHTXfeFV\\/fgpKPuYS0KTjvbwPUdbfDs1geFngM3k8w7qC608e3jX0J6WCuBIepcqBfWuedejQWv3NrfeJRL5c+s=\",\"name\":\"Zoë's Mac\",\"signature\":\"DBmmUZlB88kmlUTlj6iUNXZNL\\/2BT8xpPviAeVPpYrQ0gKVFUI1WMe\\/NdDv+KUjFHZzg8xtQkG6+cmcRHTt3ZA==\"}",
+    "once" : "Msi3FHRIbhUeUQ3td2MaxnItJWpSOHi+5a+OyVhb1bg=",
+    "phone" : "phone-1",
+    "reveal" : "{\"name\":\"Tür 7\",\"key\":\"BGFBFaZ8idJDHJ6W4Mi5dis82fkhH8UDhz3KJ+gZysH8\\/431LWczAiFTJVi1SNsewtH99tcsTVYoubwGlRMCueU=\",\"phone\":\"phone-1\",\"salt\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"once\":\"BG1hVL21AUkn2yUxtxRBQorop70Nidpr4a80MmCGZecX\\/Too5I0E0ncgHnvKy0vu2Ogp\\/SLfBHSLh6dqZb1Nn+8=\"}",
+    "salt" : "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "transcript" : "s6G9oPkOyATzHFRBN6GZhHOLjp75btXfO1cVhtrsoMI=",
+    "words" : [
+      "Zmlyc3Q=",
+      "c2Vjb25k",
+      ""
+    ]
+  },
+  "talk" : {
+    "heard" : {
+      "asking" : "AHsiYXNraW5nIjp7fX0=",
+      "displays" : "AHsiZGlzcGxheXMiOnsiXzAiOlt7Im5hbWUiOiJBbGwgZGlzcGxheXMiLCJzaXplIjpbNDQ4MCwxNDQwXSwic2NhbGUiOjIsInRha2VzSW5wdXQiOnRydWUsIm9yaWdpbiI6WzAsMF0sImlkIjowfSx7Im5hbWUiOiJPbmUiLCJzaXplIjpbMjU2MCwxNDQwXSwic2NhbGUiOjIsInRha2VzSW5wdXQiOnRydWUsIm9yaWdpbiI6WzAsMF0sImlkIjo1fSx7Im5hbWUiOiJUd28iLCJzaXplIjpbMTkyMCwxMDgwXSwic2NhbGUiOjEsInRha2VzSW5wdXQiOnRydWUsIm9yaWdpbiI6WzI1NjAsMF0sImlkIjo2fV19fQ==",
+      "ended" : "AHsiZW5kZWQiOnsiXzAiOiJZb3VyIE1hYyBzYWlkIG5vLiJ9fQ==",
+      "old" : "AHsiZGlzcGxheXMiOnsiXzAiOlt7Im5hbWUiOiJPbGQiLCJzaXplIjpbMTAsMjBdLCJzY2FsZSI6MSwiaWQiOjF9XX19",
+      "pointer" : "AHsicG9pbnRlciI6eyJhdCI6WzEuMjUsOV0sImRpc3BsYXkiOjV9fQ=="
+    },
+    "kept" : [
+      {
+        "display" : 0,
+        "from" : [
+          5000,
+          1300
+        ],
+        "to" : [
+          4479,
+          1079
+        ]
+      },
+      {
+        "display" : 0,
+        "from" : [
+          -4,
+          2000
+        ],
+        "to" : [
+          0,
+          1439
+        ]
+      },
+      {
+        "display" : 0,
+        "from" : [
+          2600,
+          1090
+        ],
+        "to" : [
+          2600,
+          1079
+        ]
+      },
+      {
+        "display" : 6,
+        "from" : [
+          9999,
+          9999
+        ],
+        "to" : [
+          1919,
+          1079
+        ]
+      },
+      {
+        "display" : 5,
+        "from" : [
+          5,
+          6
+        ],
+        "to" : [
+          5,
+          6
+        ]
+      },
+      {
+        "display" : 77,
+        "from" : [
+          5,
+          6
+        ],
+        "to" : [
+          5,
+          6
+        ]
+      }
+    ],
+    "picture" : "AQAAAAkAAAAFP8AAAEAQAABB8AAAQiAAAAIAAAACAQIAAAABAwkIBw==",
+    "said" : {
+      "button" : "{\"button\":{\"_0\":\"right\",\"isDown\":true}}",
+      "drew" : "{\"drew\":{\"_0\":4000000000}}",
+      "key" : "{\"key\":{\"_0\":\"cmd+shift+s\"}}",
+      "look" : "{\"look\":{\"_0\":{\"height\":852,\"width\":640,\"display\":7,\"rect\":[[1.5,2],[300,400.25]]}}}",
+      "point" : "{\"point\":{\"at\":[10.5,20],\"display\":0}}",
+      "scroll" : "{\"scroll\":{\"_0\":[-3,12]}}",
+      "type" : "{\"type\":{\"_0\":\"a\\\"\\/ü\\n\"}}",
+      "whole" : "{\"whole\":{}}"
+    }
+  },
+  "window" : [
+    {
+      "center" : [
+        2240,
+        720
+      ],
+      "do" : "start",
+      "look" : [
+        1947.5,
+        195,
+        585,
+        1050
+      ],
+      "size" : [
+        1755,
+        3150
+      ],
+      "with" : [
+
+      ],
+      "zoom" : 1
+    },
+    {
+      "center" : [
+        2183,
+        870
+      ],
+      "do" : "pinch",
+      "look" : [
+        2066,
+        660,
+        234,
+        420
+      ],
+      "size" : [
+        1755,
+        3150
+      ],
+      "with" : [
+        2.5,
+        100,
+        600
+      ],
+      "zoom" : 2.5
+    },
+    {
+      "center" : [
+        2316.4000000000001,
+        853.60000000000002
+      ],
+      "do" : "drag",
+      "look" : [
+        2199.4000000000001,
+        643.60000000000002,
+        234,
+        420
+      ],
+      "size" : [
+        1755,
+        3150
+      ],
+      "with" : [
+        -333.5,
+        41
+      ],
+      "zoom" : 2.5
+    },
+    {
+      "center" : [
+        2945.4000000000001,
+        298
+      ],
+      "do" : "follow",
+      "look" : [
+        2828.4000000000001,
+        88,
+        234,
+        420
+      ],
+      "size" : [
+        1755,
+        3150
+      ],
+      "with" : [
+        3000,
+        200
+      ],
+      "zoom" : 2.5
+    },
+    {
+      "center" : [
+        2429.6164848080898,
+        479.63178541586223
+      ],
+      "do" : "glide",
+      "look" : [
+        2312.6164848080898,
+        269.63178541586223,
+        234,
+        420
+      ],
+      "size" : [
+        1755,
+        3150
+      ],
+      "with" : [
+        100,
+        1430,
+        0.016666666666666666
+      ],
+      "zoom" : 2.5
+    },
+    {
+      "center" : [
+        2400.3664848080898,
+        427.13178541586223
+      ],
+      "do" : "pinch",
+      "look" : [
+        2327.2414848080898,
+        295.88178541586223,
+        146.25,
+        262.5
+      ],
+      "size" : [
+        1755,
+        3150
+      ],
+      "with" : [
+        99,
+        0,
+        0
+      ],
+      "zoom" : 4
+    },
+    {
+      "center" : [
+        2240,
+        720
+      ],
+      "do" : "pinch",
+      "look" : [
+        0,
+        0,
+        4480,
+        1440
+      ],
+      "size" : [
+        1170,
+        376
+      ],
+      "with" : [
+        0,
+        10,
+        10
+      ],
+      "zoom" : 0.087053571428571425
+    },
+    {
+      "center" : [
+        2240,
+        720
+      ],
+      "do" : "drag",
+      "look" : [
+        0,
+        0,
+        4480,
+        1440
+      ],
+      "size" : [
+        1170,
+        376
+      ],
+      "with" : [
+        50,
+        50
+      ],
+      "zoom" : 0.087053571428571425
+    }
+  ]
+}

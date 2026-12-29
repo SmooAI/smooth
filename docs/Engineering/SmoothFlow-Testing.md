@@ -17,13 +17,14 @@ lane has its own page, [SmoothFlow-Testing-macOS.md](SmoothFlow-Testing-macOS.md
 
 ## The layers
 
-| Layer          | Where                                                    | Boots                                       | Proves                                                                           | Runtime                                     |
-| -------------- | -------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------- |
-| engine unit    | `crates/smooth-flow/src/*` (`#[cfg(test)]`)              | nothing (a live shell when tmux is present) | store, frames, hook table, reset parser, guard, backoff, manifests, scrape rules | ~3 s                                        |
-| route unit     | `crates/smooth-daemon/src/flow_route.rs`                 | the axum router in-process                  | auth gate, WS hello/errors, hook long-poll over a socket, harness prefs routes   | ~2 s                                        |
-| **engine e2e** | `crates/smooth-daemon/tests/flow_e2e/`                   | **a real `smooth-daemon` per test**         | everything below                                                                 | **~2 min wall** (61 tests: 29 per host + 3) |
-| macOS UI       | `apps/smoothflow/UITests`                                | the built app + `flow_e2e_server`           | the shell renders and drives the engine's states                                 | ~10 min (mac runner)                        |
-| iPhone         | `apps/smoothflow-mobile/ios` ([page](SmoothFlow-iOS.md)) | the app + its mock server                   | codec, reducer, crypto, every screen                                             | seconds                                     |
+| Layer          | Where                                                            | Boots                                       | Proves                                                                           | Runtime                                     |
+| -------------- | ---------------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------- |
+| engine unit    | `crates/smooth-flow/src/*` (`#[cfg(test)]`)                      | nothing (a live shell when tmux is present) | store, frames, hook table, reset parser, guard, backoff, manifests, scrape rules | ~3 s                                        |
+| route unit     | `crates/smooth-daemon/src/flow_route.rs`                         | the axum router in-process                  | auth gate, WS hello/errors, hook long-poll over a socket, harness prefs routes   | ~2 s                                        |
+| **engine e2e** | `crates/smooth-daemon/tests/flow_e2e/`                           | **a real `smooth-daemon` per test**         | everything below                                                                 | **~2 min wall** (61 tests: 29 per host + 3) |
+| macOS UI       | `apps/smoothflow/UITests`                                        | the built app + `flow_e2e_server`           | the shell renders and drives the engine's states                                 | ~10 min (mac runner)                        |
+| iPhone         | `apps/smoothflow-mobile/ios` ([page](SmoothFlow-iOS.md))         | the app + its mock server                   | codec, reducer, crypto, every screen                                             | seconds                                     |
+| Android        | `apps/smoothflow-mobile/android` ([page](SmoothFlow-Android.md)) | the app on an emulator + the mock server    | codec, reducer, crypto, the Mac's own numbers, every screen                      | minutes                                     |
 
 ## The engine e2e suite
 

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The pairing keys and what they are encrypted with stay on this phone. -->
+<full-backup-content>
+    <exclude domain="file" path="datastore/smoothflow_secure.preferences_pb" />
+</full-backup-content>

@@ -124,6 +124,10 @@ jobs:
                   repo-token: ${{ secrets.GITHUB_TOKEN }}
             - uses: pnpm/action-setup@v4
               if: runner.os != 'macOS'
+            # windows-latest dropped unzip in December 2026, and mise-action needs it.
+            - name: Install unzip
+              if: runner.os == 'Windows'
+              run: choco install unzip -y --no-progress
             - name: Setup toolchains (mise)
               if: runner.os != 'macOS'
               uses: jdx/mise-action@v4

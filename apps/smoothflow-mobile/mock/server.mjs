@@ -586,6 +586,8 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             losses = 1;
             ws.send(frame('flow.mock.lose.ok', { ref: null }));
         },
+        // TEST HOOK: the link that pairs a phone now. Each is good once.
+        'flow.mock.pair': (ws) => ws.send(frame('flow.mock.pair.ok', { ref: null, link: pending.link })),
         // TEST HOOK: an agent wants a login (`agent`, `choices`), if one is named; the reply
         // has the code's link and what the phone answered so far.
         'flow.mock.screen': (ws, m) => {

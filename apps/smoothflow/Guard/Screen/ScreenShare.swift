@@ -147,7 +147,7 @@ final class ScreenShare: ObservableObject, @unchecked Sendable {
         }
         let until = Date() + patience
         while asked?.answer == nil {
-            if asked?.isOld == true { throw Problem("This iPhone asked again.") }
+            if asked?.isOld == true { throw Problem("This phone asked again.") }
             // The person may be on their way here: iOS cuts the line as soon as they leave the app.
             // A yes is remembered, and the phone comes back with the key that was allowed.
             if wire.isGone { asked?.isGone = true }

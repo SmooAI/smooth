@@ -32,7 +32,7 @@ smooth/
 │       └── web/             # React + Vite source (TypeScript)
 ├── apps/
 │   ├── smoothflow/          # macOS app (Swift/AppKit + libghostty) — the SmoothFlow fleet console; docs/Architecture/SmoothFlow-macOS.md
-│   └── smoothflow-mobile/   # iPhone app (SwiftUI + libghostty) and its mock server; docs/Engineering/SmoothFlow-iOS.md
+│   └── smoothflow-mobile/   # iPhone app (SwiftUI), Android app (Kotlin) and their mock server; docs/Engineering/SmoothFlow-iOS.md, SmoothFlow-Android.md
 ├── Cargo.toml               # Workspace root
 ├── rustfmt.toml             # Format: 160 width, field init shorthand
 ├── install.sh               # Curl installer

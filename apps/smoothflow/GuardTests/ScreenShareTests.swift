@@ -185,7 +185,7 @@ final class ScreenShareTests: XCTestCase {
         until("the question") { share.question != nil }
         let old = share.question!
         let again = try Phone(share, face: face)
-        XCTAssertEqual(first.hear(), .said(.ended("This iPhone asked again.")))
+        XCTAssertEqual(first.hear(), .said(.ended("This phone asked again.")))
         until("the new question") { share.question?.digits == again.digits }
         share.answer(true, to: old)
         XCTAssertTrue(share.allowed.isEmpty, "an answer to the old digits allows nothing")

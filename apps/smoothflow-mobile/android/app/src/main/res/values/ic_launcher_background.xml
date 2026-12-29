@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The navy under the ringed mark, as in the iPhone's icon
+         (../ios/App/Assets.xcassets/AppIcon.appiconset/icon-source.svg). -->
+    <color name="ic_launcher_background">#0F1527</color>
+</resources>
