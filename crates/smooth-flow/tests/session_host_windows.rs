@@ -1,6 +1,6 @@
 //! The session host on Windows (th-2b32a6), with real programs in a real
 //! terminal: `tests/session_host.rs` has the protocol, which is the same code.
-#![cfg(windows)]
+#![cfg(all(windows, feature = "pty-host"))]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, reason = "test assertions")]
 
 use std::collections::BTreeMap;
