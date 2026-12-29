@@ -1,6 +1,7 @@
 package ai.smoo.smoothflow.app.ui
 
 import ai.smoo.smoothflow.app.FlowGraph
+import ai.smoo.smoothflow.app.flow.OutsidePairing
 import ai.smoo.smoothflow.app.flow.PairingLink
 import ai.smoo.smoothflow.app.guard.GuardProblem
 import ai.smoo.smoothflow.app.guard.PhoneApproval
@@ -20,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,16 +34,36 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-/** Pair a Mac as a sheet of its own, for a link that opened the app. */
+/** A link from outside the app: which Mac, and where. Its name is only what the sender says, so the address is as large. */
 @Composable
-fun PairSheet(graph: FlowGraph, incoming: PairingLink? = null, onDismiss: () -> Unit) = FlowSheet(onDismiss) {
+fun AskToPair(link: PairingLink, replaces: Boolean, onConnect: () -> Unit, onCancel: () -> Unit) = FlowSheet(onCancel) {
+    Column(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Connect to ${OutsidePairing.name(link)}?", Modifier.testTag("outside.title").semantics { heading() }, style = Type.heroTitle, color = Flow.ink)
+            Text(OutsidePairing.host(link) ?: "The link doesn't say where it is.", Modifier.testTag("outside.host"), style = Type.heroTitle, color = Flow.ink)
+        }
+        Text(
+            "A link from outside SmoothFlow asks for this. Connect only if you know this address." + if (replaces) " It takes the place of the Mac you use now." else "",
+            style = Type.callout,
+            color = Flow.muted,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PrimaryButton("Connect", onConnect, Modifier.fillMaxWidth().testTag("outside.connect"))
+            SecondaryButton("Cancel", onCancel, Modifier.fillMaxWidth().testTag("outside.cancel"))
+        }
+    }
+}
+
+/** Pair a Mac as a sheet of its own. */
+@Composable
+fun PairSheet(graph: FlowGraph, onDismiss: () -> Unit) = FlowSheet(onDismiss) {
     TopBar("Pair a Mac", onBack = null) { QuietButton("Close", onDismiss, Modifier.testTag("pair.close")) }
-    PairPage(graph, incoming)
+    PairPage(graph)
 }
 
 /** Scan the code from Settings, Phones on the Mac, or paste its link; and the Macs paired so far. */
 @Composable
-fun PairPage(graph: FlowGraph, incoming: PairingLink? = null) {
+fun PairPage(graph: FlowGraph) {
     val context = LocalContext.current
     val client = graph.client
     val state by client.pairing.collectAsStateWithLifecycle()
@@ -63,7 +86,6 @@ fun PairPage(graph: FlowGraph, incoming: PairingLink? = null) {
         sent = link.url
         client.beginPairing(link)
     }
-    LaunchedEffect(incoming) { if (incoming != null && sent != incoming.url) pair(incoming.url) }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),

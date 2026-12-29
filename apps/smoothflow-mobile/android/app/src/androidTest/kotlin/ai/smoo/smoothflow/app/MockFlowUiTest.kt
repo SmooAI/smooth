@@ -8,8 +8,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -297,7 +297,7 @@ class MockFlowUiTest : MockTest() {
             node("diff.line.h-store-open.2").performTouchInput { longClick() }
             waitForTag("diff.comment.field", 5_000)
             node("diff.comment.field").performTextInput("why WAL here?")
-            node("diff.comment.add").performClick()
+            tapBesideKeyboard("diff.comment.add")
             waitForTag("diff.comment", 5_000)
             node("diff.review.send").performClick()
             assertTrue(
@@ -320,7 +320,7 @@ class MockFlowUiTest : MockTest() {
         node("diff.file.comment").performClick()
         waitForTag("diff.comment.field", 5_000)
         node("diff.comment.field").performTextInput("split this file")
-        node("diff.comment.add").performClick()
+        tapBesideKeyboard("diff.comment.add")
         waitForTag("diff.review.send", 5_000)
         node("diff.review.send").performClick()
         waitForText("answer its approval first", 10_000)
@@ -390,22 +390,20 @@ class MockFlowUiTest : MockTest() {
     }
 
     /**
-     * Pairing with the mock: pass the link it printed as
-     * `-Pandroid.testInstrumentationRunnerArguments.pairLink=smoothflow://pair?…`; skipped without.
-     * The whole way on a device: pasted link, pairing, encrypted session, sealed frames. The mock's
-     * link works once per start of the mock.
+     * The whole way on a device: pasted link, pairing, encrypted session, sealed frames. With the
+     * mock, or with whoever made the link in `-Pandroid.testInstrumentationRunnerArguments.pairLink`.
      */
     @Test
     fun pairsWithTheMockOverThePastedLink() {
-        val link = argument("pairLink")
-        assumeTrue("no pairLink argument", link != null)
+        val link = argument("pairLink") ?: pairingLink()
         // A link without an address is for the mock the app is connected to.
         until("a connection") { graph.store.value.connection == FlowConnection.Connected }
         tap("sessions.connection")
         tap("connect.pair")
-        type("pair.link", link!!)
+        type("pair.link", link)
         tap("pair.submit")
         waitForText("Paired with", 20_000)
+        assertFalse("the person chose this one", has("outside.connect"))
         until("an encrypted session") { graph.client.pairing.value.encrypted }
         graph.client.snapshot("fs-d3e842aa")
         until("a sealed answer") { graph.store.value.screens["fs-d3e842aa"] != null }

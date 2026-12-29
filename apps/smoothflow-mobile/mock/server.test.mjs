@@ -291,6 +291,21 @@ test('flow.mock.emit: the frame reaches every socket verbatim', async () => {
     }
 });
 
+test('flow.mock.pair: the link that is good now', async () => {
+    const server = createMockFlowServer({ port: 0, host: '127.0.0.1', quiet: true });
+    await server.listening;
+    const c = await connect(server.port());
+    try {
+        c.send({ type: 'flow.mock.pair' });
+        const { link } = await c.next((m) => m.type === 'flow.mock.pair.ok');
+        assert.match(link, /^smoothflow:\/\/pair\?/);
+        assert.equal(link, server.pairingLink());
+    } finally {
+        c.ws.close();
+        await server.close();
+    }
+});
+
 test('flow.board: the projects, one card, and a question that gets its answer', async () => {
     const server = createMockFlowServer({ port: 0, host: '127.0.0.1', quiet: true });
     await server.listening;

@@ -42,6 +42,9 @@ page is composed, so what has to outlast opening another page belongs there.
   without scripts and without the network, laid out as wide as the phone.
 - **The QR code** is read by Google's code scanner, so the app needs no camera permission. A phone
   without Google's services can still find the Mac in the list, or take the link.
+- **A pairing link from outside the app is asked about first,** with the Mac's name and the address that
+  would be dialled: any web page can open one. A code scanned in the app or a link pasted there pairs at
+  once. The phone's own camera app counts as outside. See `OutsidePairing.kt`.
 - **The pearls** are drawn with OpenGL ES 3.0, two points for each dp. Without it the Pearls button is
   not there. A picture that stands still draws nothing.
 - **Dark mode and larger text** don't rebuild the activity; Compose follows them.
@@ -81,13 +84,13 @@ Developer, **Use mock server**. The emulator reaches this computer at `10.0.2.2`
 
 Arguments, each as `-Pandroid.testInstrumentationRunnerArguments.<name>=<value>`:
 
-| Name          | What it does                                                                                                   |
-| ------------- | -------------------------------------------------------------------------------------------------------------- |
-| `mockUrl`     | another mock than `ws://10.0.2.2:8787/ws`                                                                      |
-| `dark`        | the tests in dark mode                                                                                         |
-| `screenshots` | `true` takes a picture of every page, light and dark (`ScreenshotTest`)                                        |
-| `pairLink`    | pairs with whoever made that link: the mock prints one when it starts, `th flow pair --json` makes a real one. |
-| `finger`      | uses the real key; needs a finger enrolled, and somebody to touch (`adb emu finger touch 1`)                   |
+| Name          | What it does                                                                                  |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| `mockUrl`     | another mock than `ws://10.0.2.2:8787/ws`                                                     |
+| `dark`        | the tests in dark mode                                                                        |
+| `screenshots` | `true` takes a picture of every page, light and dark (`ScreenshotTest`)                       |
+| `pairLink`    | pairs with whoever made that link instead of the mock; `th flow pair --json` makes a real one |
+| `finger`      | uses the real key; needs a finger enrolled, and somebody to touch (`adb emu finger touch 1`)  |
 
 Pictures land in the app's external folder, `screenshots/`. `smoothflow-android.yml` runs the unit and
 UI tests on every pull request that touches the app, the mock or the shared data.

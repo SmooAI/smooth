@@ -62,7 +62,7 @@ fun App(graph: FlowGraph) {
     var showSetup by rememberSaveable { mutableStateOf(false) }
     var ready by remember { mutableStateOf(false) }
     val pending by graph.pendingSessionId.collectAsStateWithLifecycle()
-    val pendingPair by graph.pendingPairingLink.collectAsStateWithLifecycle()
+    val outside by graph.outsidePairing.link.collectAsStateWithLifecycle()
     val approvalLink by graph.pendingApprovalLink.collectAsStateWithLifecycle()
     val state by graph.store.state.collectAsStateWithLifecycle()
     val settings by graph.settings.settings.collectAsStateWithLifecycle()
@@ -70,7 +70,7 @@ fun App(graph: FlowGraph) {
     LaunchedEffect(Unit) {
         graph.settings.ready()
         val now = graph.settings.value
-        if (!now.setupDone && now.tailnetMac == null && graph.pendingPairingLink.value == null) showSetup = true
+        if (!now.setupDone && now.tailnetMac == null) showSetup = true
         ready = true
     }
     LaunchedEffect(pending) {
@@ -80,19 +80,12 @@ fun App(graph: FlowGraph) {
             graph.pendingSessionId.value = null
         }
     }
-    LaunchedEffect(pendingPair) {
-        if (pendingPair != null) {
-            showConnect = false
-            showSetup = false
-            showPair = true
-        }
-    }
     LaunchedEffect(approvalLink) {
         if (approvalLink != null) {
             showConnect = false
             showSetup = false
             showPair = false
-            graph.pendingPairingLink.value = null
+            graph.outsidePairing.drop()
         }
     }
     val isOffline = state.connection is FlowConnection.Offline
@@ -111,11 +104,30 @@ fun App(graph: FlowGraph) {
     val hasPearls = HomeRoute.Pearls in pages.stack
     LaunchedEffect(hasPearls) { if (!hasPearls) graph.space = null }
 
+    val askOutside: @Composable () -> Unit = {
+        outside?.let { link ->
+            key(link) {
+                AskToPair(
+                    link,
+                    replaces = settings.tailnetMac != null,
+                    onConnect = {
+                        if (graph.outsidePairing.connect(link)) {
+                            showConnect = false
+                            showSetup = false
+                            showPair = true
+                        }
+                    },
+                    onCancel = graph.outsidePairing::drop,
+                )
+            }
+        }
+    }
     val held = rememberSaveableStateHolder()
     Surface(Modifier.fillMaxSize(), color = Flow.ground) {
         if (!ready) return@Surface
         if (showSetup) {
             SetupFlow(graph) { showSetup = false }
+            askOutside()
             return@Surface
         }
         graph.watched?.let {
@@ -144,13 +156,10 @@ fun App(graph: FlowGraph) {
             }
             if (hasLater) SignInLater(approvals, Modifier.windowInsetsPadding(below))
         }
-        if (showConnect) ConnectSheet(graph, onSetup = { showConnect = false; showSetup = true }, onDismiss = { showConnect = false })
-        if (showPair) {
-            PairSheet(graph, pendingPair) {
-                showPair = false
-                graph.pendingPairingLink.value = null
-            }
-        }
+        // The question comes alone: another sheet could open over it.
+        if (showConnect && outside == null) ConnectSheet(graph, onSetup = { showConnect = false; showSetup = true }, onDismiss = { showConnect = false })
+        if (showPair && outside == null) PairSheet(graph) { showPair = false }
+        askOutside()
         approvalLink?.let { ConnectApprovals(graph, it) { graph.pendingApprovalLink.value = null } }
         // Not over another sheet: it comes right after.
         approvals.shown?.takeIf { openSheets == 0 }?.let { asked -> key(asked.id) { SignInQuestion(graph, asked) } }

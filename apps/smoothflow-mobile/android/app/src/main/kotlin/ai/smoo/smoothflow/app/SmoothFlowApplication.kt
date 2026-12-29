@@ -6,7 +6,7 @@ import ai.smoo.smoothflow.app.flow.FlowClient
 import ai.smoo.smoothflow.app.flow.FlowStore
 import ai.smoo.smoothflow.app.flow.MacFinder
 import ai.smoo.smoothflow.app.flow.NearbyAnnouncements
-import ai.smoo.smoothflow.app.flow.PairingLink
+import ai.smoo.smoothflow.app.flow.OutsidePairing
 import ai.smoo.smoothflow.app.flow.str
 import ai.smoo.smoothflow.app.guard.Approvals
 import ai.smoo.smoothflow.app.guard.ChipKey
@@ -92,7 +92,7 @@ class FlowGraph(app: Application) {
     val notifications = Notifications(app, settings, scope)
 
     /** Links that opened the app, waiting for their screen. */
-    val pendingPairingLink = MutableStateFlow<PairingLink?>(null)
+    val outsidePairing = OutsidePairing(client::beginPairing)
 
     /** The code from the vault's window on the Mac (`smoothflow://approvals?…`). */
     val pendingApprovalLink = MutableStateFlow<PhoneApproval.Link?>(null)

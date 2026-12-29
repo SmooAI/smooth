@@ -190,6 +190,56 @@ class FlowClientTest {
     }
 
     @Test
+    fun `a link from outside does nothing until the person says so, and then once`() = runTest {
+        val f = fixture(saved(paired), toMac)
+        sealed(f)
+        val outside = OutsidePairing(f.client::beginPairing)
+        val evil = link.copy(daemonDevice = "daemon-b", direct = "https://evil.example.test")
+        val nothing = {
+            runCurrent()
+            assertEquals("no other Mac is dialled", 1, f.wires.size)
+            assertFalse(f.client.pairing.value.isPairing)
+            assertEquals(toMac.tailnetMac, f.settings.value.tailnetMac)
+            assertEquals(FlowConnection.Connected, f.store.value.connection)
+        }
+        outside.arrived(evil)
+        nothing()
+        assertEquals(evil, outside.link.value)
+        outside.drop()
+        nothing()
+        assertNull(outside.link.value)
+        assertFalse("it was cancelled", outside.connect(evil))
+        nothing()
+        // Another link came between reading and tapping.
+        outside.arrived(evil)
+        outside.arrived(link)
+        assertFalse(outside.connect(evil))
+        nothing()
+        assertEquals(link, outside.link.value)
+        assertTrue(outside.connect(link))
+        assertFalse("a second tap", outside.connect(link))
+        runCurrent()
+        assertEquals(2, f.wires.size)
+        assertTrue(f.client.pairing.value.isPairing)
+        assertNull(outside.link.value)
+    }
+
+    @Test
+    fun `a link from outside shows who it says and where it really goes`() {
+        fun at(address: String?) = OutsidePairing.host(link.copy(direct = address))
+        assertEquals("studio", OutsidePairing.name(link))
+        assertEquals("studio.tail1.ts.net:8447", at(address))
+        assertEquals("evil.example.test", at("https://studio.tail1.ts.net@evil.example.test/studio.tail1.ts.net"))
+        assertNull(at(null))
+        assertNull(at("http://studio.tail1.ts.net"))
+        val long = at("https://studio.tail1.ts.net.${"a".repeat(60)}.evil.example.test")!!
+        assertEquals("the end says whose it is", 61, long.length)
+        assertTrue(long.startsWith("…") && long.endsWith("a.evil.example.test"))
+        assertEquals("your Mac", OutsidePairing.name(link.copy(label = "\u202e\n ")))
+        assertEquals(40, OutsidePairing.name(link.copy(label = "x".repeat(500))).length)
+    }
+
+    @Test
     fun `an unanswered pairing ends after half a minute`() = runTest {
         val f = fixture()
         f.client.beginPairing(link)

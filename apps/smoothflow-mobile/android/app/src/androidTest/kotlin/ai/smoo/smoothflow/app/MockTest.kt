@@ -69,6 +69,8 @@ abstract class MockTest {
         }
         ApplicationProvider.getApplicationContext<SmoothFlowApplication>().getSharedPreferences("terminal", 0).edit().clear().commit()
         graph.store.setFilter(null)
+        graph.outsidePairing.drop()
+        graph.client.say(null)
         graph.client.reconnect()
         scenario = ActivityScenario.launch(MainActivity::class.java)
     }
@@ -115,6 +117,12 @@ abstract class MockTest {
         waitForTag(tag, 5_000)
     }
 
+    /** The code on the mock's screen right now, good once. */
+    protected fun pairingLink(): String = MockObserver(mockUrl).use { mac ->
+        mac.send("""{"channel":"flow","type":"flow.mock.pair"}""")
+        checkNotNull(mac.find { it.str("type") == "flow.mock.pair.ok" }?.str("link")) { "the mock gives no link" }
+    }
+
     /** Top of the node, or null when it isn't composed. */
     protected fun topOrNull(tag: String): Float? = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull { it.layoutInfo.isPlaced }?.positionInRoot?.y
     protected fun top(tag: String): Float = checkNotNull(topOrNull(tag)) { "$tag isn't on screen" }
@@ -129,6 +137,17 @@ abstract class MockTest {
     protected fun hideKeyboard() {
         if (isKeyboardUp()) back()
         until("no keyboard") { !isKeyboardUp() }
+    }
+
+    /** Taps in a sheet that was just written in: the keyboard moves it, and a tap on its way misses. */
+    protected fun tapBesideKeyboard(tag: String) {
+        waitForTag(tag)
+        // No failure when it stays away: an emulator may have a keyboard of its own.
+        val end = System.currentTimeMillis() + 5_000
+        while (!isKeyboardUp() && System.currentTimeMillis() < end) Thread.sleep(50)
+        var before: Float? = null
+        until("$tag to stand still") { Thread.sleep(200); topOrNull(tag).let { now -> (now != null && now == before).also { before = now } } }
+        tap(tag)
     }
 
     protected fun isKeyboardUp() = shell("dumpsys input_method").contains("mInputShown=true")

@@ -96,7 +96,7 @@ class FlowClient(
     val pairing: StateFlow<PairingState> = _pairing.asStateFlow()
 
     private fun showPairing(change: (PairingState) -> PairingState = { it }) = _pairing.update {
-        change(it).copy(waitingFor = (e2e.pending?.link ?: linkToSend)?.label, current = e2e.pairing, encrypted = e2e.isOpen)
+        change(it).copy(waitingFor = (e2e.pending?.link ?: linkToSend)?.let(OutsidePairing::name), current = e2e.pairing, encrypted = e2e.isOpen)
     }
 
     /** Something to say on the Pair page. */
@@ -322,7 +322,7 @@ class FlowClient(
             if (e2e.pending?.link != link && linkToSend != link) return@launch
             e2e.cancelPending()
             linkToSend = null
-            val mac = link.label.ifEmpty { "your Mac" }
+            val mac = OutsidePairing.name(link)
             if (tailnet == null) {
                 showPairing { it.copy(message = "No answer from $mac — is it online and the QR still fresh?") }
             } else {
