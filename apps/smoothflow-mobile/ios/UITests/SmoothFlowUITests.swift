@@ -552,10 +552,13 @@ final class SmoothFlowUITests: XCTestCase {
         XCTAssertTrue(scrollTo("home.agent.max").label.contains("Codex, GPT-6.3 Astra"))
         shoot("home-closed")
         scrollTo("home.agent.max").tap()
+        // Home has a Resume of its own, so only the way back says the page is open.
+        let back = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 15), "the agent's page did not open")
         waitFor("resume.max", timeout: 5)
         XCTAssertFalse(app.descendants(matching: .any)["agent.composer.field"].exists, "nobody would read a message")
         shoot("agent-closed")
-        app.navigationBars.buttons.firstMatch.tap()
+        back.tap()
         scrollTo("resume.max").tap()
         scrollTo("home.terminal.max").tap()
         let screen = waitFor("session.terminal.screen")
