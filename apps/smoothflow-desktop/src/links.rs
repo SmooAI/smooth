@@ -117,6 +117,17 @@ const RUNS: &[&str] = &[
     "iso",
     "vhd",
     "vhdx",
+    "msc",
+    "diagcab",
+    "rdp",
+    "xll",
+    "ps1xml",
+    "psd1",
+    "wsb",
+    "ppkg",
+    "website",
+    "mht",
+    "mhtml",
     // Linux
     "desktop",
     "appimage",
@@ -228,10 +239,19 @@ pub fn file_url(text: &str) -> Option<String> {
     Some(if is_drive { path[1..].to_string() } else { path })
 }
 
+/// Whether a path is, or on Windows could be, on another computer or a device:
+/// `\\server`, `\\?\`, `\\.\`, `\??\`. Windows takes both separators, also mixed.
+fn is_elsewhere(path: &str) -> bool {
+    let is_separator = |c: Option<char>| matches!(c, Some('/' | '\\'));
+    let mut start = path.chars();
+    // No name on Windows has a `?` in it.
+    (is_separator(start.next()) && is_separator(start.next())) || (cfg!(windows) && path.contains('?'))
+}
+
 fn file(raw: &str, folder: Option<&Path>, home: Option<&Path>, files: &dyn Files) -> Target {
     // `\\server\share`: looking at it alone would send this person's sign-in
     // there, so it isn't even asked whether it exists.
-    if raw.starts_with("\\\\") || raw.starts_with("//") {
+    if is_elsewhere(raw) {
         return Target::Refused;
     }
     let expanded = match (raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")), home) {
@@ -246,7 +266,13 @@ fn file(raw: &str, folder: Option<&Path>, home: Option<&Path>, files: &dyn Files
     } else {
         return Target::Refused;
     };
+    // Joining can bring such a path back: an absolute part replaces what is
+    // before it, and `folder` is what the shell printed. Tidying can too, so
+    // what counts is the path that is asked for. `D:x` is not absolute.
     let mut path = tidy(&path);
+    if is_elsewhere(&path.to_string_lossy()) || !path.is_absolute() {
+        return Target::Refused;
+    }
     if !files.exists(&path) {
         // Compilers print `src/main.rs:12:3`.
         path = PathBuf::from(without_line(&path.to_string_lossy()));
@@ -421,22 +447,96 @@ mod tests {
         }
     }
 
+    /// Fails when anything is looked at.
+    struct Never;
+
+    impl Files for Never {
+        fn exists(&self, p: &Path) -> bool {
+            panic!("looked at {}", p.display())
+        }
+        fn is_dir(&self, p: &Path) -> bool {
+            panic!("looked at {}", p.display())
+        }
+        fn is_program(&self, p: &Path) -> bool {
+            panic!("looked at {}", p.display())
+        }
+    }
+
     #[test]
-    fn an_unc_path_is_not_even_looked_at() {
-        struct Never;
-        impl Files for Never {
-            fn exists(&self, p: &Path) -> bool {
-                panic!("looked at {}", p.display())
-            }
-            fn is_dir(&self, _: &Path) -> bool {
-                true
-            }
-            fn is_program(&self, _: &Path) -> bool {
-                false
+    fn a_path_on_another_computer_is_not_even_looked_at() {
+        for raw in [
+            r"\\evil\x",
+            "//evil/x",
+            r"\/evil\x",
+            r"/\evil\x",
+            "file:////evil/x",
+            r"file:///\evil/x",
+            "file:///%5Cevil/x",
+            r"\\?\UNC\evil\x",
+            r"\\.\UNC\evil\x",
+            "//?/UNC/evil/x",
+        ] {
+            assert_eq!(resolve(raw, Some(Path::new("/")), Some(Path::new("/")), &Never), Target::Refused, "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_not_absolute_is_not_looked_in() {
+        assert_eq!(resolve("a/b", Some(Path::new("w")), None, &Never), Target::Refused);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_other_computers_are_not_looked_at_after_joining() {
+        let (folder, home) = (Path::new(r"C:\w"), Path::new(r"C:\Users\me"));
+        for raw in [
+            r"~/\\evil\x",
+            r"~\\\evil\x",
+            r"~/\/evil\x",
+            r"~\/\evil\x",
+            "~///evil/x",
+            r"~/\\?\UNC\evil\x",
+            r"~/\\.\UNC\evil\x",
+            r"\??\UNC\evil\x",
+            r"~/\??\UNC\evil\x",
+            r"file:///\??\UNC\evil\x",
+            // A drive in the middle replaces what is before it.
+            r"a\D:\x",
+            r"D:x\y",
+        ] {
+            assert_eq!(resolve(raw, Some(folder), Some(home), &Never), Target::Refused, "{raw}");
+        }
+        for folder in [
+            r"\\evil\share",
+            "//evil/share",
+            r"\/evil\share",
+            r"/\evil\share",
+            r"\\?\UNC\evil\share",
+            r"\\.\UNC\evil\share",
+            r"\??\UNC\evil\share",
+        ] {
+            for raw in [r"a\b", "a/b:12", r"\a\b", r"..\..\..\a", "./a"] {
+                assert_eq!(resolve(raw, Some(Path::new(folder)), Some(home), &Never), Target::Refused, "{raw} in {folder}");
             }
         }
-        assert_eq!(resolve(r"\\evil\x", Some(Path::new("/")), None, &Never), Target::Refused);
-        assert_eq!(resolve("file:////evil/x", Some(Path::new("/")), None, &Never), Target::Refused);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_files_open_and_programs_are_only_shown() {
+        let disk = Fake(&[r"C:\w\src\a.rs", r"C:\w\setup.msc", r"C:\Users\me\n.md"]);
+        let go = |raw: &str| resolve(raw, Some(Path::new(r"C:\w")), Some(Path::new(r"C:\Users\me")), &disk);
+        assert_eq!(go(r"src\a.rs:12:3"), Target::Open(r"C:\w\src\a.rs".into()));
+        assert_eq!(go("src/a.rs"), Target::Open(r"C:\w\src\a.rs".into()));
+        assert_eq!(go("file:///C:/w/src/a.rs"), Target::Open(r"C:\w\src\a.rs".into()));
+        assert_eq!(go("~/n.md"), Target::Open(r"C:\Users\me\n.md".into()));
+        assert_eq!(go(r"C:\w\setup.msc"), Target::Reveal(r"C:\w\setup.msc".into()));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_on_another_computer_is_not_looked_in() {
+        assert_eq!(resolve("a/b", Some(Path::new(r"\\evil\share")), None, &Never), Target::Refused);
     }
 
     #[test]
