@@ -85,6 +85,23 @@ class TerminalLeaveTest {
         assertEquals("round $round: and nothing after", "close", calls.last().first)
     }
 
+    /** Output comes on the socket's thread: some of it is on its way in at the very moment of leaving. */
+    @Test
+    fun outputThatCrossesTheLeavingIsDropped() = repeat(300) { round ->
+        val model = Watched(checkNotNull(GhosttyTerminalModel.create(80, 24)) { "no libghostty-vt" })
+        val it = TerminalController(model, Nowhere)
+        val go = CountDownLatch(1)
+        val some = "x".toByteArray()
+        val talking = List(3) { _ -> thread { go.await(); repeat(300) { _ -> it.onOutput(some) } } }
+        go.countDown()
+        Thread.sleep(0, 1 + round * 3_000)
+        onMain { it.close() }
+        assertTrue("round $round: never freed", model.closed.await(10, TimeUnit.SECONDS))
+        talking.forEach(Thread::join)
+        Thread.sleep(5)
+        assertEquals("round $round: and nothing after", "close", model.calls.last().first)
+    }
+
     @Test
     fun aFreedTerminalDoesNothing() {
         val model = checkNotNull(GhosttyTerminalModel.create(80, 24)) { "no libghostty-vt" }

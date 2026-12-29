@@ -38,6 +38,7 @@ class TerminalController(private val model: TerminalModel, private val link: Lin
     private var attached = false // main thread
     private var grid: Pair<Int, Int>? = null // main thread
     private var liveSignalled = false // worker thread
+    private var freed = false // worker thread
 
     /** The latest drawable screen; null until the first snapshot. */
     val screen = mutableStateOf<TerminalScreen?>(null)
@@ -160,8 +161,12 @@ class TerminalController(private val model: TerminalModel, private val link: Lin
         if (closed) return
         closed = true
         if (attached) link.detach()
-        onWorker { model.close() }
-        worker.shutdown()
+        onWorker {
+            freed = true
+            model.close()
+            // From here and not from outside: a thread that is only just starting would never do this.
+            worker.shutdown()
+        }
     }
 
     private companion object {
@@ -184,7 +189,8 @@ class TerminalController(private val model: TerminalModel, private val link: Lin
 
     private fun onWorker(block: () -> Unit) {
         try {
-            worker.execute(block)
+            // Output that was on its way in while the page was left may be queued behind the freeing.
+            worker.execute { if (!freed) block() }
         } catch (_: RejectedExecutionException) {
             // Closed: the terminal is gone and so is anything it would have done.
         }
