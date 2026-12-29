@@ -1,5 +1,11 @@
 # @smooai/smooth
 
+## 0.115.0
+
+### Minor Changes
+
+- 5bcd402: The daemon takes photos and files from a paired phone for a session (`~/.smooth/phone-files`), so the SmoothFlow phone app can add them to a message.
+
 ## 0.114.1
 
 ### Patch Changes
