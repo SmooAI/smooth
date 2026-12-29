@@ -34,16 +34,16 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-/** A link from outside the app: which Mac, and where. Its name is only what the sender says, so the address is as large. */
+/** A link from outside the app: which Mac, and where. Its name is only what the sender says, the address is where it really goes. */
 @Composable
-fun AskToPair(link: PairingLink, replaces: Boolean, onConnect: () -> Unit, onCancel: () -> Unit) = FlowSheet(onCancel) {
+fun AskToPair(link: PairingLink, onConnect: () -> Unit, onCancel: () -> Unit) = FlowSheet(onCancel) {
     Column(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Connect to ${OutsidePairing.name(link)}?", Modifier.testTag("outside.title").semantics { heading() }, style = Type.heroTitle, color = Flow.ink)
-            Text(OutsidePairing.host(link) ?: "The link doesn't say where it is.", Modifier.testTag("outside.host"), style = Type.heroTitle, color = Flow.ink)
+            Text(OutsidePairing.host(link) ?: "The link doesn't say where it is.", Modifier.testTag("outside.host"), style = Type.monoBody, color = Flow.ink)
         }
         Text(
-            "A link from outside SmoothFlow asks for this. Connect only if you know this address." + if (replaces) " It takes the place of the Mac you use now." else "",
+            "A link opened this. Connect only if it came from your own Mac: this phone will work with that Mac from then on.",
             style = Type.callout,
             color = Flow.muted,
         )
@@ -145,7 +145,7 @@ fun PairPage(graph: FlowGraph) {
                             Text(p.daemonLabel, style = Type.title, color = Flow.ink)
                             Text("${p.daemonDevice} · ${whenPaired(p.pairedAtMs)}", style = Type.caption, color = Flow.muted)
                         }
-                        DestructiveButton("Forget", { client.unpair(p.daemonDevice) })
+                        DestructiveButton("Forget", { client.unpair(p.daemonDevice) }, Modifier.testTag("pair.forget.${p.daemonDevice}"))
                     }
                 }
             }

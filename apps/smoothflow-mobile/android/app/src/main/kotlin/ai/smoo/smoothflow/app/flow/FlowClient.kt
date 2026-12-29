@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -61,6 +62,8 @@ class FlowClient(
     private val dialer: (String) -> FlowSocket = { MacSocket(it) },
     /** Another Mac, or none: what the board knew isn't true any more. */
     private val onReset: () -> Unit = {},
+    /** What else is kept for a Mac that is forgotten. */
+    private val onForget: suspend (daemonDevice: String) -> Unit = {},
 ) {
     private val label = deviceLabel.ifBlank { "Android" }
     private var pump: Job? = null
@@ -96,7 +99,7 @@ class FlowClient(
     val pairing: StateFlow<PairingState> = _pairing.asStateFlow()
 
     private fun showPairing(change: (PairingState) -> PairingState = { it }) = _pairing.update {
-        change(it).copy(waitingFor = (e2e.pending?.link ?: linkToSend)?.let(OutsidePairing::name), current = e2e.pairing, encrypted = e2e.isOpen)
+        change(it).copy(waitingFor = (e2e.pending?.link ?: linkToSend)?.let { OutsidePairing.name(it, "your Mac") }, current = e2e.pairing, encrypted = e2e.isOpen)
     }
 
     /** Something to say on the Pair page. */
@@ -322,7 +325,7 @@ class FlowClient(
             if (e2e.pending?.link != link && linkToSend != link) return@launch
             e2e.cancelPending()
             linkToSend = null
-            val mac = OutsidePairing.name(link)
+            val mac = OutsidePairing.name(link, "your Mac")
             if (tailnet == null) {
                 showPairing { it.copy(message = "No answer from $mac — is it online and the QR still fresh?") }
             } else {
@@ -351,6 +354,13 @@ class FlowClient(
     /** Forget a Mac. The Mac keeps its side until it is forgotten there too. */
     fun unpair(daemonDevice: String) {
         scope.launch {
+            try {
+                onForget(daemonDevice)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Its pairing goes all the same; the page of the Mac's screen has a Forget of its own.
+            }
             pairings.remove(daemonDevice)
             say(null) // It may still say that they are paired.
             if (settings.value.tailnetMac?.device == daemonDevice) {

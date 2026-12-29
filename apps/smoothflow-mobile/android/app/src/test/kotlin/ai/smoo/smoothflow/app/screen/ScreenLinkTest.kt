@@ -75,7 +75,7 @@ class ScreenLinkTest {
         assertEquals(untrusted, refused(offer.copy(mac = FlowE2E.b64(P256.generate().x963))))
         assertEquals(untrusted, refused(offer.copy(signature = FlowE2E.b64(ByteArray(64)))))
         assertEquals("a recorded one", untrusted, refused(offer, to = reveal.copy(phone = "phone-2").commit))
-        assertEquals("This isn't the Mac you allowed before. If you set it up again, forget its screen first.", refused(offer, known = FlowE2E.b64(P256.generate().x963)))
+        assertEquals("This isn't the Mac you allowed before. If you set it up again, tap \"Forget the Mac from before\", then compare the numbers.", refused(offer, known = FlowE2E.b64(P256.generate().x963)))
         assertEquals("Update SmoothFlow here and on the Mac.", refused(offer.copy(once = "?")))
     }
 

@@ -28,7 +28,7 @@ class OutsidePairing(private val pair: (PairingLink) -> Unit) {
         private const val LONGEST = 60
 
         /** What the sender calls the Mac. */
-        fun name(link: PairingLink) = shownName(link.label, "your Mac")
+        fun name(link: PairingLink, nameless: String = "a Mac") = shownName(link.label, nameless)
 
         /** The host that would be dialled, or null when the link has none. Too long a one keeps its end: that part says whose it is. */
         fun host(link: PairingLink): String? {

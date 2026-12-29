@@ -367,23 +367,10 @@ class MacScreen(
 
     // What is kept
 
-    private suspend fun read(): Map<String, KnownMac> {
-        val text = try {
-            saved.read()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            throw FaceProblem.Said("This phone can't read what it keeps for your Mac right now. Try again.")
-        }
-        return text?.let { runCatching { Json.decodeFromString<Map<String, KnownMac>>(it) }.getOrNull() }.orEmpty()
-    }
+    private suspend fun read(): Map<String, KnownMac> = read(saved)
 
     /** The next one that answers is new here, and asks for the numbers to be compared. */
-    suspend fun forget() {
-        val all = read()
-        write(all - mac)
-        all[mac]?.let { k -> FlowE2E.unb64(k.blob)?.let { face.forget(it) } }
-    }
+    suspend fun forget() = forget(mac, saved, face)
 
     private suspend fun write(all: Map<String, KnownMac>) = saved.write(Json.encodeToString(all))
 
@@ -396,7 +383,26 @@ class MacScreen(
         else -> LOST
     }
 
-    private companion object {
-        const val LOST = "The connection to your Mac was lost."
+    companion object {
+        private const val LOST = "The connection to your Mac was lost."
+
+        private suspend fun read(saved: SavedText): Map<String, KnownMac> {
+            val text = try {
+                saved.read()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                throw FaceProblem.Said("This phone can't read what it keeps for your Mac right now. Try again.")
+            }
+            return text?.let { runCatching { Json.decodeFromString<Map<String, KnownMac>>(it) }.getOrNull() }.orEmpty()
+        }
+
+        /** [mac] is asked about this phone again the next time. The key that was made for it goes too. */
+        suspend fun forget(mac: String, saved: SavedText, face: FaceKey) {
+            val all = read(saved)
+            val known = all[mac] ?: return
+            saved.write(Json.encodeToString(all - mac))
+            FlowE2E.unb64(known.blob)?.let { face.forget(it) }
+        }
     }
 }

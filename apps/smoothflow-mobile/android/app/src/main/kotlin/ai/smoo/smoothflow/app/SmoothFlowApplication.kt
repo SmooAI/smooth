@@ -32,6 +32,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 
 /** Everything the app is made of, built once per process. */
@@ -47,12 +48,13 @@ class FlowGraph(app: Application) {
     )
     val pairings = PairingRepository(secure.text("pairings"))
     val store = FlowStore()
-    val client = FlowClient(store, settings, pairings, scope, Build.MODEL.orEmpty(), onReset = { board.reset() })
+    val client = FlowClient(store, settings, pairings, scope, Build.MODEL.orEmpty(), onReset = { board.reset() }, onForget = { mac -> withContext(Dispatchers.Main.immediate) { MacScreen.forget(mac, screens, face) } })
     /** What the person set going, such as sending a message, isn't stopped by leaving the page. */
     val doing = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** The key that needs the person's finger or face; the tests put a pretended one here. */
     var face: FaceKey = ChipKey(app)
-    private val screens = secure.text("screens")
+    /** The Macs that let this phone see their screen. */
+    internal val screens = secure.text("screens")
 
     /** Sign-ins on the Mac that this phone may approve. */
     val approvals = Approvals({ face }, secure.text("approvals")) { client.askBoard("vault", it) }

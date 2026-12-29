@@ -109,7 +109,6 @@ fun App(graph: FlowGraph) {
             key(link) {
                 AskToPair(
                     link,
-                    replaces = settings.tailnetMac != null,
                     onConnect = {
                         if (graph.outsidePairing.connect(link)) {
                             showConnect = false

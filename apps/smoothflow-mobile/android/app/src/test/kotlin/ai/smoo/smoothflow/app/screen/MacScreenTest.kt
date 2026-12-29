@@ -224,13 +224,27 @@ class MacScreenTest {
         mac.signer = P256.generate()
         go(s)
         s.reaches("it ends") { it is MacScreen.State.Over }
-        assertEquals(MacScreen.State.Over("This isn't the Mac you allowed before. If you set it up again, forget its screen first.", isOtherMac = true), s.state)
+        assertEquals(MacScreen.State.Over("This isn't the Mac you allowed before. If you set it up again, tap \"Forget the Mac from before\", then compare the numbers.", isOtherMac = true), s.state)
         assertEquals(1, face.reasons.size)
         assertEquals("the right one is still known", 1, kept().size)
         withContext(main) { s.forget() }
         assertTrue(face.keys.isEmpty())
         go(s)
         s.reaches("the new one is compared") { it is MacScreen.State.Compare }
+    }
+
+    @Test
+    fun `forgetting one Mac's screen leaves the others`() = runBlocking {
+        fun known(blob: String) = KnownMac("AQ==", FlowE2E.b64(blob.toByteArray()), "Aw==")
+        val a = face.make()
+        val b = face.make()
+        val all = mapOf("a" to known(String(a.blob)), "b" to known(String(b.blob)))
+        saved.write(Json.encodeToString(all))
+        MacScreen.forget("c", saved, face)
+        assertEquals(all, kept())
+        MacScreen.forget("a", saved, face)
+        assertEquals(all - "a", kept())
+        assertEquals("only its own key", setOf(String(b.blob)), face.keys.keys.toSet())
     }
 
     @Test

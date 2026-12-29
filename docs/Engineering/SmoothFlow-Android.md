@@ -45,6 +45,8 @@ page is composed, so what has to outlast opening another page belongs there.
 - **A pairing link from outside the app is asked about first,** with the Mac's name and the address that
   would be dialled: any web page can open one. A code scanned in the app or a link pasted there pairs at
   once. The phone's own camera app counts as outside. See `OutsidePairing.kt`.
+- **Forgetting a Mac** also forgets that it let this phone see its screen. A Mac whose key has changed is
+  refused; the button for that is right under the message, on the page of the Mac's screen.
 - **The pearls** are drawn with OpenGL ES 3.0, two points for each dp. Without it the Pearls button is
   not there. A picture that stands still draws nothing.
 - **Dark mode and larger text** don't rebuild the activity; Compose follows them.

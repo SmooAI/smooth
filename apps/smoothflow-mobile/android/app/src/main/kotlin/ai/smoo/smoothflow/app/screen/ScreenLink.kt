@@ -43,7 +43,7 @@ object ScreenLink {
     ) {
         /** [known]: the key kept from last time. Any other Mac is refused, not asked about. */
         fun check(commit: Commit, known: String?) {
-            if (known != null && known != mac) throw GuardProblem("This isn't the Mac you allowed before. If you set it up again, forget its screen first.", isOtherMac = true)
+            if (known != null && known != mac) throw GuardProblem("This isn't the Mac you allowed before. If you set it up again, tap \"Forget the Mac from before\", then compare the numbers.", isOtherMac = true)
             val said = joined("offer", name.toByteArray(), bytes(mac), bytes(once), bytes(commit.hash))
             if (!P256.isSigned(said, bytes(signature), bytes(mac))) throw GuardProblem("The Mac's answer couldn't be trusted.")
         }

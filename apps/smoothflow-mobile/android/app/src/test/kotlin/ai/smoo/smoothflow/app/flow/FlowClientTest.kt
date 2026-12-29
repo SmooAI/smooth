@@ -70,7 +70,12 @@ class FlowClientTest {
         val settings = FlowSettingsRepository(MemoryText(start.encode()), start, scope.backgroundScope)
         val pairings = PairingRepository(saved)
         var resets = 0
-        val client = FlowClient(store, settings, pairings, scope.backgroundScope, "Pixel", { Wire(it).also(wires::add) }, { resets++ })
+        val forgotten = mutableListOf<String>()
+        var canForget = true
+        val client = FlowClient(store, settings, pairings, scope.backgroundScope, "Pixel", { Wire(it).also(wires::add) }, { resets++ }, {
+            check(canForget) { "locked" }
+            forgotten += it
+        })
     }
 
     private val paired = FlowPairing("daemon-a", "studio", "01".repeat(32), "", 0, address, "phone-old")
@@ -235,7 +240,7 @@ class FlowClientTest {
         val long = at("https://studio.tail1.ts.net.${"a".repeat(60)}.evil.example.test")!!
         assertEquals("the end says whose it is", 61, long.length)
         assertTrue(long.startsWith("…") && long.endsWith("a.evil.example.test"))
-        assertEquals("your Mac", OutsidePairing.name(link.copy(label = "\u202e\n ")))
+        assertEquals("a Mac", OutsidePairing.name(link.copy(label = "\u202e\n ")))
         assertEquals(40, OutsidePairing.name(link.copy(label = "x".repeat(500))).length)
     }
 
@@ -283,6 +288,25 @@ class FlowClientTest {
         f.client.wake()
         runCurrent()
         assertEquals(1, f.wires.size)
+    }
+
+    @Test
+    fun `forgetting a Mac forgets what else is kept for it`() = runTest {
+        val f = fixture(saved(paired, paired.copy(daemonDevice = "daemon-b")), toMac)
+        sealed(f)
+        f.client.say("Paired with other.")
+        f.client.unpair("daemon-b")
+        runCurrent()
+        assertEquals(listOf("daemon-b"), f.forgotten)
+        assertNull(f.client.pairing.value.message)
+        assertEquals("the one in use stays", toMac.tailnetMac, f.settings.value.tailnetMac)
+        assertEquals(1, f.wires.size)
+        // And the pairing goes also when the rest can't be read.
+        f.canForget = false
+        f.client.unpair("daemon-a")
+        runCurrent()
+        assertTrue(f.pairings.load().isEmpty())
+        assertNull(f.settings.value.tailnetMac)
     }
 
     @Test
