@@ -302,6 +302,15 @@ final class ComputerEngine {
         return (copy(root, kAXWindowsAttribute) as? [AXUIElement])?.first
     }
 
+    /// For a person who takes over: they have to see what they use.
+    func raise(_ app: App) {
+        guard let root = try? element(app) else { return }
+        AXUIElementSetAttributeValue(root, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        guard let w = (try? frontWindow(app)) ?? nil else { return }
+        AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+    }
+
     private func focused(_ app: App) throws -> AXUIElement? {
         try copy(element(app), kAXFocusedUIElementAttribute).map { $0 as! AXUIElement } // swiftlint:disable:this force_cast
     }

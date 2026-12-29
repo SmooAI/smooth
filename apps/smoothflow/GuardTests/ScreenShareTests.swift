@@ -24,7 +24,19 @@ private final class Source: ScreenSource, @unchecked Sendable {
     func whole() {}
     var inputs: [ScreenTalk.FromPhone] = []
     func input(_ m: ScreenTalk.FromPhone) { inputs.append(m); looked.signal() }
+    var followed: [AgentWindow?] = []
+    func follow(_ w: AgentWindow?) { followed.append(w) }
     func stop() { isRunning = false }
+}
+
+/// Stands in for `ComputerUse`.
+private final class Desk: AgentDesk, @unchecked Sendable {
+    var tell: (@Sendable (ScreenTalk.Agents, AgentWindow?) -> Void)?
+    var said: [ScreenTalk.FromPhone] = []
+    let heard = DispatchSemaphore(value: 0)
+    func phoneCame(_: UUID, _ tell: @escaping @Sendable (ScreenTalk.Agents, AgentWindow?) -> Void) { self.tell = tell; heard.signal() }
+    func phoneSaid(_: UUID, _ m: ScreenTalk.FromPhone) { said.append(m); heard.signal() }
+    func phoneLeft(_: UUID) { tell = nil; heard.signal() }
 }
 
 /// The phone's side, over a real socket pair.
@@ -212,6 +224,79 @@ final class ScreenShareTests: XCTestCase {
         XCTAssertEqual(listed.first?["since"] as? Double, 5)
         _ = try use.handle("phones.forget", agent: "SmoothFlow", ["phone": "p1"])
         XCTAssertTrue(share.allowed.isEmpty)
+    }
+
+    private func known() throws -> Phone {
+        try ScreenPhones(drawer: box).add(.init(phone: "p1", name: "iPhone", key: face.publicKey.x963Representation, once: face.publicKey), now: Date())
+        return try Phone(share, face: face)
+    }
+
+    /// An older phone gives up on a word it doesn't know, so it must never get this one.
+    @MainActor func testAPhoneHearsAboutAgentsOnlyOnceItAsks() throws {
+        let desk = Desk()
+        share.desk = desk
+        let phone = try known()
+        guard case let .said(.displays(d)) = phone.hear() else { return XCTFail("no displays") }
+        XCTAssertEqual(d.map(\.tellsAgents), [true])
+        // Before it asked, it can't say anything about them either.
+        phone.say(.takeOver)
+        phone.say(.look(.init(display: 1, rect: CGRect(x: 0, y: 0, width: 100, height: 100), width: 100, height: 100)))
+        guard case .picture = phone.hear() else { return XCTFail("no picture") }
+        XCTAssertNil(desk.tell)
+        XCTAssertEqual(desk.said, [])
+
+        phone.say(.agents)
+        XCTAssertEqual(desk.heard.wait(timeout: .now() + 5), .success)
+        let window = AgentWindow(id: 9, frame: CGRect(x: 100, y: 50, width: 400, height: 300))
+        let now = ScreenTalk.Agents(work: .init(agent: "ivy", app: "Notes"), window: window.display(named: "Notes", from: .zero))
+        desk.tell?(now, window)
+        XCTAssertEqual(phone.hear(), .said(.agents(now)))
+        XCTAssertEqual(source.followed, [window])
+        // Again is a sign of life.
+        for m: ScreenTalk.FromPhone in [.agents, .answer(question: UUID(), with: .no), .takeOver, .handBack, .stopAgents] {
+            phone.say(m)
+            XCTAssertEqual(desk.heard.wait(timeout: .now() + 5), .success)
+            XCTAssertEqual(desk.said.last, m)
+        }
+        phone.wire.hangUp()
+        until("it is gone") { desk.tell == nil }
+    }
+
+    /// A Mac that knows nothing of agents doesn't say it does.
+    @MainActor func testWithoutAgentsNothingIsPromised() throws {
+        guard case let .said(.displays(d)) = try known().hear() else { return XCTFail("no displays") }
+        XCTAssertNil(d.first?.tellsAgents)
+    }
+
+    @MainActor func testTheAgentsWindowIsOnlyLookedAt() throws {
+        let desk = Desk()
+        share.desk = desk
+        let phone = try known()
+        _ = phone.hear()
+        phone.say(.agents)
+        XCTAssertEqual(desk.heard.wait(timeout: .now() + 5), .success)
+        func look(_ id: UInt32) { phone.say(.look(.init(display: id, rect: CGRect(x: 300, y: 0, width: 500, height: 100), width: 100, height: 100))) }
+        // No window yet: nothing to show, and nothing to click on.
+        look(ScreenTalk.agentWindow)
+        phone.say(.button(.left, isDown: true))
+        // Heard after both.
+        phone.say(.agents)
+        XCTAssertEqual(desk.heard.wait(timeout: .now() + 5), .success)
+        XCTAssertTrue(source.looks.isEmpty && source.inputs.isEmpty)
+        let window = AgentWindow(id: 9, frame: CGRect(x: 100, y: 50, width: 400, height: 300))
+        desk.tell?(.init(window: window.display(named: "Notes", from: .zero)), window)
+        guard case .said(.agents) = phone.hear() else { return XCTFail("not told") }
+        look(ScreenTalk.agentWindow)
+        XCTAssertEqual(source.looked.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(source.looks.map(\.rect), [CGRect(x: 300, y: 0, width: 100, height: 100)], "kept inside the window")
+        for m: ScreenTalk.FromPhone in [.point(display: 1, at: .zero), .button(.left, isDown: true), .scroll(.init(width: 0, height: 5)), .type("a"), .key("return"), .button(.left, isDown: false)] { phone.say(m) }
+        XCTAssertEqual(source.looked.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(source.inputs, [.button(.left, isDown: false)], "only letting go")
+        look(1)
+        XCTAssertEqual(source.looked.wait(timeout: .now() + 5), .success)
+        phone.say(.type("a"))
+        XCTAssertEqual(source.looked.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(source.inputs.last, .type("a"))
     }
 
     @MainActor func testNobodyThereIsNo() throws {

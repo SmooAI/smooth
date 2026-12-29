@@ -41,7 +41,7 @@ final class ScreenInput {
             post(ev)
         case let .type(s): for c in s { type(c) }
         case let .key(k): if let k = ComputerKey(k) { press(k) }
-        case .look, .drew, .whole: break
+        default: break
         }
     }
 

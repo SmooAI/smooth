@@ -403,3 +403,37 @@ test('the screen: one ticket, one line, and only with a face', async () => {
         await server.close();
     }
 });
+
+test('agents on the Mac: only a phone that asks hears about them, and only the shown question counts', async () => {
+    const { Screen } = await import('./board/screen.mjs');
+    const s = new Screen();
+    const heard = [];
+    s.goOn({ question: { id: 'q1', agent: 'ivy', app: 'Mail', isSensitive: true } });
+    assert.deepEqual(s.names, { work: null, question: { agent: 'ivy', app: 'Mail' }, held: false });
+    s.listeners.add((a) => heard.push(a));
+    s.hearAboutAgents({ answer: { question: 'q0', with: 'once' } });
+    s.hearAboutAgents({ answer: { question: 'q1', with: 'always' } });
+    assert.equal(heard.length, 0);
+    s.hearAboutAgents({ answer: { question: 'q1', with: 'once' } });
+    assert.deepEqual(heard.at(-1), { isHeld: false, work: { agent: 'ivy', app: 'Mail' } });
+    s.hearAboutAgents({ takeOver: {} });
+    assert.equal(s.names.held, true);
+    s.hearAboutAgents({ stopAgents: {} });
+    assert.deepEqual(heard.at(-1), { isHeld: false });
+
+    const server = createMockFlowServer({ port: 0, host: '127.0.0.1', quiet: true });
+    await server.listening;
+    const c = await connect(server.port());
+    try {
+        c.send({ type: 'flow.mock.screen', agents: { work: { agent: 'ivy', app: 'Notes' } } });
+        c.send({ type: 'flow.board', ask: 'agents', with: {}, seq: 7 });
+        assert.deepEqual((await c.next((m) => m.type === 'flow.board' && m.ref === 7)).data, {
+            work: { agent: 'ivy', app: 'Notes' },
+            question: null,
+            held: false,
+        });
+    } finally {
+        c.ws.close();
+        await server.close();
+    }
+});

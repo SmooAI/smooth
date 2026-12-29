@@ -37,6 +37,17 @@ final class MacScreen: Identifiable {
     @ObservationIgnored private(set) var pointer: CGPoint?
     /// Whether fingers move the Mac's pointer. Otherwise they move the picture.
     var isUsable: Bool { display?.takesInput == true }
+    /// What agents do on the Mac now. nil from a Mac that doesn't tell.
+    private(set) var agents: ScreenTalk.Agents?
+    /// Shows the window an agent uses, whatever covers it there.
+    var isWatching: Bool { display?.id == ScreenTalk.agentWindow }
+    /// To the agent's window, as soon as the Mac says where that is.
+    @ObservationIgnored var goesToAgent = false
+    /// Asked for here, so this phone goes to what the person took over.
+    @ObservationIgnored private var isTakingOver = false
+    @ObservationIgnored private var isHandingBack = false
+    /// When this phone last said that it is still there.
+    @ObservationIgnored private var listenedAt: Double = 0
     /// Where the Mac last had it.
     @ObservationIgnored private var reported: CGPoint?
     /// Moved here and not told yet.
@@ -81,6 +92,7 @@ final class MacScreen: Identifiable {
         isAway = false
         (state, displays, display, window, pointer, asked, last) = (.connecting, [], nil, nil, nil, nil, nil)
         (reported, isMoved, ownUntil, gliding, unscrolled) = (nil, false, 0, .zero, .zero)
+        (agents, isTakingOver, isHandingBack, listenedAt) = (nil, false, false, 0)
         running = Task { [weak self] in
             guard let self else { return }
             do { try await run() } catch {
@@ -107,7 +119,10 @@ final class MacScreen: Identifiable {
     func left() {
         guard running != nil else { return }
         // The digits stay for a look back: the person may be on their way to the Mac's question.
-        if case .compare = state { close() } else { end("Closed while you were in another app.") }
+        if case .compare = state { close() } else {
+            goesToAgent = goesToAgent || isWatching
+            end("Closed while you were in another app.")
+        }
         isAway = true
     }
 
@@ -155,6 +170,7 @@ final class MacScreen: Identifiable {
                 await write(all)
                 began(d)
             case let .said(.pointer(id, at)): moved(id, at)
+            case let .said(.agents(a)): heard(a)
             case let .said(.ended(why)):
                 if all[mac]?.isAsked == true {
                     all[mac] = nil
@@ -173,14 +189,83 @@ final class MacScreen: Identifiable {
         displays = d
         state = .live
         if let first = d.first(where: { $0.id == display?.id }) ?? d.first { choose(first) }
+        // Not to an older Mac: it gives up on a word it doesn't know.
+        if tellsAgents { say(.agents) }
     }
+
+    private var tellsAgents: Bool { displays.contains { $0.tellsAgents == true } }
 
     func choose(_ d: ScreenTalk.Display) {
         guard d != display else { return }
+        let before = display?.id == d.id ? window : nil
         display = d
         (reported, isMoved) = (nil, false)
-        window = view.width > 0 ? ScreenWindow(display: d.size, view: view, center: pointer) : nil
+        if d.id == ScreenTalk.agentWindow {
+            // All of it at first. When it grows on the Mac, who saw all of it still does.
+            let zoom = before.map { $0.zoom <= $0.whole * 1.01 ? 0 : $0.zoom } ?? 0
+            pointer = nil
+            window = view.width > 0 ? ScreenWindow(display: d.size, view: view, zoom: zoom, center: before?.center) : nil
+        } else {
+            window = view.width > 0 ? ScreenWindow(display: d.size, view: view, center: pointer) : nil
+        }
         asked = nil
+    }
+
+    // MARK: agents
+
+    func heard(_ a: ScreenTalk.Agents) {
+        let wasHeld = agents?.isHeld ?? false
+        if agents != a { agents = a }
+        if a.isHeld {
+            if goesToAgent || !wasHeld && (isTakingOver || isWatching) { goToDisplay(with: a.window) }
+            (isTakingOver, goesToAgent) = (false, false)
+        } else if let w = a.window {
+            if goesToAgent || isHandingBack || isWatching { choose(w) }
+            (goesToAgent, isHandingBack) = (false, false)
+        } else if isWatching { goToDisplay(with: nil) }
+    }
+
+    /// The agent's own window, or back to the whole screen.
+    func watch(_ isOn: Bool) {
+        if isOn, let w = agents?.window { choose(w) } else if !isOn { goToDisplay(with: nil) }
+    }
+
+    func takeOver() {
+        (isTakingOver, isHandingBack) = (true, false)
+        say(.takeOver)
+    }
+
+    /// Whoever gives it back wants to see what comes of it.
+    func handBack() {
+        isHandingBack = true
+        say(.handBack)
+    }
+
+    func stopAgents() {
+        (goesToAgent, isHandingBack) = (false, false)
+        say(.stopAgents)
+    }
+
+    func answer(_ q: ScreenTalk.Agents.Question, _ a: ScreenTalk.Answer) {
+        guard !(q.isSensitive && a == .always) else { return }
+        say(.answer(question: q.id, with: a))
+    }
+
+    /// The display the window is on, with the pointer in the middle of it, where fingers count.
+    private func goToDisplay(with w: ScreenTalk.Display?) {
+        guard let w else {
+            if isWatching, let first = displays.first { choose(first) }
+            return
+        }
+        let at = CGPoint(x: w.place.midX, y: w.place.midY)
+        guard let d = displays.first(where: { $0.id != ScreenTalk.everything && $0.place.contains(at) }) ?? displays.first else { return }
+        let r = w.place.offsetBy(dx: -d.place.minX, dy: -d.place.minY)
+        choose(d)
+        window?.show(r)
+        if isUsable {
+            pointer = ScreenTalk.kept(CGPoint(x: r.midX, y: r.midY), on: d.id, of: displays)
+            isMoved = true
+        } else { follows = false }
     }
 
     func resized(to v: CGSize) {
@@ -201,6 +286,8 @@ final class MacScreen: Identifiable {
     }
 
     func moved(_ id: UInt32, _ at: CGPoint) {
+        // From before the Mac knew.
+        if isWatching { return }
         if id != display?.id {
             // Said before the Mac knew what is looked at.
             if display?.id == ScreenTalk.everything { return }
@@ -281,6 +368,17 @@ final class MacScreen: Identifiable {
     /// Once for every frame the phone draws.
     func tick(seconds: Double, now: Double, scale: CGFloat, isPinching: Bool) {
         guard state == .live, let display, var w = window else { return }
+        // So that the Mac can tell a phone that only looks from one that is gone.
+        if tellsAgents, now - listenedAt > 20 {
+            if listenedAt > 0 { say(.agents) }
+            listenedAt = now
+        }
+        // Before the pointer: the Mac takes none while it thinks this phone only looks at a window.
+        if asked == nil {
+            let l = w.look(display.id, pixels: scale)
+            (asked, askedAt) = (l, now)
+            say(.look(l))
+        }
         if isUsable {
             use(seconds: seconds, now: now)
             if let pointer {

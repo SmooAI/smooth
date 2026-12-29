@@ -227,6 +227,8 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
             "team" => team(st, Json(read(with)?)).await,
             "template" => template(st, Json(read(with)?)).await,
             "vault" => vault(&st.guard, with).await,
+            // Only to be read. Answers and Stop go over the screen's sealed line: an agent can reach this one.
+            "agents" => agents(&st.guard).await,
             "attach" => tokio::task::spawn_blocking(move || crate::flow_files::take(&st.files, with))
                 .await
                 .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
@@ -247,13 +249,39 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
 /// they sign and seal it between themselves. Only what a phone says goes through here.
 #[cfg(unix)]
 async fn vault(guard: &Path, with: Value) -> Result<Json<Value>, Failure> {
-    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
     let what = with["do"].as_str().unwrap_or_default();
     if !["hello", "questions", "yes", "no"].contains(&what) {
         return Err(failure(StatusCode::NOT_FOUND, "This Mac can't do that yet. Update Smooth on it."));
     }
+    let answer = ask_guard(guard, &json!({"method": format!("vault.phone.{what}"), "agent": "phone", "params": with})).await?;
+    if let Some(why) = answer["error"]["message"].as_str() {
+        return Err(failure(StatusCode::BAD_REQUEST, why));
+    }
+    Ok(Json(answer["result"].clone()))
+}
+
+/// Which agent uses the Mac or wants to, for the phone's Home (SMOODEV-4324): names from
+/// SmoothFlow Guard and nothing else, whatever it may say besides.
+#[cfg(unix)]
+async fn agents(guard: &Path) -> Result<Json<Value>, Failure> {
+    let answer = ask_guard(guard, &json!({"method": "now", "agent": "phone", "params": {}})).await?;
+    let now = &answer["result"];
+    // One from before this knows no such question.
+    let Some(held) = now["held"].as_bool() else {
+        return Err(failure(StatusCode::NOT_FOUND, "This Mac can't do that yet. Update SmoothFlow on it."));
+    };
+    let names = |v: &Value| match (v["agent"].as_str(), v["app"].as_str()) {
+        (Some(agent), Some(app)) => json!({"agent": agent, "app": app}),
+        _ => Value::Null,
+    };
+    Ok(Json(json!({"work": names(&now["work"]), "question": names(&now["question"]), "held": held})))
+}
+
+/// One line there, one line back.
+#[cfg(unix)]
+async fn ask_guard(guard: &Path, line: &Value) -> Result<Value, Failure> {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
     let shut = || failure(StatusCode::SERVICE_UNAVAILABLE, "SmoothFlow isn't open on your Mac, or needs an update there.");
-    let line = json!({"method": format!("vault.phone.{what}"), "agent": "phone", "params": with});
     let ask = async {
         let mut stream = tokio::net::UnixStream::connect(guard).await?;
         stream.write_all(format!("{line}\n").as_bytes()).await?;
@@ -264,17 +292,19 @@ async fn vault(guard: &Path, with: Value) -> Result<Json<Value>, Failure> {
     let Ok(Ok(said)) = tokio::time::timeout(TIMEOUT, ask).await else {
         return Err(shut());
     };
-    let answer: Value = serde_json::from_str(&said).map_err(|_| shut())?;
-    if let Some(why) = answer["error"]["message"].as_str() {
-        return Err(failure(StatusCode::BAD_REQUEST, why));
-    }
-    Ok(Json(answer["result"].clone()))
+    serde_json::from_str(&said).map_err(|_| shut())
 }
 
 #[cfg(not(unix))]
 #[allow(clippy::unused_async, reason = "the same call as on a Mac")]
 async fn vault(_: &Path, _: Value) -> Result<Json<Value>, Failure> {
     Err(failure(StatusCode::NOT_FOUND, "Only a Mac has the vault for now."))
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unused_async, reason = "the same call as on a Mac")]
+async fn agents(_: &Path) -> Result<Json<Value>, Failure> {
+    Err(failure(StatusCode::NOT_FOUND, "Agents only use the apps of a Mac for now."))
 }
 
 async fn gate(State(st): State<BoardState>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, req: Request, next: Next) -> Response {
@@ -936,6 +966,51 @@ mod tests {
         );
         for other in ["fill", "../vault.fill", "", "click"] {
             assert_eq!(answer(st.clone(), "vault", json!({"do": other})).await.0, StatusCode::NOT_FOUND, "{other}");
+        }
+    }
+
+    /// SMOODEV-4324: names to read. Nothing a client sends gets through, so nothing can be answered this way.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn who_uses_the_mac_is_only_read() {
+        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = state(tmp.path().to_str().unwrap());
+        st.guard = tmp.path().join("app.sock").into();
+        let (status, v) = answer(st.clone(), "agents", json!({})).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{v}");
+
+        let listener = tokio::net::UnixListener::bind(&st.guard).unwrap();
+        let guard = tokio::spawn(async move {
+            let mut heard = vec![];
+            for said in [
+                json!({"result": {"held": false, "work": {"agent": "ivy", "app": "Notes", "pid": 5}, "question": {"id": "x", "agent": "bob", "app": "Mail"}, "text": "secret"}}),
+                json!({"result": {"held": true}}),
+                json!({"error": {"message": "app is missing"}}),
+            ] {
+                let (mut c, _) = listener.accept().await.unwrap();
+                let (r, mut w) = c.split();
+                let mut line = String::new();
+                tokio::io::BufReader::new(r).read_line(&mut line).await.unwrap();
+                heard.push(serde_json::from_str::<Value>(&line).unwrap());
+                w.write_all(format!("{said}\n").as_bytes()).await.unwrap();
+            }
+            heard
+        });
+        let (status, v) = answer(st.clone(), "agents", json!({"method": "answer", "do": "stop", "id": "x"})).await;
+        assert_eq!(
+            (status, v),
+            (
+                StatusCode::OK,
+                json!({"held": false, "work": {"agent": "ivy", "app": "Notes"}, "question": {"agent": "bob", "app": "Mail"}})
+            )
+        );
+        let (_, v) = answer(st.clone(), "agents", Value::Null).await;
+        assert_eq!(v, json!({"held": true, "work": null, "question": null}));
+        let (status, _) = answer(st.clone(), "agents", Value::Null).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "a Guard from before this");
+        for asked in guard.await.unwrap() {
+            assert_eq!(asked, json!({"method": "now", "agent": "phone", "params": {}}));
         }
     }
 }

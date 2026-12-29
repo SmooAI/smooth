@@ -23,6 +23,9 @@ function joined(what, ...parts) {
     );
 }
 
+/** Stands for the window an agent uses. */
+const AGENT_WINDOW = 0xffffffff;
+
 const nonce = (n) => {
     const b = Buffer.alloc(12);
     b.writeBigUInt64BE(BigInt(n), 4);
@@ -45,6 +48,34 @@ export class Screen {
         /** What fingers and keys did, moves aside. */
         this.inputs = [];
         this.pointer = [960, 540];
+        /** Agents that use the Mac, as in `Agents` in ScreenTalk.swift. */
+        this.agents = { isHeld: false };
+        /** What the phone said about them. */
+        this.said = [];
+        this.listeners = new Set();
+    }
+
+    /** What goes on changes; only phones that asked hear it. */
+    goOn(change) {
+        this.agents = Object.fromEntries(Object.entries({ ...this.agents, ...change }).filter(([, v]) => v != null));
+        for (const tell of this.listeners) tell(this.agents);
+    }
+
+    /** For Home: names, and nothing to answer with. */
+    get names() {
+        const only = (v) => (v ? { agent: v.agent, app: v.app } : null);
+        return { work: only(this.agents.work), question: only(this.agents.question), held: this.agents.isHeld };
+    }
+
+    hearAboutAgents(m) {
+        this.said.push(m);
+        const q = this.agents.question;
+        if (m.answer && q && m.answer.question === q.id && !(q.isSensitive && m.answer.with === 'always')) {
+            this.goOn({ question: null, ...(m.answer.with === 'no' ? {} : { work: { agent: q.agent, app: q.app } }) });
+        }
+        if (m.stopAgents) this.goOn({ work: null, window: null, isHeld: false });
+        if (m.takeOver) this.goOn({ isHeld: true });
+        if (m.handBack) this.goOn({ isHeld: false });
     }
 
     ticket() {
@@ -60,7 +91,17 @@ export class Screen {
     }
 
     get told() {
-        return { digits: this.digits, looks: this.looks, drew: this.drew, inputs: this.inputs, pointer: this.pointer, waits: Boolean(this.waiting) };
+        return {
+            digits: this.digits,
+            looks: this.looks,
+            drew: this.drew,
+            inputs: this.inputs,
+            pointer: this.pointer,
+            waits: Boolean(this.waiting),
+            agents: this.agents,
+            said: this.said,
+            listeners: this.listeners.size,
+        };
     }
 
     take(ws, send, ticket) {
@@ -78,8 +119,11 @@ export class Screen {
             const p = Buffer.from(picture);
             p.writeUInt32BE(++number, 1);
             p.writeUInt32BE(display, 5);
+            // The same picture, as large as the agent's window.
+            if (display === AGENT_WINDOW) [0, 0, ...(this.agents.window?.size ?? [1, 1])].forEach((v, i) => p.writeFloatBE(v, 9 + 4 * i));
             seal(p);
         };
+        const tell = (agents) => say({ agents: { _0: agents } });
         const start = () => {
             live = true;
             this.phones.add(b64(reveal.key));
@@ -89,7 +133,7 @@ export class Screen {
                 { id: 2, name: 'Studio Display', size, scale: 2 },
             ];
             const all = { id: 0, name: 'All displays', size: [3840, 1080], scale: 2, origin: [0, 0] };
-            const usable = [all, { ...two[0], origin: [0, 0] }, { ...two[1], origin: [1920, 0] }].map((d) => ({ ...d, takesInput: true }));
+            const usable = [all, { ...two[0], origin: [0, 0] }, { ...two[1], origin: [1920, 0] }].map((d) => ({ ...d, takesInput: true, tellsAgents: true }));
             say({ displays: { _0: this.isUsable ? usable : two } });
             show(this.isUsable ? 0 : 1);
             if (this.isUsable) return say({ pointer: { display: 0, at: this.pointer } });
@@ -101,6 +145,7 @@ export class Screen {
         };
         ws.on('close', () => {
             clearInterval(timer);
+            this.listeners.delete(tell);
             // The question stays for a phone that left; a yes counts when it comes back.
             if (this.waiting?.ws === ws) this.waiting.isGone = true;
         });
@@ -140,12 +185,19 @@ export class Screen {
                     this.waiting.ws = ws;
                     return;
                 }
+                if (m.agents && !this.listeners.has(tell)) {
+                    this.listeners.add(tell);
+                    tell(this.agents);
+                }
+                if (this.listeners.has(tell) && (m.answer || m.stopAgents || m.takeOver || m.handBack)) this.hearAboutAgents(m);
                 if (m.whole) show(this.looks.at(-1)?.display ?? (this.isUsable ? 0 : 1));
-                if (m.point) {
+                // Only to look at.
+                const isWatching = this.looks.at(-1)?.display === AGENT_WINDOW;
+                if (m.point && !isWatching) {
                     this.pointer = m.point.at;
                     say({ pointer: m.point });
                 }
-                if (m.button || m.scroll || m.type || m.key) this.inputs.push(m);
+                if (!isWatching && (m.button || m.scroll || m.type || m.key)) this.inputs.push(m);
                 if (m.drew) this.drew = m.drew._0;
                 if (m.look) {
                     const other = m.look._0.display !== (this.looks.at(-1)?.display ?? (this.isUsable ? 0 : 1));

@@ -246,6 +246,88 @@ final class SmoothFlowUITests: XCTestCase {
         _ = waitFor("sessions.list")
     }
 
+    /// From Home to the agent's window, then over to the person and back (SMOODEV-4324).
+    func testAnAgentIsWatchedTakenOverHandedBackAndStopped() throws {
+        let mac = try MockObserver(url: mockURL)
+        defer { mac.close() }
+        var told: [String: Any] = [:], asked = 2000
+        func ask(_ with: [String: Any] = [:]) {
+            asked += 1
+            mac.send(["channel": "flow", "type": "flow.mock.screen", "ref": asked].merging(with) { $1 })
+            XCTAssertTrue(mac.wait(timeout: 10) { m in
+                guard m["type"] as? String == "flow.mock.screen.ok", m["ref"] as? Int == asked else { return false }
+                told = m
+                return true
+            })
+        }
+        func display() -> Int? { ask(); return (told["looks"] as? [[String: Any]])?.last?["display"] as? Int }
+        func said() -> [String] { ask(); return (told["said"] as? [[String: Any]] ?? []).compactMap { $0.keys.first } }
+        func words(_ id: String, _ s: String) { XCTAssertTrue(waitUntil(timeout: 10) { self.element(id).exists && self.element(id).label.contains(s) }, "\(id) should say \(s)") }
+        let window: [String: Any] = ["id": 4_294_967_295, "name": "Notes", "size": [1200, 800], "scale": 2, "origin": [2100, 150], "takesInput": false]
+        let q = UUID().uuidString, sensitive = UUID().uuidString
+
+        _ = waitFor("sessions.list")
+        XCTAssertFalse(element("home.agent").exists)
+        ask(["agents": ["question": ["id": q, "agent": "ivy", "app": "Notes", "isSensitive": false]]])
+        words("home.agent", "ivy wants to use Notes")
+        keepShot("agent-home-asks")
+        element("home.agent").tap()
+        XCTAssertTrue(waitUntil(timeout: 15) { self.element("screen.digits").exists || self.element("screen.canvas").exists })
+        if element("screen.digits").exists { ask(["allow": true]) }
+        words("screen.question", "ivy wants to use Notes")
+        XCTAssertTrue(element("screen.question.always").exists)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        keepShot("agent-question")
+        element("screen.question.once").tap()
+        words("screen.agent", "ivy is using Notes")
+        XCTAssertFalse(element("screen.question").exists)
+
+        // It came for the agent, so it goes to its window once there is one.
+        ask(["agents": ["window": window]])
+        XCTAssertTrue(waitUntil(timeout: 5) { display() == 4_294_967_295 })
+        _ = waitFor("screen.agent.whole")
+        XCTAssertFalse(element("screen.keyboard").exists, "only to look at")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keepShot("agent-watch")
+        element("screen.agent.whole").tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { display() == 0 })
+        waitFor("screen.agent.watch").tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { display() == 4_294_967_295 })
+
+        element("screen.agent.takeOver").tap()
+        words("screen.agent", "You have taken over. ivy waits.")
+        XCTAssertTrue(waitUntil(timeout: 5) { display() == 2 }, "the display the window is on")
+        ask()
+        XCTAssertEqual(told["pointer"] as? [Double], [780, 550], "in the middle of the window")
+        _ = waitFor("screen.keyboard")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        keepShot("agent-taken-over")
+        element("screen.agent.handBack").tap()
+        words("screen.agent", "ivy is using Notes")
+        XCTAssertTrue(waitUntil(timeout: 5) { display() == 4_294_967_295 })
+
+        ask(["agents": ["question": ["id": sensitive, "agent": "bob", "app": "Mail", "isSensitive": true]]])
+        words("screen.question", "bob wants to use Mail")
+        XCTAssertFalse(element("screen.question.always").exists)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        let turned = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        (turned.name, turned.lifetime) = ("agent-question-landscape", .keepAlways)
+        add(turned)
+        element("screen.question.no").tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !self.element("screen.question").exists })
+        XCUIDevice.shared.orientation = .portrait
+
+        waitFor("screen.agent.stop").tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !self.element("screen.agent").exists })
+        XCTAssertTrue(waitUntil(timeout: 5) { display() == 0 })
+        XCTAssertEqual(said(), ["answer", "takeOver", "handBack", "answer", "stopAgents"])
+        waitFor("screen.close").tap()
+        _ = waitFor("sessions.list")
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("home.agent").exists })
+    }
+
     /// Fingers are the Mac's mouse, and the keyboard is its keyboard.
     func testTheMacIsUsedFromThePhone() throws {
         let mac = try MockObserver(url: mockURL)

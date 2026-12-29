@@ -43,6 +43,56 @@ final class ScreenTalkTests: XCTestCase {
         XCTAssertNil(old.takesInput)
     }
 
+    /// As it is written, for whoever writes the other side in another language.
+    func testWhatIsSaidAboutAgents() throws {
+        let id = UUID(uuidString: "0D3C4C3C-4F0B-4C8E-9A43-0C6C6E3D1B11")!
+        func text(_ v: some Encodable) throws -> String {
+            let e = JSONEncoder()
+            e.outputFormatting = .sortedKeys
+            return try String(decoding: e.encode(v), as: UTF8.self)
+        }
+        let said: [(ScreenTalk.FromPhone, String)] = [
+            (.agents, #"{"agents":{}}"#), (.stopAgents, #"{"stopAgents":{}}"#), (.takeOver, #"{"takeOver":{}}"#), (.handBack, #"{"handBack":{}}"#),
+            (.answer(question: id, with: .once), #"{"answer":{"question":"0D3C4C3C-4F0B-4C8E-9A43-0C6C6E3D1B11","with":"once"}}"#),
+        ]
+        for (m, written) in said {
+            XCTAssertEqual(try text(m), written)
+            XCTAssertEqual(try JSONDecoder().decode(ScreenTalk.FromPhone.self, from: Data(written.utf8)), m)
+        }
+        let now = ScreenTalk.FromMac.agents(.init(work: .init(agent: "ivy", app: "Notes"), question: .init(id: id, agent: "bob", app: "Mail", isSensitive: true), isHeld: true,
+                                                  window: .init(id: ScreenTalk.agentWindow, name: "Notes", size: CGSize(width: 800, height: 600), scale: 2, origin: CGPoint(x: 10, y: 20), takesInput: false)))
+        XCTAssertEqual(try text(now), #"{"agents":{"_0":{"isHeld":true,"question":{"agent":"bob","app":"Mail","id":"0D3C4C3C-4F0B-4C8E-9A43-0C6C6E3D1B11","isSensitive":true},"window":{"id":4294967295,"name":"Notes","origin":[10,20],"scale":2,"size":[800,600],"takesInput":false},"work":{"agent":"ivy","app":"Notes"}}}}"#)
+        XCTAssertEqual(try ScreenTalk.message(ScreenTalk.bytes(.said(now))), .said(now))
+        XCTAssertEqual(try ScreenTalk.message(Data([0]) + Data(#"{"agents":{"_0":{"isHeld":false}}}"#.utf8)), .said(.agents(.init())))
+    }
+
+    /// Phones and Macs from before this, as they were written then.
+    func testOlderOnesUnderstandWhatTheyGet() throws {
+        struct OldDisplay: Codable { var id: UInt32, name: String, size: CGSize, scale: CGFloat, origin: CGPoint?, takesInput: Bool? }
+        enum OldFromMac: Codable { case asking, displays([OldDisplay]), pointer(display: UInt32, at: CGPoint), ended(String) }
+        enum OldFromPhone: Codable { case whole, drew(UInt32) }
+        var d = small
+        d.tellsAgents = true
+        let told = try JSONEncoder().encode(ScreenTalk.FromMac.displays([d]))
+        guard case let .displays(got) = try JSONDecoder().decode(OldFromMac.self, from: told) else { return XCTFail("not displays") }
+        XCTAssertEqual(got.first?.name, "Small")
+        // Why each is asked first.
+        XCTAssertThrowsError(try JSONDecoder().decode(OldFromMac.self, from: JSONEncoder().encode(ScreenTalk.FromMac.agents(.init()))))
+        XCTAssertThrowsError(try JSONDecoder().decode(OldFromPhone.self, from: JSONEncoder().encode(ScreenTalk.FromPhone.agents)))
+        let old = try JSONDecoder().decode(ScreenTalk.Display.self, from: Data(#"{"id":1,"name":"One","size":[10,20],"scale":2,"takesInput":true}"#.utf8))
+        XCTAssertNil(old.tellsAgents)
+    }
+
+    func testAWindowIsShownWhole() {
+        var w = ScreenWindow(display: big, view: phone)
+        w.show(CGRect(x: 1000, y: 500, width: 800, height: 600))
+        XCTAssertEqual(w.zoom, 0.5)
+        XCTAssertEqual(w.center, CGPoint(x: 1400, y: 800))
+        XCTAssertTrue(w.rect.contains(CGRect(x: 1000, y: 500, width: 800, height: 600)))
+        w.show(CGRect(x: 0, y: 0, width: 10, height: 10))
+        XCTAssertEqual(w.zoom, ScreenWindow.most)
+    }
+
     private let small = ScreenTalk.Display(id: 5, name: "Small", size: CGSize(width: 1000, height: 600), scale: 2, origin: CGPoint(x: 1500, y: -600), takesInput: true)
     private let large = ScreenTalk.Display(id: 6, name: "Large", size: CGSize(width: 2000, height: 1000), scale: 1, origin: .zero, takesInput: true)
 

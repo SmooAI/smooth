@@ -95,5 +95,8 @@ struct ComputerPolicy: Equatable {
         for key in once.keys where key.hasPrefix(mine) { once[key] = nil }
     }
 
+    /// Nobody is there to say more: everyone has to ask again, for every app.
+    mutating func stopAll() { (once, always) = ([:], []) }
+
     private static func key(_ agent: String, _ bundleId: String) -> String { agent + "\n" + bundleId }
 }

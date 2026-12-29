@@ -14,6 +14,9 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
     private var streaming: UInt32?
     private var latest: [UInt32: CVPixelBuffer] = [:]
     private var look: ScreenTalk.Look?
+    /// What `agentWindow` stands for, and which of them is captured.
+    private var window: AgentWindow?
+    private var captured: AgentWindow?
     private var encoder: VTCompressionSession?
     private var size = CGSize.zero
     private var number: UInt32 = 0
@@ -58,6 +61,9 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
         return CGGetActiveDisplayList(16, &ids, &n) == .success ? Array(ids.prefix(Int(n))) : []
     }
 
+    /// The top left of all displays together.
+    static var corner: CGPoint { place(ScreenTalk.everything)?.origin ?? .zero }
+
     private static func place(_ id: UInt32) -> CGRect? {
         if id != ScreenTalk.everything { return active.contains(id) ? CGDisplayBounds(id) : nil }
         let all = active.reduce(CGRect.null) { $0.union(CGDisplayBounds($1)) }
@@ -84,15 +90,32 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
             polish?.cancel()
             for s in streams.values { s.stopCapture { _ in } }
             if let encoder { VTCompressionSessionInvalidate(encoder) }
-            (send, streams, streaming, latest, encoder, pointer) = (nil, [:], nil, [:], nil, nil)
+            (send, streams, streaming, latest, encoder, pointer, captured) = (nil, [:], nil, [:], nil, nil, nil)
         }
     }
 
     func look(_ l: ScreenTalk.Look) {
         queue.async { [self] in
             guard send != nil, look != l else { return }
+            // It wasn't told meanwhile.
+            if look?.display == ScreenTalk.agentWindow, l.display != ScreenTalk.agentWindow { lastPointer = nil }
             look = l
             if streaming == l.display { encode() } else { capture(l.display) }
+        }
+    }
+
+    func follow(_ w: AgentWindow?) {
+        queue.async { [self] in
+            window = w
+            guard send != nil, streaming == ScreenTalk.agentWindow, let w else { return }
+            guard w.id == captured?.id, w.scale == captured?.scale, let s = streams[ScreenTalk.agentWindow] else { return capture(ScreenTalk.agentWindow) }
+            // Moved only: the picture stays the same.
+            guard w.frame.size != captured?.frame.size else { return }
+            captured = w
+            s.updateConfiguration(Self.configuration(Self.pixels(w))) { [weak self] error in
+                guard error != nil, let self else { return }
+                queue.async { if self.streams[ScreenTalk.agentWindow] === s { self.capture(ScreenTalk.agentWindow) } }
+            }
         }
     }
 
@@ -117,7 +140,8 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
 
     private func capture(_ display: UInt32) {
         for s in streams.values { s.stopCapture { _ in } }
-        (streams, streaming, latest, needsWhole) = ([:], display, [:], true)
+        (streams, streaming, latest, needsWhole, captured) = ([:], display, [:], true, nil)
+        if display == ScreenTalk.agentWindow { return captureWindow() }
         let wanted = display == ScreenTalk.everything ? Self.active : [display]
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] content, error in
             guard let self else { return }
@@ -130,39 +154,82 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
         }
     }
 
+    /// The window itself, without what covers it.
+    private func captureWindow() {
+        guard let w = window else { return }
+        captured = w
+        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { [weak self] content, _ in
+            guard let self else { return }
+            queue.async {
+                guard self.send != nil, self.streaming == ScreenTalk.agentWindow, self.captured?.id == w.id, self.streams.isEmpty else { return }
+                guard let found = content?.windows.first(where: { $0.windowID == w.id }) else { return self.captureWindowSoon() }
+                self.begin(SCContentFilter(desktopIndependentWindow: found), Self.pixels(self.captured ?? w), as: ScreenTalk.agentWindow)
+            }
+        }
+    }
+
+    /// It may only have been about to open or close.
+    private func captureWindowSoon() {
+        (streams, captured) = ([:], nil)
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, send != nil, streaming == ScreenTalk.agentWindow, streams.isEmpty, captured == nil else { return }
+            captureWindow()
+        }
+    }
+
+    private static func pixels(_ w: AgentWindow) -> CGSize { CGSize(width: (w.frame.width * w.scale).rounded(), height: (w.frame.height * w.scale).rounded()) }
+
     private func begin(_ d: SCDisplay) {
-        let filter = SCContentFilter(display: d, excludingWindows: []), c = SCStreamConfiguration()
-        (c.width, c.height) = (Int(filter.contentRect.width * CGFloat(filter.pointPixelScale)), Int(filter.contentRect.height * CGFloat(filter.pointPixelScale)))
+        let filter = SCContentFilter(display: d, excludingWindows: []), k = CGFloat(filter.pointPixelScale)
+        begin(filter, CGSize(width: filter.contentRect.width * k, height: filter.contentRect.height * k), as: d.displayID)
+    }
+
+    private static func configuration(_ pixels: CGSize) -> SCStreamConfiguration {
+        let c = SCStreamConfiguration()
+        (c.width, c.height) = (Int(pixels.width), Int(pixels.height))
         c.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         c.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         c.colorSpaceName = CGColorSpace.sRGB
         // The phone draws its own, which moves at once.
         c.showsCursor = false
         c.queueDepth = 5
-        let s = SCStream(filter: filter, configuration: c, delegate: self)
+        // Only for a window: the picture starts at its edge.
+        c.ignoreShadowsSingleWindow = true
+        return c
+    }
+
+    private func begin(_ filter: SCContentFilter, _ pixels: CGSize, as id: UInt32) {
+        let s = SCStream(filter: filter, configuration: Self.configuration(pixels), delegate: self)
         do { try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue) } catch { return fail(error.localizedDescription) }
-        streams[d.displayID] = s
-        s.startCapture { [self] error in if let error { queue.async { self.fail(error.localizedDescription) } } }
+        streams[id] = s
+        s.startCapture { [self] error in if let error { queue.async { self.lost(s, error) } } }
     }
 
     func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of _: SCStreamOutputType) {
         let info = (CMSampleBufferGetSampleAttachmentsArray(b, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
         // Without a picture nothing changed.
         guard let id = streams.first(where: { $0.value === s })?.key, let raw = info?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete, let p = b.imageBuffer else { return }
+        // One from before the window changed its size would be stretched.
+        if id == ScreenTalk.agentWindow, let want = captured.map(Self.pixels), abs(want.width - CGFloat(CVPixelBufferGetWidth(p))) > 2 || abs(want.height - CGFloat(CVPixelBufferGetHeight(p))) > 2 { return }
         latest[id] = p
         // Nothing to send for a display the phone doesn't look at right now.
         if let look, let r = part(id), r.intersects(look.rect) { encode() }
     }
 
     func stream(_ s: SCStream, didStopWithError error: any Error) {
-        queue.async { [self] in if streams.values.contains(where: { $0 === s }) { fail(error.localizedDescription) } }
+        queue.async { [self] in lost(s, error) }
+    }
+
+    private func lost(_ s: SCStream, _ error: any Error) {
+        guard let id = streams.first(where: { $0.value === s })?.key else { return }
+        if id == ScreenTalk.agentWindow { captureWindowSoon() } else { fail(error.localizedDescription) }
     }
 
     private func fail(_ why: String) { send?(.said(.ended("Your Mac's screen can't be shown: \(why)"))) }
 
     private func tellPointer() {
         // Told as a place on what the phone looks at, so not before it said.
-        guard let look, let p = CGEvent(source: nil)?.location else { return }
+        guard let look, look.display != ScreenTalk.agentWindow, let p = CGEvent(source: nil)?.location else { return }
         var id: CGDirectDisplayID = 0, n: UInt32 = 0
         guard CGGetDisplaysWithPoint(p, 1, &id, &n) == .success, n > 0 else { return }
         if look.display == ScreenTalk.everything { id = look.display }
@@ -177,6 +244,7 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
 
     /// Where a captured display is on what the phone looks at.
     private func part(_ id: UInt32) -> CGRect? {
+        if id == ScreenTalk.agentWindow { return captured.map { CGRect(origin: .zero, size: $0.frame.size) } }
         guard let streaming, let r = Self.place(id) else { return nil }
         if streaming != ScreenTalk.everything { return CGRect(origin: .zero, size: r.size) }
         return Self.place(streaming).map { r.offsetBy(dx: -$0.minX, dy: -$0.minY) }

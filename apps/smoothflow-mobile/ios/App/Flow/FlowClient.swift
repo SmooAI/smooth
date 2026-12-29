@@ -26,8 +26,19 @@ final class FlowClient {
         guard let self else { throw CancellationError() }
         return try await askBoard("vault", .object(with))
     })
+    /// Agents that use the Mac's apps.
+    @ObservationIgnored private(set) lazy var macAgents = MacAgents { [weak self] in
+        guard let self else { throw CancellationError() }
+        return try await askBoard("agents", .object([:]))
+    }
     /// The Mac's screen, for one time looking at it.
-    func screen() -> MacScreen {
+    func screen(atAgent: Bool = false) -> MacScreen {
+        let s = makeScreen()
+        s.goesToAgent = atAgent
+        return s
+    }
+
+    private func makeScreen() -> MacScreen {
         var face: any FaceKey = ChipKey()
         #if DEBUG
             if ProcessInfo.processInfo.environment["SMOOTHFLOW_UI_TEST"] == "1" { face = PretendKey() }

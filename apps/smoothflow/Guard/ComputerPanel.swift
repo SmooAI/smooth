@@ -23,10 +23,11 @@ final class ComputerPanel {
         let host = NSHostingView(rootView: ComputerPanelView(use: use, vault: vault, screen: screen))
         host.sizingOptions = [.intrinsicContentSize]
         panel.contentView = host
-        let agents = use.$question.combineLatest(use.$work, vault.$question), phone = screen.$question.combineLatest(screen.$watcher)
+        let atWork = use.$work.combineLatest(use.$isHeld).map { $0 != nil || $1 }
+        let agents = use.$question.combineLatest(atWork, vault.$question), phone = screen.$question.combineLatest(screen.$watcher)
         watching = agents.combineLatest(phone).receive(on: DispatchQueue.main).sink { [weak self] a, p in
             let isAsking = a.0 != nil || a.2 != nil || p.0 != nil
-            self?.place(isShown: isAsking || a.1 != nil || p.1 != nil, isAsking: isAsking, isPhone: p.0 != nil && a.2 == nil)
+            self?.place(isShown: isAsking || a.1 || p.1 != nil, isAsking: isAsking, isPhone: p.0 != nil && a.2 == nil)
         }
     }
 
@@ -57,7 +58,7 @@ struct ComputerPanelView: View {
             if let q = vault.question { VaultQuestionView(keeper: vault, q: q).id(q.id) } else if let q = screen.question { phone(q) } else if let q = use.question { asking(q) } else {
                 VStack(alignment: .leading, spacing: Theme.Space.sm) {
                     if let name = screen.watcher { watched(name) }
-                    if let w = use.work { working(w) }
+                    if use.isHeld { held(use.work) } else if let w = use.work { working(w) }
                 }
             }
         }
@@ -82,13 +83,13 @@ struct ComputerPanelView: View {
                 }
             }
             HStack(spacing: Theme.Space.sm) {
-                Button("Allow for an hour") { use.answer(.once) }.buttonStyle(PresencePrimaryButtonStyle())
+                Button("Allow for an hour") { use.answer(.once, to: q.id) }.buttonStyle(PresencePrimaryButtonStyle())
                     .accessibilityIdentifier("computer.once")
                 if !q.isSensitive {
-                    Button("Until SmoothFlow quits") { use.answer(.always) }.buttonStyle(PresenceSecondaryButtonStyle())
+                    Button("Until SmoothFlow quits") { use.answer(.always, to: q.id) }.buttonStyle(PresenceSecondaryButtonStyle())
                         .accessibilityIdentifier("computer.always")
                 }
-                Button("Don't allow") { use.answer(.no) }.buttonStyle(PresenceSecondaryButtonStyle())
+                Button("Don't allow") { use.answer(.no, to: q.id) }.buttonStyle(PresenceSecondaryButtonStyle())
                     .accessibilityIdentifier("computer.no")
             }
         }
@@ -141,8 +142,26 @@ struct ComputerPanelView: View {
             Text("\(w.agent) is using \(w.app)")
                 .font(Theme.TextStyle.callout)
                 .foregroundStyle(Color(Theme.ink))
-            Button("Stop") { use.stop() }.buttonStyle(PresenceSecondaryButtonStyle()).controlSize(.small)
-                .accessibilityIdentifier("computer.stop")
+            Button("Take over") { use.takeOver() }.buttonStyle(PresenceSecondaryButtonStyle()).controlSize(.small)
+                .accessibilityIdentifier("computer.takeOver")
+            stop
         }
+    }
+
+    private func held(_ w: ComputerUse.Work?) -> some View {
+        HStack(spacing: Theme.Space.sm) {
+            StateIndicator(kind: .quiet)
+            Text(w.map { "You have taken over. \($0.agent) waits." } ?? "You have taken over. Agents wait.")
+                .font(Theme.TextStyle.callout)
+                .foregroundStyle(Color(Theme.ink))
+            Button("Hand back") { use.handBack() }.buttonStyle(PresencePrimaryButtonStyle()).controlSize(.small)
+                .accessibilityIdentifier("computer.handBack")
+            stop
+        }
+    }
+
+    private var stop: some View {
+        Button("Stop") { use.stop() }.buttonStyle(PresenceSecondaryButtonStyle()).controlSize(.small)
+            .accessibilityIdentifier("computer.stop")
     }
 }

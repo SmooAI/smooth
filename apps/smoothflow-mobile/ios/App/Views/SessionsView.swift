@@ -45,7 +45,7 @@ struct SessionsView: View {
     }
 
     private var totalNeedsYou: Int {
-        boardAsks.count + store.count(.needsYou)
+        boardAsks.count + store.count(.needsYou) + (client.macAgents.now?.question == nil ? 0 : 1)
     }
 
     private var workingCount: Int {
@@ -66,6 +66,9 @@ struct SessionsView: View {
                 VStack(alignment: .leading, spacing: FlowTheme.Space.md) {
                     if store.filter == nil || store.filter == .needsYou {
                         heroSummary
+                        if let now = client.macAgents.now, store.connection == .connected, now.question != nil || store.filter == nil {
+                            MacAgentRow(now: now) { watched = client.screen(atAgent: true) }
+                        }
                     }
                     if store.filter == nil, notifications.shouldShowHomeBanner {
                         NotificationsOffLine(notifications: notifications)
@@ -136,6 +139,10 @@ struct SessionsView: View {
         .task(id: store.connection) {
             guard store.connection == .connected else { return }
             await client.board.follow()
+        }
+        .task(id: store.connection) {
+            guard store.connection == .connected else { return }
+            await client.macAgents.follow()
         }
     }
 
