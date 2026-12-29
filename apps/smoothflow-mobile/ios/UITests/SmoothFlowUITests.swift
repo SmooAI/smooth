@@ -694,9 +694,14 @@ final class SmoothFlowUITests: XCTestCase {
         waitFor(button).tap()
         app.buttons["Photos"].tap()
         let first = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'")).firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 20), "the photo library opens")
-        // Another app draws it, so it can only be tapped by its place.
-        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 60), "the photo library opens")
+        // Another app draws it, so it can only be tapped by its place, and one that has only
+        // just come up doesn't always notice.
+        let none = app.staticTexts["Select Photos"]
+        for _ in 1 ... 3 {
+            first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            if waitUntil(timeout: 10, { !none.exists }) { break }
+        }
         // The checkmark has no name of its own.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165)).tap()
         // A slow machine takes a while to read the photo, and only then it shows.

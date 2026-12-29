@@ -76,6 +76,14 @@ final class PhoneFilesTests: XCTestCase {
         XCTAssertEqual(mac.pieces.map { $0["at"] }, [.number(0), .number(4), .number(8)])
     }
 
+    func testASlowPhoneIsNotToldThatItsMacIsOld() {
+        let piece = FlowClient.limit("attach", .object([:]))
+        XCTAssertEqual(piece.seconds, 180)
+        XCTAssertTrue(piece.tooLate is CancellationError)
+        XCTAssertEqual(FlowClient.limit("card", .object([:])).tooLate as? BoardStore.Refusal, BoardStore.tooOld)
+        XCTAssertEqual(FlowClient.limit("start", .object(["clone": .string("x")])).seconds, 310)
+    }
+
     private func picture(_ size: CGSize) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
