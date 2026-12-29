@@ -1,0 +1,221 @@
+package ai.smoo.smoothflow.app
+
+import ai.smoo.smoothflow.app.flow.FlowConnection
+import ai.smoo.smoothflow.app.flow.obj
+import ai.smoo.smoothflow.app.flow.str
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Projects and agents, twin of the iPhone's `SmoothFlowUITests`. */
+@RunWith(AndroidJUnit4::class)
+class MockBoardUiTest : MockTest() {
+    /** Its own words, or those inside it. */
+    private fun says(tag: String, text: String) = has(hasTestTag(tag) and hasText(text, substring = true)) ||
+        compose.onAllNodes(hasTestTag(tag) and hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
+    /** It waits for the Mac. */
+    private fun openStart() {
+        until("the Mac") { graph.store.value.connection == FlowConnection.Connected }
+        tap("home.start")
+    }
+
+    @Test
+    fun aQuestionIsAnsweredOnHome() {
+        waitForTag("board.ask.bob")
+        waitForText("Redis or memory?")
+        waitForTag("board.ask.send.bob").assertIsNotEnabled()
+        type("board.ask.field.bob", "memory")
+        tap("board.ask.send.bob")
+        gone("board.ask.bob")
+    }
+
+    @Test
+    fun aProjectShowsWhatWasSaidAndTakesAMessage() {
+        scrollToTag("home.project.th-login1")
+        tap("home.project.th-login1")
+        waitForText("SMOODEV-1 · th-login1")
+        waitForText("I split it in")
+        tap("project.tab.tasks")
+        waitForText("Cache the keys")
+        tap("project.tab.changes")
+        waitForText("src/login.rs")
+        tap("project.tab.docs")
+        waitForText("Keys first.")
+        tap("project.composer.to.ada")
+        type("project.composer.field", "how far are you?")
+        tap("project.composer.send")
+        until("the line to be empty") { !says("project.composer.field", "how far") }
+        tap("project.tab.chat")
+        waitForText("how far are you?")
+        // An agent's page is a page further, and its project one back from there.
+        scrollToTag("project.crew.ada", list = "project.page")
+        tap("project.crew.ada")
+        waitForTag("agent.project")
+        back()
+        waitForTag("project.composer.field")
+        back()
+        waitForTag("sessions.list")
+    }
+
+    @Test
+    fun aProjectGetsAnotherName() {
+        scrollToTag("home.project.th-login1")
+        tap("home.project.th-login1")
+        tap("project.options")
+        tap("project.rename")
+        type("project.rename.field", "!")
+        tap("project.rename.save")
+        gone("project.rename.field")
+    }
+
+    @Test
+    fun helpersStandUnderWhoStartedThem() {
+        scrollToTag("home.agent.ivy")
+        until("uma") { has("home.agent.uma") }
+        assertTrue("uma is a line below ivy", top("home.agent.uma") > top("home.agent.ivy"))
+        assertTrue(says("home.runsOn.ivy", "Claude Code, Opus 5.6"))
+    }
+
+    @Test
+    fun aClosedAgentIsResumedAndItsTerminalIsOneTapAway() {
+        scrollToTag("home.agent.max")
+        assertTrue(says("home.agent.max", "Closed 3h ago"))
+        assertTrue(says("home.agent.max", "Codex, GPT-6.3 Astra"))
+        tap("home.agent.max")
+        waitForTag("resume.max")
+        assertFalse("nobody would read a message", has("agent.composer.field"))
+        back()
+        scrollToTag("resume.max")
+        tap("resume.max")
+        until("max to run") { has("home.terminal.max") || runCatching { scrollToTag("home.terminal.max") }.isSuccess }
+        tap("home.terminal.max")
+        waitForTag("session.terminal.screen")
+        until("the terminal to say something", 20_000) { says("session.terminal.screen", "Watching max") }
+    }
+
+    /** An agent on no pearl still has the steps and the files it wrote. */
+    @Test
+    fun anAgentWithoutAPearlShowsItsStepsAndDocs() {
+        scrollToTag("home.agent.ivy")
+        tap("home.agent.ivy")
+        tap("agent.tab.task")
+        waitForText("Measure it")
+        tap("agent.tab.docs")
+        waitForText("findings.md")
+        tap("agent.tab.chat")
+        type("agent.composer.field", "hello ivy")
+        tap("agent.composer.send")
+        until("the line to be empty") { !says("agent.composer.field", "hello ivy") }
+    }
+
+    /** A folder has a page, and an agent starts in it. */
+    @Test
+    fun aFolderOpensAndAnAgentStartsThere() {
+        scrollToTag("home.folders")
+        tap("home.folders")
+        scrollToTag("home.folder.smooth")
+        tap("home.folder.smooth")
+        waitForTag("folder.title")
+        waitForTag("folder.stands")
+        scrollToTag("folder.file.login-plan.md", list = "folder.page")
+        tap("folder.file.login-plan.md")
+        waitForText("The profile can wait.")
+        back()
+        scrollToTag("folder.file.before.html", list = "folder.page")
+        tap("folder.file.before.html")
+        waitForText("This file is 17 MB, too big to send to a phone. Open it on the Mac.")
+        scrollToTag("folder.file.login-audit.pdf", list = "folder.page")
+        tap("folder.file.login-audit.pdf")
+        waitForTag("file.page.0")
+        back()
+        scrollToTag("folder.start", list = "folder.page")
+        tap("folder.start")
+        waitForTag("start.folder.smooth").assertIsSelected()
+        type("start.said", "tidy folder")
+        tap("start.go")
+        // The agent's own page, which says where it is.
+        waitForTag("agent.composer.field")
+        assertTrue(says("agent.name", "tidy-folder"))
+    }
+
+    /** One sentence, a folder that isn't there yet, and a team. */
+    @Test
+    fun aTeamStartsInANewFolder() {
+        openStart()
+        type("start.said", "Build a recipe scaler")
+        tap("start.new")
+        waitForText("/dev/recipe-scaler")
+        assertTrue(says("start.go", "Start in recipe-scaler"))
+        // Nothing is in it to distrust.
+        node("start.trust").assertIsOn()
+        node("start.change").performScrollTo()
+        tap("start.change")
+        waitForTag("start.who.build").performScrollTo()
+        tap("start.who.build")
+        until("the team") { says("start.who", "1 helper") }
+        tap("start.go")
+        waitForTag("project.composer.field")
+        back()
+
+        // What the Mac refuses is said on the sheet, and nothing that was typed is lost.
+        openStart()
+        type("start.said", "look")
+        tap("start.clone")
+        node("start.trust").assertIsOff()
+        type("start.clone.from", "nonsense")
+        tap("start.go")
+        waitForText("is not a repository")
+        node("start.said").assertTextContains("look")
+    }
+
+    /** A plain terminal needs no words, and opens on the Mac. */
+    @Test
+    fun aTerminalStartsInAFolder() {
+        MockObserver(mockUrl).use { mac ->
+            assertTrue(mac.isOpen)
+            openStart()
+            tap("start.shell")
+            gone("start.said")
+            tap("start.folder.smooth")
+            waitForTag("start.go").assertIsEnabled()
+            tap("start.go")
+            assertTrue(
+                "no terminal was opened in the folder: ${mac.summary()}",
+                mac.waitFor(10_000) { it.obj("session")?.let { s -> s.str("kind") == "shell" && s.str("worktree") == "/Users/you/dev/smooai/smooth" } == true },
+            )
+        }
+    }
+
+    /** One field finds an agent, a project and a pearl, and opens each. */
+    @Test
+    fun searchFindsEverything() {
+        tap("home.search")
+        waitForTag("search.project.th-login1")
+        type("search.field", "quieter")
+        until("the pearl") { has(tagged("search.pearl.")) }
+        assertFalse(has("search.project.th-login1"))
+        compose.onNode(tagged("search.pearl."), useUnmergedTree = true).performClick()
+        waitForTag("project.composer.field")
+        type("project.composer.field", "quietly please")
+        tap("project.composer.send")
+        until("the start") { !says("project.composer.field", "quietly please") }
+        tap("nav.back")
+        tap("search.clear")
+        type("search.field", "ivy")
+        tap("search.agent.ivy")
+        waitForTag("agent.composer.field")
+    }
+}

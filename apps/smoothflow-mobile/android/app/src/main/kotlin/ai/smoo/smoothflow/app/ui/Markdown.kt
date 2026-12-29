@@ -114,9 +114,9 @@ internal object Markdown {
 }
 
 @Composable
-fun MarkdownText(source: String, modifier: Modifier = Modifier, style: TextStyle = Type.callout) {
+fun MarkdownText(source: String, modifier: Modifier = Modifier, style: TextStyle = Type.callout, fill: Boolean = true) {
     val blocks = remember(source) { Markdown.parse(source) }
-    SelectionContainer(modifier.fillMaxWidth()) {
+    SelectionContainer(if (fill) modifier.fillMaxWidth() else modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (block in blocks) {
                 when (block) {

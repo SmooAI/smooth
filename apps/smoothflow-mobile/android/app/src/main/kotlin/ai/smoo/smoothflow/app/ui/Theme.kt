@@ -1,5 +1,8 @@
 package ai.smoo.smoothflow.app.ui
 
+import ai.smoo.smoothflow.app.board.Agent
+import ai.smoo.smoothflow.app.board.Folder
+import ai.smoo.smoothflow.app.board.Project
 import ai.smoo.smoothflow.app.flow.FlowAttention
 import ai.smoo.smoothflow.app.flow.FlowState
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -168,6 +171,10 @@ enum class Indicator {
         }
 
     companion object {
+        fun of(agent: Agent): Indicator = if (!agent.isLive) DONE else if (agent.needsYou) ASK else if (agent.isWorking) ON else QUIET
+        fun of(project: Project): Indicator = if (project.needsYou) ASK else if (project.isWorking) ON else if (project.card.isDone) DONE else QUIET
+        fun of(folder: Folder): Indicator = if (folder.needsYou) ASK else if (folder.isWorking) ON else QUIET
+
         fun of(state: FlowState, attention: FlowAttention? = null): Indicator = when (state) {
             FlowState.NEEDS_YOU, FlowState.LIMITED -> ASK
             FlowState.WORKING, FlowState.STARTING -> ON

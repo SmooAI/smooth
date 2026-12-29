@@ -1,6 +1,7 @@
 package ai.smoo.smoothflow.app.ui
 
 import ai.smoo.smoothflow.app.FlowGraph
+import ai.smoo.smoothflow.app.board.Work
 import ai.smoo.smoothflow.app.flow.FlowBucket
 import ai.smoo.smoothflow.app.flow.FlowClient
 import ai.smoo.smoothflow.app.flow.FlowClientRules
@@ -21,7 +22,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -29,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -41,16 +45,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** Home: what needs you first (each answerable in place), then everything else. */
+/** Home: what needs you first (each answerable in place), then projects, then sessions. */
 @Composable
 fun SessionsScreen(graph: FlowGraph, onOpen: (HomeRoute) -> Unit, onConnect: () -> Unit) {
     val state by graph.store.state.collectAsStateWithLifecycle()
     val settings by graph.settings.settings.collectAsStateWithLifecycle()
     var showsEnded by rememberSaveable { mutableStateOf(false) }
     val notificationsOff = showsNotificationsOff(graph)
+    val boardState by graph.board.state.collectAsStateWithLifecycle()
+    val board = boardState.board
+    var showsEarlier by rememberSaveable { mutableStateOf(false) }
+    var showsFolders by rememberSaveable { mutableStateOf(false) }
+    var starts by rememberSaveable { mutableStateOf(false) }
+    // Agents that have a session row below.
+    val shown = remember(state.ordered) { state.ordered.filter { it.bucket != FlowBucket.DONE }.mapNotNull { it.agentSessionId }.toSet() }
+    val work = remember(board, shown) { board?.work(shown).orEmpty().distinctBy { it.id } }
+    val earlier = remember(board, shown) { board?.earlierAgents(shown).orEmpty() }
+    val folders = remember(board, shown) { board?.folders(shown).orEmpty() }
+    val asks = if (state.filter == null || state.filter == FlowBucket.NEEDS_YOU) remember(board) { board?.asks.orEmpty().distinctBy { it.who.name } } else emptyList()
+    val showsProjects = state.filter == null && (board != null || boardState.problem != null)
     val sections = state.sections
     val pinned = sections.firstOrNull { it.kind == FlowListSection.Kind.NEEDS_YOU }
-    val needYou = state.count(FlowBucket.NEEDS_YOU)
+    val needYou = (board?.asks?.size ?: 0) + state.count(FlowBucket.NEEDS_YOU)
+    val working = maxOf(state.count(FlowBucket.WORKING), board?.agents?.count { it.isWorking } ?: 0)
 
     Column(Modifier.fillMaxSize().background(Flow.ground).safeDrawingPadding()) {
         Header(state, settings, onConnect)
@@ -61,22 +78,93 @@ fun SessionsScreen(graph: FlowGraph, onOpen: (HomeRoute) -> Unit, onConnect: () 
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (state.connection == FlowConnection.Connected && (needYou > 0 || state.filter == null)) {
-                item("summary") { Summary(needYou, state.count(FlowBucket.WORKING), all = state.filter == null, tag = if (pinned != null) "sessions.group.needs-you" else "home.needsYou") }
+            if (state.connection == FlowConnection.Connected && (state.filter == null || (needYou > 0 && state.filter == FlowBucket.NEEDS_YOU))) {
+                item("summary") { Summary(needYou, working, all = state.filter == null, tag = if (pinned != null) "sessions.group.needs-you" else "home.needsYou") }
             }
             if (state.filter == null && notificationsOff) item("notifications") { NotificationsOffLine(graph) }
+            items(asks, key = { "ask:${it.who.name}" }) { BoardAskCard(graph, it, onOpen) }
             items(pinned?.sessions.orEmpty(), key = { "row:${it.id}" }) { SessionRow(it, state, graph.client, projectLabel(it)) { onOpen(HomeRoute.Session(it.id)) } }
-            if (state.visible.isEmpty()) {
+            if (showsProjects) {
+                item("projects") { ProjectsHeader(work.size) }
+                boardState.problem?.let { item("problem") { InlineError(it) } }
+                if (work.isEmpty() && boardState.problem == null) {
+                    item("none") {
+                        FlowCard {
+                            Text("No projects yet", style = Type.title, color = Flow.ink)
+                            Text("Press Start and say what you want. An agent gets going.", Modifier.padding(top = 2.dp), style = Type.caption, color = Flow.muted)
+                        }
+                    }
+                }
+                items(work, key = { it.id }) {
+                    when (it) {
+                        is Work.OnProject -> ProjectSummaryCard(it.project, onOpen)
+                        is Work.ByAgent -> AgentSummaryRow(graph, it.agent, onOpen, it.folder, it.helpers)
+                        is Work.InFolder -> FolderCard(it.folder, onOpen)
+                    }
+                }
+                if (earlier.isNotEmpty()) {
+                    item("earlier") { FoldLine("Closed earlier", earlier.size, showsEarlier, "home.earlier") { showsEarlier = !showsEarlier } }
+                    if (showsEarlier) items(earlier) { a -> AgentSummaryRow(graph, a, onOpen, board?.repos?.firstOrNull { it.root == a.root }?.project) }
+                }
+                if (folders.isNotEmpty()) {
+                    item("folders") { FoldLine("All folders", folders.size, showsFolders, "home.folders") { showsFolders = !showsFolders } }
+                    if (showsFolders) items(folders) { FolderCard(it, onOpen) }
+                }
+            }
+            val rest = sections.filter { it.kind != FlowListSection.Kind.NEEDS_YOU }
+            if (state.visible.isEmpty() && asks.isEmpty()) {
                 item("empty") { Empty(state, settings, { graph.store.setFilter(null) }, onConnect) }
             }
-            for (section in sections) {
-                if (section.kind == FlowListSection.Kind.NEEDS_YOU) continue
+            if (showsProjects && rest.isNotEmpty()) item("sessions") { Text("Sessions", Modifier.padding(top = 4.dp).semantics { heading() }, style = Type.title, color = Flow.ink) }
+            for (section in rest) {
                 val ended = section.kind == FlowListSection.Kind.ENDED
                 item("header:${section.id}") {
                     if (ended) FoldLine("Ended earlier", section.sessions.size, showsEnded, "sessions.ended") { showsEnded = !showsEnded } else GroupHeader(section)
                 }
                 if (!ended || showsEnded) items(section.sessions, key = { "row:${it.id}" }) { SessionRow(it, state, graph.client) { onOpen(HomeRoute.Session(it.id)) } }
             }
+        }
+        Hairline()
+        Dock(state.connection == FlowConnection.Connected, { starts = true }) { onOpen(HomeRoute.Search) }
+    }
+    if (starts) StartSheet(graph, null, onOpen) { starts = false }
+}
+
+@Composable
+private fun ProjectsHeader(count: Int) {
+    Row(Modifier.padding(top = 4.dp).semantics(mergeDescendants = true) { heading() }, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Projects", style = Type.title, color = Flow.ink)
+        if (count > 0) Text("$count", Modifier.clip(CircleShape).background(Flow.surfaceElevated).padding(horizontal = 7.dp, vertical = 2.dp), style = Type.caption, color = Flow.muted)
+    }
+}
+
+/** Always in reach: something new, and everything there is. */
+@Composable
+private fun Dock(canStart: Boolean, onStart: () -> Unit, onSearch: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        val tint = if (canStart) Color.White else Flow.faint
+        Row(
+            Modifier
+                .testTag("home.start")
+                .semantics(mergeDescendants = true) { contentDescription = "Start something new" }
+                .clip(CircleShape)
+                .background(if (canStart) Flow.coral else Flow.surfaceElevated)
+                .clickable(enabled = canStart, role = Role.Button, onClick = onStart)
+                .heightIn(min = Flow.touch)
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.Add, null, Modifier.size(18.dp), tint = tint)
+            Text("Start", style = Type.title, color = tint)
+        }
+        Row(
+            Modifier.weight(1f).testTag("home.search").clip(CircleShape).background(Flow.surface).border(1.dp, Flow.border, CircleShape).clickable(role = Role.Button, onClick = onSearch).heightIn(min = Flow.touch).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.Search, null, Modifier.size(18.dp), tint = Flow.muted)
+            Text("Search", style = Type.callout, color = Flow.muted)
         }
     }
 }

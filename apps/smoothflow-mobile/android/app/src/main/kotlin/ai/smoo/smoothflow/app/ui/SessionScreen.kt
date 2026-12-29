@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -121,16 +122,30 @@ fun SessionScreen(graph: FlowGraph, sessionId: String, onBack: () -> Unit) {
 
 /** The line at the bottom to write a message in. */
 @Composable
-fun Composer(text: String, onText: (String) -> Unit, hint: String, tag: String, canSend: Boolean, onSend: () -> Unit) {
+fun Composer(
+    text: String,
+    onText: (String) -> Unit,
+    hint: String,
+    tag: String,
+    canSend: Boolean,
+    icon: ImageVector = Icons.Default.ArrowUpward,
+    label: String = "Send",
+    /** Over the line: whom it goes to. */
+    above: (@Composable () -> Unit)? = null,
+    onSend: () -> Unit,
+) {
     val send = { if (canSend) onSend() }
-    Row(Modifier.fillMaxWidth().background(Flow.panelGround).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FlowField(
-            text, onText, hint, Modifier.weight(1f),
-            keyboard = KeyboardOptions(KeyboardCapitalization.Sentences, autoCorrectEnabled = true, imeAction = ImeAction.Send),
-            actions = KeyboardActions(onSend = { send() }),
-            field = Modifier.testTag("$tag.field"),
-        )
-        SquareButton(Icons.Default.ArrowUpward, "Send", send, Modifier.testTag("$tag.send"), enabled = canSend, main = true)
+    Column(Modifier.fillMaxWidth().background(Flow.panelGround).padding(vertical = if (above == null) 10.dp else 6.dp)) {
+        above?.invoke()
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowField(
+                text, onText, hint, Modifier.weight(1f),
+                keyboard = KeyboardOptions(KeyboardCapitalization.Sentences, autoCorrectEnabled = true, imeAction = ImeAction.Send),
+                actions = KeyboardActions(onSend = { send() }),
+                field = Modifier.testTag("$tag.field"),
+            )
+            SquareButton(icon, label, send, Modifier.testTag("$tag.send"), enabled = canSend, main = true)
+        }
     }
 }
 

@@ -19,6 +19,13 @@ import kotlinx.serialization.json.Json
 @Serializable
 sealed interface HomeRoute {
     @Serializable data class Session(val id: String) : HomeRoute
+    @Serializable data class OfFolder(val root: String) : HomeRoute
+    @Serializable data class OfProject(val root: String, val id: String) : HomeRoute
+    @Serializable data class OfAgent(val name: String, val terminal: Boolean = false) : HomeRoute
+
+    /** A pearl that the board may not list. */
+    @Serializable data class OfPearl(val root: String, val id: String, val title: String, val isFinished: Boolean) : HomeRoute
+    @Serializable data object Search : HomeRoute
 }
 
 /** The pages opened over Home, the last one on top. */
@@ -81,6 +88,9 @@ fun App(graph: FlowGraph) {
         // Without a Mac there is nothing else to do here.
         if (ready && isOffline && !settings.useMock && settings.tailnetMac == null && !showSetup && !showPair) showConnect = true
     }
+    // Projects and agents are fresh on every page, for as long as the app is in front.
+    val isConnected = state.connection == FlowConnection.Connected
+    WhileSeen(isConnected) { if (isConnected) graph.board.follow() }
     LaunchedEffect(showConnect, showSetup) { if (!showConnect && !showSetup) graph.finder.stop() }
 
     val held = rememberSaveableStateHolder()
@@ -96,6 +106,11 @@ fun App(graph: FlowGraph) {
             when (top) {
                 null -> SessionsScreen(graph, onOpen = pages::open, onConnect = { showConnect = true })
                 is HomeRoute.Session -> SessionScreen(graph, top.id, pages::back)
+                is HomeRoute.OfFolder -> FolderScreen(graph, top.root, pages::open, pages::back)
+                is HomeRoute.OfProject -> ProjectScreen(graph, top.root, top.id, null, pages::open, pages::back)
+                is HomeRoute.OfAgent -> AgentScreen(graph, top.name, top.terminal, pages::open, pages::back)
+                is HomeRoute.OfPearl -> ProjectScreen(graph, top.root, top.id, top, pages::open, pages::back)
+                HomeRoute.Search -> SearchScreen(graph, pages::open, pages::back)
             }
         }
         if (showConnect) ConnectSheet(graph, onSetup = { showConnect = false; showSetup = true }, onDismiss = { showConnect = false })

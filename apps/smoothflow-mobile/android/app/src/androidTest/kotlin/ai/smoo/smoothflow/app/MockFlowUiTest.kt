@@ -25,9 +25,10 @@ class MockFlowUiTest : MockTest() {
     fun sessionsListRendersFixtureWithStates() {
         waitForTag("sessions.row.fs-d3e842aa.needs_you")
         waitForTag("sessions.row.fs-3041bbbb.limited", 5_000)
-        scrollToTag("sessions.row.fs-1b8e05cc.working", "fs-1b8e05cc")
-        waitForText("usage limit · resumes at", 5_000)
         waitForText("allow: git push", 5_000)
+        scrollToTag("sessions.row.fs-3041bbbb.limited")
+        waitForText("usage limit · resumes at", 5_000)
+        scrollToTag("sessions.row.fs-1b8e05cc.working", "fs-1b8e05cc")
         until("connection label", 5_000) { compose.onAllNodes(hasTestTag("sessions.connection") and hasText("· connected", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         // The needs-you chip carries its count (the permission row, plus the limited one on this fixture).
         compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("sessions.filter.needs_you") and hasText("Needs you · ", substring = true) and !hasText("Needs you · 0")).fetchSemanticsNodes().isNotEmpty() }
@@ -57,15 +58,15 @@ class MockFlowUiTest : MockTest() {
         // Rows no other test mutates (the mock is stateful for the run, and steering leaves fs-3040dddd idle):
         // the done smooai row, the working smooth supervisor, the shell.
         scrollToTag("sessions.group.smooai")
-        waitForTag("sessions.row.fs-3033eeee.done", 5_000) // smooai's non-pinned rows are just this and fs-3040dddd
+        scrollToTag("sessions.row.fs-3033eeee.done") // smooai's non-pinned rows are just this and fs-3040dddd
         assertTrue("the smooai row sits under its header", top("sessions.row.fs-3033eeee.done") > top("sessions.group.smooai"))
 
         scrollToTag("sessions.group.smooth")
-        waitForTag("sessions.row.fs-1b8e05cc.working", 5_000) // working rows lead the group, done ones follow
+        scrollToTag("sessions.row.fs-1b8e05cc.working") // working rows lead the group, done ones follow
         assertTrue("the smooth row sits under its header", top("sessions.row.fs-1b8e05cc.working") > top("sessions.group.smooth"))
 
         scrollToTag("sessions.group.shells")
-        waitForTag("sessions.row.fs-devshell.working", 5_000)
+        scrollToTag("sessions.row.fs-devshell.working")
         val shells = top("sessions.group.shells")
         assertTrue("the shell sits under shells", top("sessions.row.fs-devshell.working") > shells)
         for (other in listOf("sessions.group.needs-you", "sessions.group.smooai", "sessions.group.smooth")) {
@@ -131,7 +132,7 @@ class MockFlowUiTest : MockTest() {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun terminalIsLiveGhosttyGridAndSendsKeys() {
-        waitForTag("sessions.row.fs-1b8e05cc.working")
+        scrollToTag("sessions.row.fs-1b8e05cc.working")
         MockObserver(mockUrl).use { observer ->
             node("sessions.row.fs-1b8e05cc.working").performClick()
             waitForTag("session.tab.terminal", 5_000)
@@ -308,7 +309,7 @@ class MockFlowUiTest : MockTest() {
 
         // An agent waiting on an approval refuses a review — said verbatim, comments kept.
         node("nav.back").performClick()
-        waitForTag("sessions.row.fs-d3e842aa.needs_you")
+        scrollToTag("sessions.row.fs-d3e842aa.needs_you")
         node("sessions.row.fs-d3e842aa.needs_you").performClick()
         waitForTag("session.tab.diff")
         node("session.tab.diff").performClick()

@@ -106,12 +106,13 @@ abstract class MockTest {
     protected fun scrollToTag(tag: String, session: String? = null, list: String = "sessions.list") {
         session?.let { until("session $it") { graph.store.value.sessions.containsKey(it) } }
         waitForTag(list)
-        node(list).performScrollToNode(hasTestTag(tag))
+        // The board comes a moment after the sessions do.
+        until("$tag in $list") { runCatching { node(list).performScrollToNode(hasTestTag(tag)) }.isSuccess }
         waitForTag(tag, 5_000)
     }
 
     /** Top of the node, or null when it isn't composed. */
-    protected fun topOrNull(tag: String): Float? = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
+    protected fun topOrNull(tag: String): Float? = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull { it.layoutInfo.isPlaced }?.positionInRoot?.y
     protected fun top(tag: String): Float = checkNotNull(topOrNull(tag)) { "$tag isn't on screen" }
 
     protected fun tagged(start: String, end: String = "") = SemanticsMatcher("$start*$end") { node ->

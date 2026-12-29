@@ -249,7 +249,7 @@ fun FlowField(
                     .background(Flow.fieldGround)
                     .border(1.dp, if (focused) Flow.borderFocused else Flow.borderStrong, shape)
                     .padding(horizontal = 12.dp, vertical = 12.dp),
-                contentAlignment = Alignment.CenterStart,
+                contentAlignment = if (minLines > 1) Alignment.TopStart else Alignment.CenterStart,
             ) {
                 if (value.isEmpty()) Text(hint, style = style, color = Flow.muted, maxLines = if (singleLine) 1 else 3, overflow = TextOverflow.Ellipsis)
                 inner()
@@ -292,7 +292,7 @@ fun FlowErrorBanner(error: String?, onDismiss: () -> Unit) {
 fun TopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
     Row(modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) IconButton(onBack, Modifier.testTag("nav.back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Flow.ink) }
-        Text(
+        if (title.isEmpty()) Spacer(Modifier.weight(1f)) else Text(
             title,
             Modifier.weight(1f).padding(start = if (onBack == null) 12.dp else 4.dp).semantics { heading() },
             style = Type.title,
