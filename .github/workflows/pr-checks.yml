@@ -172,6 +172,7 @@ jobs:
             # Toolchains come from mise.toml, read here by mise-action so the runner
             # and a developer's shell resolve identical versions.
             - name: Setup toolchains (mise)
+              if: steps.gate.outputs.run == 'true'
               uses: jdx/mise-action@v4
 
             - name: Build web UI
