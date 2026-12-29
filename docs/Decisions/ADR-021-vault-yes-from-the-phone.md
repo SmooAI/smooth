@@ -32,7 +32,7 @@ Whoever answers first, Mac or phone, counts. The rest is as in ADR-020: an hour,
 
 ## Consequences
 
-- The phone hears of a question only while SmoothFlow is open there. Push notifications come next: they will say that something waits, not what.
+- The phone hears of a question only while SmoothFlow is open there. Since SMOODEV-4340 a notification says that something waits, not what ([[../Engineering/SmoothFlow-iOS]]).
 - `apps/smoothflow/Guard/Shared/PhoneApproval.swift` is compiled into both apps. `apps/smoothflow-mobile/mock/board/vault.mjs` is a second implementation on purpose, and the UI test runs one against the other.
 
 ## Alternatives considered

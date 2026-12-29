@@ -395,12 +395,15 @@ final class VaultTests: XCTestCase {
     }
 
     func testAPhoneSaysYesWithoutAFinger() throws {
+        XCTAssertNil(keeper.waitsForThePhone)
         let (p, q, s) = try waiting()
+        XCTAssertEqual(keeper.waitsForThePhone, q.id)
         XCTAssertEqual([q.agent, q.site, q.choices[0].username], ["ivy", "shop.example.test", "ada"])
         XCTAssertFalse(String(decoding: s.question, as: UTF8.self).contains("hunter2"))
         let touched = finger.asked.count
         try yes(p, q, s)
         XCTAssertEqual(try fill()["password"], "hunter2-not-real")
+        XCTAssertNil(keeper.waitsForThePhone)
         XCTAssertEqual(finger.asked.count, touched)
         XCTAssertTrue(said { _ = try fill(agent: "other") }.contains("hasn't answered"), "for ivy only")
         keeper.refresh()

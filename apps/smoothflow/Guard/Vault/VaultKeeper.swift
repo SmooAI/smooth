@@ -304,6 +304,16 @@ final class VaultKeeper: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// Which question a connected phone could answer now. Its number says nothing about it.
+    var waitsForThePhone: String? {
+        let id = gate.withLock {
+            questions.first { a in
+                if case .fill = a.q.kind { now().timeIntervalSince(a.at) <= Self.questionLasts } else { false }
+            }?.q.id.uuidString
+        }
+        return phoneBook.all.isEmpty ? nil : id
+    }
+
     private static func forPhone(_ a: Asked, _ who: VaultPhones.Phone) -> PhoneApproval.Question {
         guard case let .fill(logins) = a.q.kind else { preconditionFailure("only logins go to a phone") }
         return .init(id: a.q.id.uuidString, phone: who.id, agent: a.q.agent, site: VaultOrigin.shown(a.q.origin), around: a.q.around.map(VaultOrigin.shown),

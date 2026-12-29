@@ -119,7 +119,12 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
             return ["forgotten": true]
         // Names only, for the phone's Home. Answers and Stop come over the phone's sealed line.
         case "now":
-            return DispatchQueue.main.sync { nowInNames }
+            var out = DispatchQueue.main.sync { nowInNames }
+            // Only that a sign-in waits for the phone, and whether somebody is at the Mac: a
+            // notification is for a person who isn't (SMOODEV-4340).
+            if let id = vault?.waitsForThePhone { out["signIn"] = id }
+            if let any = CGEventType(rawValue: ~0) { out["idle"] = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any) }
+            return out
         // Names only, and taking a permission away: open to any program, as above.
         case "phones":
             return ["phones": (screen?.allowed ?? []).map { ["id": $0.id, "name": $0.name, "since": $0.since.timeIntervalSince1970] as [String: Any] }]
