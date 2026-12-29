@@ -699,7 +699,9 @@ final class SmoothFlowUITests: XCTestCase {
         first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         // The checkmark has no name of its own.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165)).tap()
-        XCTAssertTrue(waitUntil(timeout: 20) { self.element("attached.item").label.contains("On your Mac") }, "\(element("attached.item").label)")
+        // A slow machine takes a while to read the photo, and only then it shows.
+        let item = waitFor("attached.item", timeout: 30)
+        XCTAssertTrue(waitUntil(timeout: 20) { item.label.contains("On your Mac") }, item.label)
     }
 
     func testAClosedAgentIsResumedAndItsTerminalIsOneTapAway() throws {
