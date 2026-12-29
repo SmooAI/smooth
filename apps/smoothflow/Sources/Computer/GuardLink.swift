@@ -21,7 +21,7 @@ final class GuardLink: ObservableObject {
         }
     }
 
-    /// A phone that sees this Mac's screen with only a face.
+    /// A phone that sees and controls this Mac with only a face.
     struct Phone: Identifiable, Equatable {
         var id: String
         var name: String
@@ -182,14 +182,14 @@ final class GuardLink: ObservableObject {
     }
 }
 
-/// Settings ▸ Phones: who sees this Mac's screen without being asked about again.
+/// Settings ▸ Phones: who sees and controls this Mac without being asked about again.
 struct ScreenPhonesList: View {
     @ObservedObject var link: GuardLink
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
-            Text("Phones that may see this screen").font(Theme.TextStyle.callout.weight(.medium)).foregroundStyle(Color(Theme.ink))
+            Text("Phones that may see and control this Mac").font(Theme.TextStyle.callout.weight(.medium)).foregroundStyle(Color(Theme.ink))
             if link.phones.isEmpty {
                 Text("None yet. Tap the display button at the top of SmoothFlow on your phone, then allow it here once.")
                     .font(Theme.TextStyle.caption)
@@ -206,7 +206,7 @@ struct ScreenPhonesList: View {
                     Button("Forget") { Task { await link.forgetPhone(p.id) } }
                         .buttonStyle(PresenceSecondaryButtonStyle())
                         .controlSize(.small)
-                        .help("Your Mac asks again the next time this phone wants to see the screen.")
+                        .help("Your Mac asks again the next time this phone connects.")
                 }
             }
         }

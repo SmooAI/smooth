@@ -32,7 +32,7 @@ The Mac shows who is watching, with Stop, the whole time. Locking the Mac ends i
 ## Consequences
 
 - The Mac has to be awake and unlocked, and SmoothFlow open.
-- Looking only, for now. Touch, keyboard, and watching agents use the Mac come next.
+- Watching agents use the Mac comes next.
 - `apps/smoothflow/Guard/Shared/ScreenLink.swift` is compiled into both apps. `apps/smoothflow-mobile/mock/board/screen.mjs` is a second implementation on purpose, and the UI test runs one against the other.
 
 ## Alternatives considered
@@ -53,3 +53,11 @@ The Mac shows who is watching, with Stop, the whole time. Locking the Mac ends i
 - The Mac checks that the screen can be seen before it asks. The phone keeps its key once it hears the displays, so a yes while the permission was off was asked for again every time.
 - A question whose phone hung up goes away, and the same phone asking again replaces its own.
 - Settings ▸ Phones on the Mac lists the phones that may see the screen, each with Forget.
+
+## Control (0.2.28, SMOODEV-4335)
+
+- **Allowed once for both.** A phone that may see the screen may also use the Mac. The key in its Secure Enclave and the face for every connection are the same, and a second question would come up on a Mac nobody is at. The question now says "see and control". Without Use Mac apps for the Guard, nothing the phone sends does anything, and the phone says so.
+- **The phone knows the pointer first.** It moves its own arrow at once and sends where it is, not how far it went, so nothing drifts. What the Mac reports counts again shortly after the finger rests.
+- **All displays are one more display**, number 0: the Guard puts them together before encoding, only the part in view. An older phone app shows it like any other.
+- **No typing to a stranger.** On a first connection the phone refuses a Mac that skips the comparison. Somebody in between who does ask can still show a fake screen to a person who never looks at the real one.
+- A held button is let go when the phone leaves.

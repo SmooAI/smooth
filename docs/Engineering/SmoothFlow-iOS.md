@@ -81,10 +81,15 @@ The display button at the top of Home shows the Mac's screen (`App/Screen/`, SMO
 
 - On the Mac, **See the screen** has to be on in SmoothFlow, Settings, Permissions. The
   first time, the Mac asks and both show the same six digits. After that it takes Face ID.
-- It opens at reading size and glides after the pointer. Moving it by hand stops that; the
-  pointer button starts it again. Pinch to zoom, double tap for all of the screen and back.
-- With several displays it goes along to the one the pointer is on, or you pick one.
-- The Mac has to be awake and unlocked. Looking only for now: no clicks or typing yet.
+- With **Use Mac apps** on as well, the phone is a trackpad: drag to move the pointer, tap
+  to click, hold and drag to drag and drop, two fingers for a right click or to scroll. The
+  pointer stays in the middle until the edge of the screen (`CanvasView`, `MacScreen.move`).
+- The bar has the keyboard, the mouse buttons, all of the screen at once, the displays and
+  help. ⌘, ⌥, ⌃ and ⇧ count for the next key.
+- Several displays show as one, arranged as on the Mac, or you pick one.
+- Without Use Mac apps, or with a Mac before 0.2.28, it is for looking: drag moves the
+  picture, which otherwise glides after the pointer, and a double tap shows all of it.
+- The Mac has to be awake and unlocked.
 - Leaving the app ends it, because iOS would cut the connection anyway. Coming back connects
   again. The Mac's question stays for five minutes meanwhile, so you can answer it through a
   VNC app on the same phone.

@@ -573,6 +573,8 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
         // has the code's link and what the phone answered so far.
         'flow.mock.screen': (ws, m) => {
             if (typeof m.allow === 'boolean') shared.answer(m.allow);
+            // A Mac that is only seen, as before 0.2.28.
+            if (typeof m.looking === 'boolean') shared.isUsable = !m.looking;
             ws.send(frame('flow.mock.screen.ok', { ref: m.ref ?? null, ...shared.told }));
         },
         'flow.mock.vault': (ws, m) => {

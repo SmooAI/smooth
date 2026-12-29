@@ -22,6 +22,8 @@ private final class Source: ScreenSource, @unchecked Sendable {
     }
     func drew(_: UInt32) {}
     func whole() {}
+    var inputs: [ScreenTalk.FromPhone] = []
+    func input(_ m: ScreenTalk.FromPhone) { inputs.append(m); looked.signal() }
     func stop() { isRunning = false }
 }
 
@@ -61,6 +63,27 @@ final class ScreenShareTests: XCTestCase {
         let end = Date() + 5
         while !done(), Date() < end { RunLoop.main.run(until: Date() + 0.01) }
         XCTAssertTrue(done(), what)
+    }
+
+    @MainActor func testFingersReachTheMacOnlyOnceAllowed() throws {
+        share.patience = 5
+        let phone = try Phone(share, face: face)
+        XCTAssertEqual(phone.hear(), .said(.asking))
+        until("the question") { share.question != nil }
+        phone.say(.type("too early"))
+        share.answer(false, to: share.question!)
+        guard case .said(.ended) = phone.hear() else { return XCTFail("it was allowed") }
+        XCTAssertTrue(source.inputs.isEmpty)
+        until("the answer is taken") { share.question == nil }
+
+        let other = try Phone(share, face: face)
+        XCTAssertEqual(other.hear(), .said(.asking))
+        until("the question") { share.question != nil }
+        share.answer(true, to: share.question!)
+        XCTAssertEqual(other.hear(), .said(.displays(source.displays)))
+        other.say(.button(.left, isDown: true))
+        XCTAssertEqual(source.looked.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(source.inputs, [.button(.left, isDown: true)])
     }
 
     @MainActor func testANewPhoneIsAskedAboutOnceAndThenSees() throws {

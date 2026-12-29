@@ -18,7 +18,17 @@ enum ScreenTalk {
         case drew(UInt32)
         /// It can't go on without a whole picture.
         case whole
+        /// The pointer goes there, dragging what a held button holds.
+        case point(display: UInt32, at: CGPoint)
+        case button(Button, isDown: Bool)
+        /// In points, the way the fingers went.
+        case scroll(CGSize)
+        case type(String)
+        /// Written like "cmd+shift+s", "return" or "down".
+        case key(String)
     }
+
+    enum Button: String, Codable, Sendable { case left, middle, right }
 
     struct Display: Codable, Equatable, Identifiable, Sendable {
         var id: UInt32
@@ -26,6 +36,35 @@ enum ScreenTalk {
         var size: CGSize
         /// Pixels in a point.
         var scale: CGFloat
+        /// Its top left among all displays, whose own top left is zero.
+        var origin: CGPoint?
+        /// Whether the Mac may be used, not only seen. nil from a Mac that can't yet.
+        var takesInput: Bool?
+
+        var place: CGRect { CGRect(origin: origin ?? .zero, size: size) }
+    }
+
+    /// Stands for all displays together, arranged as they are on the Mac.
+    static let everything: UInt32 = 0
+
+    /// What a phone may choose from, given displays where the Mac has them: with several, all together first.
+    static func choices(_ all: [Display]) -> [Display] {
+        let union = all.reduce(CGRect.null) { $0.union($1.place) }
+        guard let first = all.first, !union.isNull else { return [] }
+        let placed = all.map { d in
+            var d = d
+            d.origin = CGPoint(x: d.place.minX - union.minX, y: d.place.minY - union.minY)
+            return d
+        }
+        guard all.count > 1 else { return placed }
+        return [Display(id: everything, name: "All displays", size: union.size, scale: all.map(\.scale).max() ?? 1, origin: .zero, takesInput: first.takesInput)] + placed
+    }
+
+    /// The nearest place the pointer can be: displays of different sizes leave corners without one.
+    static func kept(_ p: CGPoint, on id: UInt32, of all: [Display]) -> CGPoint {
+        let places = id == everything ? all.filter { $0.id != everything }.map(\.place) : all.filter { $0.id == id }.map { CGRect(origin: .zero, size: $0.size) }
+        let near = places.map { r in CGPoint(x: min(max(p.x, r.minX), r.maxX - 1), y: min(max(p.y, r.minY), r.maxY - 1)) }
+        return near.min { hypot($0.x - p.x, $0.y - p.y) < hypot($1.x - p.x, $1.y - p.y) } ?? p
     }
 
     enum FromMac: Codable, Equatable, Sendable {
@@ -161,6 +200,20 @@ struct ScreenWindow: Equatable, Sendable {
         w.center.y += p.y < r.minY ? p.y - r.minY : max(0, p.y - r.maxY)
         w.keepInside()
         return w.center
+    }
+
+    /// With the pointer in the middle, as far as the display goes.
+    func holding(_ p: CGPoint) -> CGPoint {
+        var w = self
+        w.center = p
+        w.keepInside()
+        return w.center
+    }
+
+    /// There at once.
+    mutating func jump(to c: CGPoint) {
+        center = c
+        keepInside()
     }
 
     /// One frame of the way there, the same speed at any frame rate.

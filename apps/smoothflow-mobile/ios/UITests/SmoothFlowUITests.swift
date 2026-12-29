@@ -169,6 +169,8 @@ final class SmoothFlowUITests: XCTestCase {
             return grey.filter { $0 > 12 }.count > 64 * 64 / 2
         }
 
+        ask(["looking": true])
+        defer { ask(["looking": false]) }
         waitFor("home.screen").tap()
         let digits = waitFor("screen.digits").label
         ask()
@@ -223,6 +225,118 @@ final class SmoothFlowUITests: XCTestCase {
         let again = waitFor("screen.canvas")
         XCTAssertFalse(element("screen.digits").exists)
         XCTAssertTrue(waitUntil(timeout: 5) { isShown(again) })
+        waitFor("screen.close").tap()
+        _ = waitFor("sessions.list")
+    }
+
+    /// Fingers are the Mac's mouse, and the keyboard is its keyboard.
+    func testTheMacIsUsedFromThePhone() throws {
+        let mac = try MockObserver(url: mockURL)
+        defer { mac.close() }
+        var told: [String: Any] = [:], asked = 1000
+        func ask(_ with: [String: Any] = [:]) {
+            asked += 1
+            mac.send(["channel": "flow", "type": "flow.mock.screen", "ref": asked].merging(with) { $1 })
+            XCTAssertTrue(mac.wait(timeout: 10) { m in
+                guard m["type"] as? String == "flow.mock.screen.ok", m["ref"] as? Int == asked else { return false }
+                told = m
+                return true
+            })
+        }
+        func pointer() -> [Double] { ask(); return told["pointer"] as? [Double] ?? [] }
+        /// What came since the last time, in short: "left down", "type a", "scroll".
+        var seen = 0
+        func new() -> [String] {
+            ask()
+            let all = told["inputs"] as? [[String: Any]] ?? []
+            defer { seen = all.count }
+            return all.dropFirst(seen).map { m in
+                if let b = m["button"] as? [String: Any] { return "\(b["_0"] ?? "") \(b["isDown"] as? Bool == true ? "down" : "up")" }
+                if let t = m["type"] as? [String: Any] { return "type \(t["_0"] ?? "")" }
+                if let k = m["key"] as? [String: Any] { return "key \(k["_0"] ?? "")" }
+                return "scroll"
+            }
+        }
+        func expect(_ what: [String], _ why: String) {
+            var got: [String] = []
+            _ = waitUntil(timeout: 5) { got += new(); return got.count >= what.count }
+            XCTAssertEqual(got, what, why)
+        }
+
+        ask(["looking": false])
+        waitFor("home.screen").tap()
+        XCTAssertTrue(waitUntil(timeout: 15) { self.element("screen.digits").exists || self.element("screen.canvas").exists })
+        if element("screen.digits").exists { ask(["allow": true]) }
+        let canvas = waitFor("screen.canvas")
+        _ = waitFor("screen.keyboard")
+        _ = new()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        keepShot("control-start")
+
+        // The pointer goes with the finger; the picture goes past below it.
+        let start = pointer()
+        let middle = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.02, thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+        XCTAssertTrue(waitUntil(timeout: 5) { pointer()[0] > start[0] + 60 }, "it moved from \(start) to \(pointer())")
+        XCTAssertEqual(new(), [], "moving isn't clicking")
+
+        canvas.tap()
+        expect(["left down", "left up"], "a tap is a click")
+        canvas.doubleTap()
+        expect(["left down", "left up", "left down", "left up"], "two taps are two clicks")
+        canvas.twoFingerTap()
+        expect(["right down", "right up"], "two fingers are the right button")
+
+        let before = pointer()
+        middle.press(forDuration: 0.8, thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6)))
+        expect(["left down", "left up"], "holding is dragging")
+        XCTAssertLessThan(pointer()[0], before[0] - 60)
+
+        func wide() -> Double { ask(); return ((told["looks"] as? [[String: Any]])?.last?["rect"] as? [[Double]])?.last?.first ?? 0 }
+        let close = wide()
+        canvas.pinch(withScale: 0.4, velocity: -2)
+        XCTAssertTrue(waitUntil(timeout: 5) { wide() > close * 1.4 }, "a pinch shows more")
+        waitFor("screen.fit").tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { wide() >= 3839 }, "both displays fit")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keepShot("control-both-displays")
+        XCTAssertEqual(new().filter { $0 != "scroll" }, [], "a pinch clicks nothing")
+        waitFor("screen.fit").tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { wide() < 1000 }, "and back to reading size")
+
+        waitFor("screen.mouse").tap()
+        waitFor("screen.button.middle").tap()
+        expect(["middle down", "middle up"], "the middle button")
+        keepShot("control-buttons")
+        waitFor("screen.mouse").tap()
+
+        waitFor("screen.keyboard").tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitFor("screen.canvas").frame.maxY <= app.keyboards.firstMatch.frame.minY, "the picture ends above the keyboard")
+        app.typeText("hi")
+        expect(["type h", "type i"], "letters")
+        app.buttons["Command"].firstMatch.tap()
+        app.typeText("c")
+        expect(["key cmd+c"], "a shortcut")
+        app.typeText("c")
+        expect(["type c"], "⌘ counts once")
+        waitFor("screen.key.escape").tap()
+        app.typeText("\n")
+        expect(["key escape", "key return"], "keys")
+        keepShot("control-keyboard")
+        waitFor("screen.keyboard").tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !self.app.keyboards.firstMatch.exists })
+
+        waitFor("screen.help").tap()
+        waitForText(containing: "Drags and drops")
+        keepShot("control-help")
+        app.swipeDown(velocity: .fast)
+        app.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 5) { !self.app.staticTexts["Your fingers"].exists })
+        waitFor("screen.hide").tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !self.element("screen.close").exists })
+        keepShot("control-hidden")
+        waitFor("screen.show").tap()
         waitFor("screen.close").tap()
         _ = waitFor("sessions.list")
     }

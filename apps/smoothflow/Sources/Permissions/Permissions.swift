@@ -37,7 +37,7 @@ enum PermissionKind: String, CaseIterable, Identifiable {
         case .calendar: "Let agents check your schedule and book time for you."
         case .reminders: "Let agents read your reminders and add follow-ups."
         case .automation: "Let agents read and send texts through the Messages app."
-        case .useApps: "Let agents read, click and type in apps you choose. You are asked about each app first."
+        case .useApps: "Let agents read, click and type in apps you choose, after asking you about each one. Also lets an iPhone you allowed control this Mac."
         case .seeScreen: "See this screen on your iPhone, and let agents take a picture of an app you allowed. Each iPhone needs your yes here first."
         case .fullDiskAccess: "Let agents read Mail, Safari, and other protected folders on this Mac."
         }

@@ -34,6 +34,45 @@ final class ScreenTalkTests: XCTestCase {
         XCTAssertEqual(ScreenTalk.bounded(.init(display: 1, rect: all, width: 101, height: 301), on: size).width, 100)
     }
 
+    func testWhatAPhoneSaysArrivesAsSent() throws {
+        for m: ScreenTalk.FromPhone in [.point(display: 0, at: CGPoint(x: 1.5, y: 2)), .button(.middle, isDown: true), .scroll(CGSize(width: 1, height: -2)), .type("é\n"), .key("cmd+c")] {
+            XCTAssertEqual(try JSONDecoder().decode(ScreenTalk.FromPhone.self, from: JSONEncoder().encode(m)), m)
+        }
+        // From a Mac before 0.2.28.
+        let old = try JSONDecoder().decode(ScreenTalk.Display.self, from: Data(#"{"id":1,"name":"One","size":[10,20],"scale":2}"#.utf8))
+        XCTAssertNil(old.takesInput)
+    }
+
+    private let small = ScreenTalk.Display(id: 5, name: "Small", size: CGSize(width: 1000, height: 600), scale: 2, origin: CGPoint(x: 1500, y: -600), takesInput: true)
+    private let large = ScreenTalk.Display(id: 6, name: "Large", size: CGSize(width: 2000, height: 1000), scale: 1, origin: .zero, takesInput: true)
+
+    func testAllDisplaysComeFirstAndKeepTheirPlaces() {
+        let all = ScreenTalk.choices([large, small])
+        XCTAssertEqual(all.map(\.id), [ScreenTalk.everything, 6, 5])
+        XCTAssertEqual(all[0].size, CGSize(width: 2500, height: 1600))
+        XCTAssertEqual(all[0].scale, 2)
+        XCTAssertEqual(all[0].takesInput, true)
+        XCTAssertEqual(all[1].origin, CGPoint(x: 0, y: 600))
+        XCTAssertEqual(all[2].origin, CGPoint(x: 1500, y: 0))
+        XCTAssertEqual(ScreenTalk.choices([small]).map(\.id), [5])
+        XCTAssertEqual(ScreenTalk.choices([]), [])
+    }
+
+    func testThePointerStaysWhereADisplayIs() {
+        let all = ScreenTalk.choices([large, small])
+        XCTAssertEqual(ScreenTalk.kept(CGPoint(x: 1600, y: 100), on: 0, of: all), CGPoint(x: 1600, y: 100))
+        XCTAssertEqual(ScreenTalk.kept(CGPoint(x: 300, y: 500), on: 0, of: all), CGPoint(x: 300, y: 600), "above the large one is nothing")
+        XCTAssertEqual(ScreenTalk.kept(CGPoint(x: -5, y: 9000), on: 5, of: all), CGPoint(x: 0, y: 599))
+    }
+
+    func testThePointerIsHeldInTheMiddleUntilTheEdge() {
+        var w = ScreenWindow(display: big, view: phone)
+        let p = CGPoint(x: 1200, y: 900)
+        w.jump(to: w.holding(p))
+        XCTAssertEqual(w.inView(p), CGPoint(x: 200, y: 400))
+        XCTAssertEqual(w.holding(CGPoint(x: 0, y: 900)), CGPoint(x: 200, y: 900))
+    }
+
     private let phone = CGSize(width: 400, height: 800), big = CGSize(width: 3840, height: 2160)
 
     func testThePointerIsFollowedOnlyNearTheEdge() {

@@ -3,7 +3,7 @@ import Combine
 import SwiftUI
 
 /// A small panel over everything, top right (a phone's question in the middle, as the person looks up from it): the question whether an agent may use an
-/// app or sign in somewhere, or a phone see the screen, or who is using what, with Stop. It never takes the keyboard.
+/// app or sign in somewhere, or a phone use this Mac, or who is using what, with Stop. It never takes the keyboard.
 @MainActor
 final class ComputerPanel {
     private let use: ComputerUse
@@ -100,7 +100,7 @@ struct ComputerPanelView: View {
             HStack(alignment: .top, spacing: Theme.Space.sm) {
                 StateIndicator(kind: .ask, size: 14).padding(.top, 3)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Let \(q.name) see this Mac's screen?")
+                    Text("Let \(q.name) see and control this Mac?")
                         .font(Theme.TextStyle.cardTitle)
                         .foregroundStyle(Color(Theme.ink))
                     Text("Only if your phone shows the same number, or did before you left it. After this it needs just your face.")
@@ -127,7 +127,7 @@ struct ComputerPanelView: View {
     private func watched(_ name: String) -> some View {
         HStack(spacing: Theme.Space.sm) {
             StateIndicator(kind: .on)
-            Text("\(name) sees this screen")
+            Text("\(name) is connected to this Mac")
                 .font(Theme.TextStyle.callout)
                 .foregroundStyle(Color(Theme.ink))
             Button("Stop") { screen.stop("Stopped on your Mac.") }.buttonStyle(PresenceSecondaryButtonStyle()).controlSize(.small)

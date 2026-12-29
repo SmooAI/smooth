@@ -1,5 +1,13 @@
 # SmoothFlow for iPhone
 
+## 0.25.0
+
+- Control your Mac from its screen. Drag to move the pointer, which stays in the middle while the screen goes past. Tap to click, hold and drag to drag and drop, tap with two fingers for a right click, drag with two fingers to scroll.
+- Type on your Mac, with ⌘, ⌥, ⌃, ⇧, esc, tab and the arrows.
+- All displays at once, side by side as they stand. One button shows everything and goes back to reading size.
+- A bar with keyboard, mouse buttons, displays and help, which you can hide.
+- Needs SmoothFlow 0.2.28 on the Mac, with Use Mac apps switched on in Settings, Permissions.
+
 ## 0.24.0
 
 - Your Mac's screen: you can leave the app to allow it on the Mac, for example through a VNC app. The Mac keeps asking for five minutes, and the screen connects when you come back.

@@ -9,10 +9,12 @@ protocol ScreenSource: AnyObject, Sendable {
     func look(_ l: ScreenTalk.Look)
     func drew(_ number: UInt32)
     func whole()
+    /// A finger or a key.
+    func input(_ m: ScreenTalk.FromPhone)
     func stop()
 }
 
-/// Lets a phone the person allowed see this Mac's screen, says so while it lasts, and stops it.
+/// Lets a phone the person allowed see and use this Mac, says so while it lasts, and stops it.
 final class ScreenShare: ObservableObject, @unchecked Sendable {
     struct Question: Identifiable, Equatable {
         var id = UUID()
@@ -96,6 +98,7 @@ final class ScreenShare: ObservableObject, @unchecked Sendable {
                     case let .look(l): if let d = displays.first(where: { $0.id == l.display }) { source.look(ScreenTalk.bounded(l, on: d)) }
                     case let .drew(n): source.drew(n)
                     case .whole: source.whole()
+                    case .point, .button, .scroll, .type, .key: source.input(m)
                     }
                 }
             } catch let p as Problem { send(.said(.ended(p.text))) }
