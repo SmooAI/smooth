@@ -35,7 +35,25 @@ final class MacScreen: Identifiable {
     /// Follows the Mac's pointer until the person moves the picture themselves.
     var follows = true
     @ObservationIgnored private(set) var pointer: CGPoint?
-    @ObservationIgnored var window: ScreenWindow?
+    /// Whether fingers move the Mac's pointer. Otherwise they move the picture.
+    var isUsable: Bool { display?.takesInput == true }
+    /// Where the Mac last had it.
+    @ObservationIgnored private var reported: CGPoint?
+    /// Moved here and not told yet.
+    @ObservationIgnored private var isMoved = false
+    /// Until then the fingers know better than the Mac, whose word is older.
+    @ObservationIgnored private var ownUntil: Double = 0
+    @ObservationIgnored private var gliding = CGSize.zero
+    @ObservationIgnored private var unscrolled = CGSize.zero
+    /// What goes to the Mac, for the tests.
+    @ObservationIgnored var onSay: ((ScreenTalk.FromPhone) -> Void)?
+    @ObservationIgnored var window: ScreenWindow? {
+        didSet {
+            let all = window.map { $0.zoom <= $0.whole * 1.05 } ?? false
+            if all != seesAll { seesAll = all }
+        }
+    }
+    private(set) var seesAll = false
     /// The first picture can be here before the view is.
     @ObservationIgnored var onPicture: ((ScreenDecoder.Shown) -> Void)? { didSet { if let last { onPicture?(last) } } }
     @ObservationIgnored private var last: ScreenDecoder.Shown?
@@ -62,6 +80,7 @@ final class MacScreen: Identifiable {
         close()
         isAway = false
         (state, displays, display, window, pointer, asked, last) = (.connecting, [], nil, nil, nil, nil, nil)
+        (reported, isMoved, ownUntil, gliding, unscrolled) = (nil, false, 0, .zero, .zero)
         running = Task { [weak self] in
             guard let self else { return }
             do { try await run() } catch {
@@ -117,10 +136,12 @@ final class MacScreen: Identifiable {
         line.seal(with: channel)
         let decoder = ScreenDecoder(onShown: { [weak self] s in Task { @MainActor in self?.show(s) } }, onLost: { [weak line] in line?.say(.whole) })
         line.say(.whole)
+        var isCompared = known != nil
         while let m = try await line.hear() {
             try Task.checkCancellation()
             switch m {
             case .said(.asking):
+                isCompared = true
                 // Before the digits show: with them the person may leave for the Mac.
                 var waiting = kept
                 waiting.isAsked = true
@@ -128,6 +149,8 @@ final class MacScreen: Identifiable {
                 await write(all)
                 state = .compare(digits)
             case let .said(.displays(d)):
+                // Somebody in between would like to skip it, and be typed to.
+                guard isCompared else { throw ScreenLink.Problem("Your Mac didn't ask about this phone. Connect again and compare the numbers.") }
                 all[mac] = kept
                 await write(all)
                 began(d)
@@ -155,32 +178,118 @@ final class MacScreen: Identifiable {
     func choose(_ d: ScreenTalk.Display) {
         guard d != display else { return }
         display = d
+        (reported, isMoved) = (nil, false)
         window = view.width > 0 ? ScreenWindow(display: d.size, view: view, center: pointer) : nil
         asked = nil
     }
 
     func resized(to v: CGSize) {
         guard v != view, v.width > 0, v.height > 0 else { return }
+        // The keyboard takes some of the height; only turning the phone changes the width.
+        let isTurned = view.width != v.width
         view = v
         guard let display else { return }
         // Turned: who saw all of it still does.
-        let sawAll = window.map { $0.zoom <= $0.whole * 1.01 } ?? false
+        let sawAll = isTurned && window.map { $0.zoom <= $0.whole * 1.01 } ?? false
         window = ScreenWindow(display: display.size, view: v, zoom: sawAll ? 0 : window?.zoom, center: window?.center ?? pointer)
+    }
+
+    /// All of it, or back to reading size at the pointer.
+    func zoomOut(_ isOut: Bool) {
+        guard let w = window else { return }
+        window?.pinch(to: isOut ? w.whole : max(1, w.whole * 2), around: pointer.map(w.inView) ?? CGPoint(x: view.width / 2, y: view.height / 2))
     }
 
     func moved(_ id: UInt32, _ at: CGPoint) {
         if id != display?.id {
+            // Said before the Mac knew what is looked at.
+            if display?.id == ScreenTalk.everything { return }
             guard follows, let d = displays.first(where: { $0.id == id }) else { pointer = nil; return }
             pointer = at
             return choose(d)
         }
-        pointer = at
+        reported = at
+        if !isMoved, ownUntil == 0 { pointer = at }
+    }
+
+    // MARK: using
+
+    /// Like on a trackpad: a quick finger goes further.
+    func move(by d: CGSize, speed: CGFloat) {
+        guard let display, let w = window else { return }
+        let k = (1 + min(max(speed - 150, 0) / 700, 1.5)) / w.zoom, from = pointer ?? w.center
+        pointer = ScreenTalk.kept(CGPoint(x: from.x + d.width * k, y: from.y + d.height * k), on: display.id, of: displays)
+        isMoved = true
+    }
+
+    /// Where the pointer is here is where it has to be there.
+    private func tellPointer(isAsked: Bool = false) {
+        guard isUsable, let display, isMoved || isAsked else { return }
+        let at = pointer ?? window?.center ?? .zero
+        (pointer, isMoved) = (at, false)
+        say(.point(display: display.id, at: at))
+    }
+
+    func press(_ b: ScreenTalk.Button, isDown: Bool) {
+        guard isUsable else { return }
+        tellPointer(isAsked: isDown)
+        say(.button(b, isDown: isDown))
+    }
+
+    func click(_ b: ScreenTalk.Button = .left) {
+        press(b, isDown: true)
+        press(b, isDown: false)
+    }
+
+    func scroll(by d: CGSize) {
+        gliding = .zero
+        unscrolled = CGSize(width: unscrolled.width + d.width, height: unscrolled.height + d.height)
+    }
+
+    /// It goes on for a moment, as everywhere on a phone.
+    func fling(_ perSecond: CGSize) { gliding = hypot(perSecond.width, perSecond.height) > 250 ? perSecond : .zero }
+
+    func type(_ s: String) { if isUsable, !s.isEmpty { say(.type(s)) } }
+    func key(_ s: String) { if isUsable { say(.key(s)) } }
+
+    private func say(_ m: ScreenTalk.FromPhone) {
+        line?.say(m)
+        onSay?(m)
+    }
+
+    private func use(seconds: Double, now: Double) {
+        if isMoved { ownUntil = now + 0.8 }
+        tellPointer()
+        if ownUntil > 0, now > ownUntil {
+            ownUntil = 0
+            if let reported { pointer = reported }
+        }
+        if gliding != .zero {
+            unscrolled = CGSize(width: unscrolled.width + gliding.width * seconds, height: unscrolled.height + gliding.height * seconds)
+            let k = exp(-3.5 * seconds)
+            gliding = CGSize(width: gliding.width * k, height: gliding.height * k)
+            if hypot(gliding.width, gliding.height) < 20 { gliding = .zero }
+        }
+        // The Mac takes whole points; the rest waits for the next frame.
+        let whole = CGSize(width: unscrolled.width.rounded(.towardZero), height: unscrolled.height.rounded(.towardZero))
+        if whole != .zero {
+            unscrolled = CGSize(width: unscrolled.width - whole.width, height: unscrolled.height - whole.height)
+            say(.scroll(whole))
+        }
     }
 
     /// Once for every frame the phone draws.
     func tick(seconds: Double, now: Double, scale: CGFloat, isPinching: Bool) {
         guard state == .live, let display, var w = window else { return }
-        if follows, let pointer {
+        if isUsable {
+            use(seconds: seconds, now: now)
+            if let pointer {
+                // Its picture moves under the pointer, as fast as the finger.
+                let to = w.holding(pointer)
+                if ownUntil > now { w.jump(to: to) } else { w.glide(to: to, seconds: seconds) }
+                window = w
+            }
+        } else if follows, let pointer {
             w.glide(to: w.following(pointer), seconds: seconds)
             window = w
         }
@@ -188,7 +297,7 @@ final class MacScreen: Identifiable {
         // Every size starts the video over, so not at every step of a pinch.
         guard l != asked, now - askedAt > (isPinching ? 0.25 : 0.04) else { return }
         (asked, askedAt) = (l, now)
-        line?.say(.look(l))
+        say(.look(l))
     }
 
     func show(_ s: ScreenDecoder.Shown) {

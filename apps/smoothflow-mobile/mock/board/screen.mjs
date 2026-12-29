@@ -41,6 +41,10 @@ export class Screen {
         this.looks = [];
         this.drew = 0;
         this.waiting = null;
+        this.isUsable = true;
+        /** What fingers and keys did, moves aside. */
+        this.inputs = [];
+        this.pointer = [960, 540];
     }
 
     ticket() {
@@ -56,7 +60,7 @@ export class Screen {
     }
 
     get told() {
-        return { digits: this.digits, looks: this.looks, drew: this.drew, waits: Boolean(this.waiting) };
+        return { digits: this.digits, looks: this.looks, drew: this.drew, inputs: this.inputs, pointer: this.pointer, waits: Boolean(this.waiting) };
     }
 
     take(ws, send, ticket) {
@@ -80,15 +84,15 @@ export class Screen {
             live = true;
             this.phones.add(b64(reveal.key));
             const size = [1920, 1080];
-            say({
-                displays: {
-                    _0: [
-                        { id: 1, name: 'Built-in Display', size, scale: 2 },
-                        { id: 2, name: 'Studio Display', size, scale: 2 },
-                    ],
-                },
-            });
-            show(1);
+            const two = [
+                { id: 1, name: 'Built-in Display', size, scale: 2 },
+                { id: 2, name: 'Studio Display', size, scale: 2 },
+            ];
+            const all = { id: 0, name: 'All displays', size: [3840, 1080], scale: 2, origin: [0, 0] };
+            const usable = [all, { ...two[0], origin: [0, 0] }, { ...two[1], origin: [1920, 0] }].map((d) => ({ ...d, takesInput: true }));
+            say({ displays: { _0: this.isUsable ? usable : two } });
+            show(this.isUsable ? 0 : 1);
+            if (this.isUsable) return say({ pointer: { display: 0, at: this.pointer } });
             let t = 0;
             timer = setInterval(() => {
                 t += 0.02;
@@ -136,10 +140,15 @@ export class Screen {
                     this.waiting.ws = ws;
                     return;
                 }
-                if (m.whole) show(this.looks.at(-1)?.display ?? 1);
+                if (m.whole) show(this.looks.at(-1)?.display ?? (this.isUsable ? 0 : 1));
+                if (m.point) {
+                    this.pointer = m.point.at;
+                    say({ pointer: m.point });
+                }
+                if (m.button || m.scroll || m.type || m.key) this.inputs.push(m);
                 if (m.drew) this.drew = m.drew._0;
                 if (m.look) {
-                    const other = m.look._0.display !== (this.looks.at(-1)?.display ?? 1);
+                    const other = m.look._0.display !== (this.looks.at(-1)?.display ?? (this.isUsable ? 0 : 1));
                     this.looks.push(m.look._0);
                     if (other) show(m.look._0.display);
                 }

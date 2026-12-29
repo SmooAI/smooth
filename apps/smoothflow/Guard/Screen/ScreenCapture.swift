@@ -3,15 +3,16 @@ import CoreImage
 import ScreenCaptureKit
 import VideoToolbox
 
-/// The display as HEVC: only the part the phone looks at, and only when something changed.
+/// The displays as HEVC: only the part the phone looks at, and only when something changed.
 final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     /// Everything below is used on this queue only.
     private let queue = DispatchQueue(label: "ai.smoo.smoothflow.screen", qos: .userInteractive)
     private let context = CIContext(options: [.cacheIntermediates: false])
     private var send: (@Sendable (ScreenTalk.Message) -> Void)?
-    private var stream: SCStream?
+    /// What is captured for the display looked at: that one, or each of them.
+    private var streams: [UInt32: SCStream] = [:]
     private var streaming: UInt32?
-    private var latest: CVPixelBuffer?
+    private var latest: [UInt32: CVPixelBuffer] = [:]
     private var look: ScreenTalk.Look?
     private var encoder: VTCompressionSession?
     private var size = CGSize.zero
@@ -24,6 +25,8 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
     private var lastPointer: (UInt32, CGPoint)?
     /// Pictures on the way before new ones are skipped: about 70 ms.
     private static let ahead: UInt32 = 4
+    /// Used on the phone's connection only.
+    private let hand = ScreenInput(place: ScreenCapture.place)
 
     /// Throws what the phone should say when it can't work.
     static func make() throws -> ScreenCapture {
@@ -38,14 +41,30 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
 
     var displays: [ScreenTalk.Display] {
         get throws {
-            var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0
-            guard CGGetActiveDisplayList(16, &ids, &n) == .success else { return [] }
+            let ids = Self.active
             let names = DispatchQueue.main.sync { Dictionary(uniqueKeysWithValues: NSScreen.screens.compactMap { s in
                 (s.deviceDescription[.init("NSScreenNumber")] as? CGDirectDisplayID).map { ($0, (s.localizedName, s.backingScaleFactor)) }
             }) }
-            return ids.prefix(Int(n)).map { .init(id: $0, name: names[$0]?.0 ?? "Display", size: CGDisplayBounds($0).size, scale: names[$0]?.1 ?? 1) }
+            let isUsable = AXIsProcessTrusted()
+            return ScreenTalk.choices(ids.map {
+                let r = CGDisplayBounds($0)
+                return .init(id: $0, name: names[$0]?.0 ?? "Display", size: r.size, scale: names[$0]?.1 ?? 1, origin: r.origin, takesInput: isUsable)
+            })
         }
     }
+
+    private static var active: [CGDirectDisplayID] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0
+        return CGGetActiveDisplayList(16, &ids, &n) == .success ? Array(ids.prefix(Int(n))) : []
+    }
+
+    private static func place(_ id: UInt32) -> CGRect? {
+        if id != ScreenTalk.everything { return active.contains(id) ? CGDisplayBounds(id) : nil }
+        let all = active.reduce(CGRect.null) { $0.union(CGDisplayBounds($1)) }
+        return all.isNull ? nil : all
+    }
+
+    func input(_ m: ScreenTalk.FromPhone) { hand.take(m) }
 
     func start(_ send: @escaping @Sendable (ScreenTalk.Message) -> Void) throws {
         queue.sync {
@@ -59,12 +78,13 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
     }
 
     func stop() {
+        hand.letGo()
         queue.sync {
             pointer?.cancel()
             polish?.cancel()
-            stream?.stopCapture { _ in }
+            for s in streams.values { s.stopCapture { _ in } }
             if let encoder { VTCompressionSessionInvalidate(encoder) }
-            (send, stream, streaming, latest, encoder, pointer) = (nil, nil, nil, nil, nil, nil)
+            (send, streams, streaming, latest, encoder, pointer) = (nil, [:], nil, [:], nil, nil)
         }
     }
 
@@ -96,50 +116,58 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
     // MARK: capturing
 
     private func capture(_ display: UInt32) {
-        stream?.stopCapture { _ in }
-        (stream, streaming, latest, needsWhole) = (nil, display, nil, true)
+        for s in streams.values { s.stopCapture { _ in } }
+        (streams, streaming, latest, needsWhole) = ([:], display, [:], true)
+        let wanted = display == ScreenTalk.everything ? Self.active : [display]
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] content, error in
             guard let self else { return }
             queue.async {
                 guard self.send != nil, self.streaming == display else { return }
-                guard let d = content?.displays.first(where: { $0.displayID == display }) else {
-                    return self.fail(error?.localizedDescription ?? "That display is gone.")
-                }
-                let filter = SCContentFilter(display: d, excludingWindows: []), c = SCStreamConfiguration()
-                (c.width, c.height) = (Int(filter.contentRect.width * CGFloat(filter.pointPixelScale)), Int(filter.contentRect.height * CGFloat(filter.pointPixelScale)))
-                c.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-                c.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-                c.colorSpaceName = CGColorSpace.sRGB
-                // The phone draws its own, which moves at once.
-                c.showsCursor = false
-                c.queueDepth = 5
-                let s = SCStream(filter: filter, configuration: c, delegate: self)
-                do { try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.queue) } catch { return self.fail(error.localizedDescription) }
-                self.stream = s
-                s.startCapture { error in if let error { self.queue.async { self.fail(error.localizedDescription) } } }
+                let found = content?.displays.filter { wanted.contains($0.displayID) } ?? []
+                guard !found.isEmpty else { return self.fail(error?.localizedDescription ?? "That display is gone.") }
+                for d in found { self.begin(d) }
             }
         }
+    }
+
+    private func begin(_ d: SCDisplay) {
+        let filter = SCContentFilter(display: d, excludingWindows: []), c = SCStreamConfiguration()
+        (c.width, c.height) = (Int(filter.contentRect.width * CGFloat(filter.pointPixelScale)), Int(filter.contentRect.height * CGFloat(filter.pointPixelScale)))
+        c.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        c.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        c.colorSpaceName = CGColorSpace.sRGB
+        // The phone draws its own, which moves at once.
+        c.showsCursor = false
+        c.queueDepth = 5
+        let s = SCStream(filter: filter, configuration: c, delegate: self)
+        do { try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue) } catch { return fail(error.localizedDescription) }
+        streams[d.displayID] = s
+        s.startCapture { [self] error in if let error { queue.async { self.fail(error.localizedDescription) } } }
     }
 
     func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of _: SCStreamOutputType) {
         let info = (CMSampleBufferGetSampleAttachmentsArray(b, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
         // Without a picture nothing changed.
-        guard s === stream, let raw = info?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete, let p = b.imageBuffer else { return }
-        latest = p
-        encode()
+        guard let id = streams.first(where: { $0.value === s })?.key, let raw = info?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete, let p = b.imageBuffer else { return }
+        latest[id] = p
+        // Nothing to send for a display the phone doesn't look at right now.
+        if let look, let r = part(id), r.intersects(look.rect) { encode() }
     }
 
     func stream(_ s: SCStream, didStopWithError error: any Error) {
-        queue.async { [self] in if s === stream { fail(error.localizedDescription) } }
+        queue.async { [self] in if streams.values.contains(where: { $0 === s }) { fail(error.localizedDescription) } }
     }
 
     private func fail(_ why: String) { send?(.said(.ended("Your Mac's screen can't be shown: \(why)"))) }
 
     private func tellPointer() {
-        guard let p = CGEvent(source: nil)?.location else { return }
+        // Told as a place on what the phone looks at, so not before it said.
+        guard let look, let p = CGEvent(source: nil)?.location else { return }
         var id: CGDirectDisplayID = 0, n: UInt32 = 0
         guard CGGetDisplaysWithPoint(p, 1, &id, &n) == .success, n > 0 else { return }
-        let origin = CGDisplayBounds(id).origin, at = CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+        if look.display == ScreenTalk.everything { id = look.display }
+        guard let origin = Self.place(id)?.origin else { return }
+        let at = CGPoint(x: p.x - origin.x, y: p.y - origin.y)
         guard lastPointer?.0 != id || lastPointer?.1 != at else { return }
         lastPointer = (id, at)
         send?(.said(.pointer(display: id, at: at)))
@@ -147,22 +175,39 @@ final class ScreenCapture: NSObject, ScreenSource, SCStreamOutput, SCStreamDeleg
 
     // MARK: encoding
 
+    /// Where a captured display is on what the phone looks at.
+    private func part(_ id: UInt32) -> CGRect? {
+        guard let streaming, let r = Self.place(id) else { return nil }
+        if streaming != ScreenTalk.everything { return CGRect(origin: .zero, size: r.size) }
+        return Self.place(streaming).map { r.offsetBy(dx: -$0.minX, dy: -$0.minY) }
+    }
+
+    /// Part of the displays in one picture, black where there is none.
+    static func image(_ parts: [(picture: CVPixelBuffer, place: CGRect)], of rect: CGRect, size: CGSize, isFine: Bool = false) -> CIImage {
+        let all = CGRect(origin: .zero, size: size), sx = size.width / rect.width, sy = size.height / rect.height
+        return parts.reduce(CIImage(color: .black).cropped(to: all)) { below, p in
+            guard p.place.intersects(rect) else { return below }
+            let i = CIImage(cvPixelBuffer: p.picture)
+            // Core Image counts from the bottom.
+            let t = CGAffineTransform(scaleX: p.place.width * sx / i.extent.width, y: p.place.height * sy / i.extent.height)
+                .concatenating(.init(translationX: (p.place.minX - rect.minX) * sx, y: (rect.maxY - p.place.maxY) * sy))
+            return i.transformed(by: t, highQualityDownsample: isFine).cropped(to: all).composited(over: below)
+        }
+    }
+
     private func encode(isPolish: Bool = false) {
-        guard send != nil, let latest, let look, let stream = streaming, stream == look.display else { return }
+        guard send != nil, let look, streaming == look.display else { return }
+        let parts = latest.compactMap { id, p in part(id).map { (picture: p, place: $0) } }.filter { $0.place.width > 0 && $0.place.height > 0 && $0.place.intersects(look.rect) }
+        guard !parts.isEmpty else { return }
         guard number - drawn < Self.ahead else { isBehind = true; return }
         isBehind = false
-        let points = CGDisplayBounds(look.display).size, whole = CGSize(width: CVPixelBufferGetWidth(latest), height: CVPixelBufferGetHeight(latest))
-        guard points.width > 0, points.height > 0 else { return }
-        let sx = whole.width / points.width, sy = whole.height / points.height
-        // No more than the display has: the rest would be made up.
-        let want = CGSize(width: min(look.width, Int(look.rect.width * sx)) & ~1, height: min(look.height, Int(look.rect.height * sy)) & ~1)
+        // No more than the sharpest display has: the rest would be made up.
+        let s = parts.map { CGFloat(CVPixelBufferGetWidth($0.picture)) / $0.place.width }.max() ?? 1
+        let want = CGSize(width: min(look.width, Int(look.rect.width * s)) & ~1, height: min(look.height, Int(look.rect.height * s)) & ~1)
         guard want.width >= 16, want.height >= 16, let encoder = encoder(want), let pool = VTCompressionSessionGetPixelBufferPool(encoder) else { return }
         var out: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return }
-        let part = CGRect(x: look.rect.minX * sx, y: whole.height - look.rect.maxY * sy, width: look.rect.width * sx, height: look.rect.height * sy)
-        let image = CIImage(cvPixelBuffer: latest).cropped(to: part).transformed(by: .init(translationX: -part.minX, y: -part.minY))
-            .transformed(by: .init(scaleX: want.width / part.width, y: want.height / part.height))
-        context.render(image, to: out)
+        context.render(Self.image(parts, of: look.rect, size: want, isFine: isPolish), to: out)
         number += 1
         let n = number, isWhole = needsWhole, rect = look.rect
         needsWhole = false

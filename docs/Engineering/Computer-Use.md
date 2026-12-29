@@ -63,13 +63,14 @@ The name in the question is what the agent's session calls itself. Another progr
 
 ## This screen on the iPhone
 
-The Guard also shows the Mac's screen to a phone you allowed (SMOODEV-4327). Agents have no part in it.
+The Guard also shows the Mac's screen to a phone you allowed (SMOODEV-4327) and lets it use the Mac (SMOODEV-4335). Agents have no part in it.
 
 | Piece                 | Where                                          | Notes                                                                         |
 | --------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------- |
 | Who may look          | `Guard/Screen/ScreenShare.swift`               | The question with the digits, Stop, one phone at a time.                      |
 | Allowed phones        | `Guard/Screen/ScreenPhones.swift`              | In the Keychain, with the Guard's own key.                                    |
 | Capture and encoding  | `Guard/Screen/ScreenCapture.swift`             | ScreenCaptureKit, cut to what the phone looks at, HEVC.                       |
+| Mouse and keyboard    | `Guard/Screen/ScreenInput.swift`               | What the phone sends, as events of this Mac. Needs Use Mac apps.              |
 | Between Mac and phone | `Guard/Shared/ScreenLink.swift`, `ScreenTalk…` | The handshake, the sealed messages, the view that follows. Used by both apps. |
 | In the daemon         | `crates/smooth-daemon/src/flow_screen.rs`      | Tickets, and carrying sealed bytes to `~/.smooth/computer/screen.sock`.       |
 
