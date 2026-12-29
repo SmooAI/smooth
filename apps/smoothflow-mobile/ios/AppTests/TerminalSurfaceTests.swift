@@ -47,6 +47,28 @@ final class TerminalSurfaceTests: XCTestCase {
         XCTAssertNotNil(GhosttyRuntime.shared.app, "libghostty failed to start: \(GhosttyRuntime.shared.failure ?? "?")")
     }
 
+    /// The screen's text and size are read a moment after output. Leaving the terminal in
+    /// between frees it, and reading it then took the whole app down.
+    func testLeavingRightAfterOutputReadsNothingFreed() async throws {
+        try XCTSkipIf(GhosttyRuntime.shared.app == nil, "libghostty failed to start")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first, "no window scene")
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        for round in 0 ..< 12 {
+            let view = TerminalSurfaceView(sessionId: "leaving-\(round)")
+            view.frame = window.bounds
+            window.addSubview(view)
+            view.feed(Data("round \(round)\r\n".utf8))
+            for _ in 0 ..< 100 where !view.isLive { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(view.isLive)
+            view.dismantle()
+            view.removeFromSuperview()
+        }
+        try await Task.sleep(for: .milliseconds(500))
+    }
+
     func testSurfaceMeasuresRendersAndParsesFedBytes() async throws {
         let runtime = GhosttyRuntime.shared
         try XCTSkipIf(runtime.app == nil, "libghostty failed to start: \(runtime.failure ?? "?")")

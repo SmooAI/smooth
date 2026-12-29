@@ -59,6 +59,9 @@ jobs:
                   udid=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
                   xcrun simctl bootstatus "$udid" -b
                   echo "UDID=$udid" >> "$GITHUB_ENV"
+                  # The first look at the photos stops a new simulator for half a minute, sockets
+                  # and all. That happens during the build this way, not during a test.
+                  xcrun simctl launch "$udid" com.apple.mobileslideshow
 
             - name: Build + unit and UI tests
               env:
@@ -79,6 +82,8 @@ jobs:
               uses: actions/upload-artifact@v4
               with:
                   name: smoothflow-ios-xcresult
-                  path: apps/smoothflow-mobile/ios/build/SmoothFlow.xcresult
+                  path: |
+                      apps/smoothflow-mobile/ios/build/SmoothFlow.xcresult
+                      ${{ runner.temp }}/mock.log
                   if-no-files-found: ignore
                   retention-days: 3

@@ -4,6 +4,7 @@
 
 - Add photos and files to a message with the plus button: from your library, the camera, Files, or a copied picture. In chats, terminals, projects and when starting something new.
 - They go to your Mac encrypted, straight from the phone, up to 100 MB each. The agent gets the path.
+- Leaving a terminal while its agent was writing could close the whole app. It no longer does.
 - Needs SmoothFlow 0.2.29 on the Mac.
 
 ## 0.25.0

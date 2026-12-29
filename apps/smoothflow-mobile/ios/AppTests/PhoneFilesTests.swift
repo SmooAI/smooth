@@ -43,7 +43,7 @@ final class PhoneFilesTests: XCTestCase {
     }
 
     func testWhatWentWrongIsSaidAndItCanBeTriedAgain() async {
-        let mac = Mac(), files = PhoneFiles(piece: 4) { try mac.take($0, $1) }
+        let mac = Mac(), files = PhoneFiles(piece: 4, patience: .zero) { try mac.take($0, $1) }
         mac.answer = { if $0 == 1 { throw CancellationError() } }
         files.add(Data("01234567".utf8), name: "a.txt")
         await settled(files)
@@ -63,6 +63,25 @@ final class PhoneFilesTests: XCTestCase {
         XCTAssertFalse(files.canRetry(files.items[1]))
         files.remove(files.items[1].id)
         XCTAssertTrue(files.isReady)
+    }
+
+    func testALostConnectionOnlyRepeatsThePieceItLost() async {
+        let mac = Mac(), files = PhoneFiles(piece: 4, patience: .seconds(20)) { try mac.take($0, $1) }
+        var losses = 2
+        mac.answer = { if $0 == 1, losses > 0 { losses -= 1; throw CancellationError() } }
+        files.add(Data("0123456789".utf8), name: "a.txt")
+        await settled(files)
+        XCTAssertEqual(files.items[0].state, .sent(path: "/m/a.txt"))
+        XCTAssertEqual(losses, 0)
+        XCTAssertEqual(mac.pieces.map { $0["at"] }, [.number(0), .number(4), .number(8)])
+    }
+
+    func testASlowPhoneIsNotToldThatItsMacIsOld() {
+        let piece = FlowClient.limit("attach", .object([:]))
+        XCTAssertEqual(piece.seconds, 180)
+        XCTAssertTrue(piece.tooLate is CancellationError)
+        XCTAssertEqual(FlowClient.limit("card", .object([:])).tooLate as? BoardStore.Refusal, BoardStore.tooOld)
+        XCTAssertEqual(FlowClient.limit("start", .object(["clone": .string("x")])).seconds, 310)
     }
 
     private func picture(_ size: CGSize) -> UIImage {
@@ -89,6 +108,7 @@ final class PhoneFilesTests: XCTestCase {
         let mac = Mac(), files = PhoneFiles { try mac.take($0, $1) }
         await files.add(photo: try XCTUnwrap(picture(CGSize(width: 64, height: 64)).heicData()), name: "IMG_1.HEIC")
         await files.add(photo: Data("x".utf8), name: "broken")
+        XCTAssertEqual(["Photo-07.59.12", "IMG_1.HEIC", "a.b.png"].map(Photo.stem), ["Photo-07.59.12", "IMG_1", "a.b"])
         await settled(files)
         XCTAssertEqual(files.items.map(\.name), ["IMG_1.jpg", "broken"])
         XCTAssertNotNil(files.items[0].picture)

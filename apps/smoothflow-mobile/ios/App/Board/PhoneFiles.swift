@@ -20,17 +20,18 @@ final class PhoneFiles {
     }
 
     private(set) var items: [Item] = []
-    /// Called when nothing is on its way any more, for a terminal that has no writing line.
-    @ObservationIgnored var onAllSent: (() -> Void)?
     @ObservationIgnored private let ask: BoardStore.Ask
     @ObservationIgnored private let piece: Int
+    @ObservationIgnored private let patience: Duration
     /// The Mac takes no more.
     nonisolated static let most = 100 * 1024 * 1024
 
     /// A piece stays below the 1 MB a Mac takes at once: it grows by a third twice on the way,
     /// as text and when it is sealed.
-    init(piece: Int = 384 * 1024, ask: @escaping BoardStore.Ask) {
+    /// `patience`: how long a lost connection may take to come back.
+    init(piece: Int = 384 * 1024, patience: Duration = .seconds(30), ask: @escaping BoardStore.Ask) {
         self.piece = piece
+        self.patience = patience
         self.ask = ask
     }
 
@@ -67,7 +68,7 @@ final class PhoneFiles {
     func add(photo data: Data, name: String) async {
         let ready = await Task.detached { Photo.forAgents(data) }.value
         guard let ready else { return fail(name, "This phone can't read that picture.") }
-        add(ready.data, name: (name as NSString).deletingPathExtension + "." + ready.type, picture: UIImage(data: ready.small))
+        add(ready.data, name: Photo.stem(name) + "." + ready.type, picture: UIImage(data: ready.small))
     }
 
     /// From the Files app, which lends the file for as long as this reads it.
@@ -114,7 +115,7 @@ final class PhoneFiles {
                     "id": .string(String(id.uuidString.prefix(8))), "name": .string(item.name), "at": .number(Double(at)),
                     "data": .string(item.data[at ..< end].base64EncodedString()), "done": .bool(end == item.data.count),
                 ]
-                let said = try JSONDecoder().decode(Kept.self, from: await ask("attach", .object(with)))
+                let said = try JSONDecoder().decode(Kept.self, from: await deliver(with, for: id))
                 // Taken out of the message meanwhile.
                 guard items.contains(where: { $0.id == id }) else { return }
                 at = end
@@ -128,7 +129,20 @@ final class PhoneFiles {
         } catch {
             set(id, .failed(BoardStore.refusal(error)?.text ?? "The connection to your Mac was lost."))
         }
-        if !items.isEmpty, !isSending { onAllSent?() }
+    }
+
+    /// One piece, again when the connection was lost on the way: the Mac puts a piece it has
+    /// already in the same place.
+    private func deliver(_ with: [String: JSONValue], for id: UUID) async throws -> Data {
+        let until = ContinuousClock.now + patience
+        while true {
+            do {
+                return try await ask("attach", .object(with))
+            } catch is CancellationError {
+                guard ContinuousClock.now < until, items.contains(where: { $0.id == id }) else { throw CancellationError() }
+                try await Task.sleep(for: min(patience, .milliseconds(500)))
+            }
+        }
     }
 
     private func set(_ id: UUID, _ state: State) {
@@ -157,6 +171,12 @@ enum Photo {
         if let type = known[kind], data.count <= largest, side <= longest { return Ready(data: data, type: type, small: small) }
         guard let whole = jpeg(source, longest: min(side, longest)) else { return nil }
         return Ready(data: whole, type: "jpg", small: small)
+    }
+
+    /// The name without what kind of picture it was: the seconds in "Photo-07.59.12" are no kind.
+    static func stem(_ name: String) -> String {
+        let kind = UTType(filenameExtension: (name as NSString).pathExtension)
+        return kind?.conforms(to: .image) == true ? (name as NSString).deletingPathExtension : name
     }
 
     private static func jpeg(_ source: CGImageSource, longest: Int) -> Data? {
