@@ -772,7 +772,11 @@ the first output on screen.
 for `th computer` and the `computer_*` tools, asks you per app and shows a Stop
 button. It is a separate app because agents inherit every permission SmoothFlow has
 (the matrix above): measured with `scripts/responsible.c`, an app opened through
-`NSWorkspace` is responsible for itself, a child is not. See
+`NSWorkspace` is responsible for itself, a child is not. For the screen that is not enough:
+macOS checks the **outermost** app a program lies in (`tccd` logs `Sub:{ai.smoo.smoothflow}`), so
+SmoothFlow copies the Guard to `~/Library/Application Support/ai.smoo.smoothflow.guard/` and opens
+that copy (`GuardLink.install`). Debug builds use the id `…guard.debug`, or macOS would tie a
+person's permission to a test build. See
 [Computer use](../Engineering/Computer-Use.md).
 
 ## Icon

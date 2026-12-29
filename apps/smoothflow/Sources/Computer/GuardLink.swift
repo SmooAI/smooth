@@ -43,7 +43,31 @@ final class GuardLink: ObservableObject {
     /// Once is enough: a restart also locks the vault.
     private var hasRestartedForScreen = false
 
-    nonisolated static var bundle: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SmoothFlow Guard.app") }
+    /// The one that ships in SmoothFlow. It never runs from there: for the screen, macOS
+    /// looks at the outermost app, so the Guard's own permission would not count.
+    nonisolated static var shipped: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SmoothFlow Guard.app") }
+    nonisolated static let id = Bundle(url: shipped)?.bundleIdentifier ?? "ai.smoo.smoothflow.guard"
+    /// The one that runs. Test builds have another id, and so another place.
+    nonisolated static var bundle: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(id, isDirectory: true).appendingPathComponent(shipped.lastPathComponent, isDirectory: true)
+    }
+
+    /// Brings `to` up to date with `from`. Only while no Guard runs from it.
+    nonisolated static func install(_ from: URL, to: URL) throws {
+        let files = FileManager.default
+        guard !files.contentsEqual(atPath: from.path, andPath: to.path) else { return }
+        let dir = to.deletingLastPathComponent(), fresh = dir.appendingPathComponent("new-\(UUID().uuidString).app")
+        try files.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: fresh) }
+        try files.copyItem(at: from, to: fresh)
+        // The person already let SmoothFlow in, and this is a part of it.
+        for f in [fresh] + (files.enumerator(at: fresh, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []) {
+            removexattr(f.path, "com.apple.quarantine", XATTR_NOFOLLOW)
+        }
+        if files.fileExists(atPath: to.path) { try files.removeItem(at: to) }
+        try files.moveItem(at: fresh, to: to)
+    }
 
     func start() {
         open()
@@ -59,13 +83,14 @@ final class GuardLink: ObservableObject {
         running?.terminate()
     }
 
+    /// Any copy of it: two would fight over one socket.
     private var running: NSRunningApplication? {
-        let mine = Self.bundle.resolvingSymlinksInPath().path
-        return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.resolvingSymlinksInPath().path == mine }
+        NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == Self.id && !$0.isTerminated }
     }
 
     private func open() {
-        guard running == nil, FileManager.default.fileExists(atPath: Self.bundle.path) else { return }
+        guard running == nil, FileManager.default.fileExists(atPath: Self.shipped.path) else { return }
+        do { try Self.install(Self.shipped, to: Self.bundle) } catch { return NSLog("SmoothFlow Guard couldn't be put in place: \(error)") }
         // Through macOS, not as a child: a child would use SmoothFlow's permissions, not its own.
         let c = NSWorkspace.OpenConfiguration()
         c.activates = false
@@ -117,7 +142,7 @@ final class GuardLink: ObservableObject {
 
     /// The vault's window is the Guard's: nothing of it passes through here.
     func openVault() async {
-        NSApp.yieldActivation(toApplicationWithBundleIdentifier: "ai.smoo.smoothflow.guard")
+        NSApp.yieldActivation(toApplicationWithBundleIdentifier: Self.id)
         _ = await ask("vault.open")
     }
 
