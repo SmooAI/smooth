@@ -15,11 +15,26 @@ use crate::diff::{base_str, Payload};
 pub struct Row {
     pub session: Session,
     pub attention: Option<Attention>,
+    pub facts: Facts,
+}
+
+/// More of a row: what the sidebar sorts by, and the agent's own session, by
+/// which the board knows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Facts {
+    pub agent_session: Option<String>,
+    /// RFC 3339, UTC; when it ended, for one that has.
+    pub updated_at: String,
 }
 
 impl Row {
     fn parse(v: &Value) -> Option<Self> {
+        let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
         Some(Self {
+            facts: Facts {
+                agent_session: text("agent_session_id"),
+                updated_at: text("ended_at").or_else(|| text("updated_at")).unwrap_or_default(),
+            },
             session: serde_json::from_value(v.clone()).ok()?,
             attention: v.get("attention").and_then(|a| serde_json::from_value(a.clone()).ok()),
         })
@@ -172,6 +187,8 @@ pub struct NewSession {
     pub pearl_id: Option<String>,
     pub prompt: Option<String>,
     pub title: Option<String>,
+    /// Without a `worktree`: where this session is now, which a `cd` moves.
+    pub cwd_of: Option<String>,
 }
 
 /// `flow.new` — start a session.
@@ -184,6 +201,7 @@ pub fn new_session(n: &NewSession) -> String {
         ("pearl_id", &n.pearl_id),
         ("prompt", &n.prompt),
         ("title", &n.title),
+        ("cwd_of", &n.cwd_of),
     ] {
         if let Some(x) = val.as_deref().map(str::trim).filter(|x| !x.is_empty()) {
             v[k] = json!(x);
@@ -213,6 +231,17 @@ pub fn approve(id: &str, request_id: &str, decision: Decision) -> String {
 #[must_use]
 pub fn kill(id: &str, resume: bool) -> String {
     json!({ "type": "flow.kill", "id": id, "resume": resume }).to_string()
+}
+
+/// `flow.rename` — give a session a name; an empty one brings the automatic
+/// name back.
+#[must_use]
+pub fn rename(id: &str, title: &str) -> String {
+    let mut v = json!({ "type": "flow.rename", "id": id });
+    if !title.trim().is_empty() {
+        v["title"] = json!(title.trim());
+    }
+    v.to_string()
 }
 
 /// `flow.close` — Close Out: finish a session for good (SmoothFlow.md §

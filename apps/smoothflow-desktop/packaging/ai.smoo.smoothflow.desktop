@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SmoothFlow
+Comment=Your coding agents, their projects and their terminals
+Exec=@PROGRAM@
+Icon=ai.smoo.smoothflow
+Terminal=false
+Categories=Development;
+StartupWMClass=ai.smoo.smoothflow

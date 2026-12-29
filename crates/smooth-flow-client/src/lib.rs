@@ -10,6 +10,8 @@
 //! Nothing here does I/O or knows about a UI toolkit.
 
 pub mod attention;
+pub mod board;
+pub mod board_tab;
 pub mod close;
 pub mod diff;
 pub mod directory;
@@ -17,10 +19,13 @@ pub mod fleet;
 pub mod gate;
 pub mod harness;
 pub mod keymap;
+pub mod palette;
 pub mod pane;
 pub mod replay;
 pub mod session;
+pub mod story;
 pub mod surfaces;
+pub mod team;
 pub mod title;
 pub mod vectors;
 

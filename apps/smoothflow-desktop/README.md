@@ -9,14 +9,48 @@ the same spec the Mac app (`apps/smoothflow`) and the phones follow. Its rules
 come from `crates/smooth-flow-client`, whose conformance vectors every client
 replays.
 
-## Status (M2)
+## Status
 
+- **An installed copy brings its own daemon** and `th`, as the Mac app does. It
+  starts the daemon, keeps it running, and the daemon ends with the app. The
+  sessions live on, and the next start finds them. Its log is
+  `~/.smooth/smoothflow-daemon.log`. With `$SMOOTH_FLOW_ADDR` set it uses that
+  daemon instead. A build from source has no daemon beside it and only looks for
+  one that runs.
 - Connects to the flow engine the way every client does: `$SMOOTH_FLOW_ADDR` →
   `~/.smooth/flow.addr` → `~/.smooth/daemon.addr`, with the local token.
   It reconnects with backoff.
-- **Fleet sidebar**: grouped by project with shells last, a state dot, titles
-  from the shared rules, an unread dot, needs-you rows tinted amber, a
-  **+ New** button, and the connection and counts footer.
+- **The board**, read from the daemon (`GET /api/board` and what is under it)
+  every few seconds while the window is visible:
+    - The **sidebar** is one flat list of projects and agents, newest first. A
+      folder is only a label. Helpers are nested under who started them, and
+      terminals opened beside an agent under that agent. Sessions nobody on the
+      board owns come below, grouped by project, with a **New** menu.
+    - The **overview** is where the app opens: questions that wait for you, with
+      a field to answer each, then projects in progress, agents to resume and
+      what was finished.
+    - An **agent's page** is its terminal with a panel beside it: what was said
+      and done, its task, and documents. A **project's page** shows
+      everybody's terminals at once, with Chat, Tasks, Team, Docs and Changes.
+      Team changes who works on it and on which model.
+    - **Start** takes what you want in a sentence, a folder and a team or
+      template, and opens the agent it started. **Resume** opens a closed agent
+      again where it stopped.
+    - **Search** finds projects, agents, sessions and folders. A **folder's
+      page** has its documents and what happened there.
+    - Agents are labelled in words, such as "Claude Code, Opus 5.6".
+      Only web links from the board are ever opened.
+- **Pearls** (Ctrl+Alt+0) shows every pearl of this computer in 3D, as the Mac
+  app does: You in the middle, each project a sphere of its own pearls, and the
+  links between them. Drag to look, scroll or use WASD to fly, H to go home, and
+  type to find one. **Open** goes to the project or agent that has a pearl, or
+  shows what it is about, where an agent can be started on it. The rules are in
+  `src/pearls/`, without the toolkit: `space.rs` gives everything its place (the
+  same as on the Mac), `controller.rs` moves the camera, `sprite.rs` draws each
+  kind of body once on the CPU, and `scene.rs` says what a frame consists of.
+  GPUI has no 3D, so a frame is pictures, the far ones first, with the lines cut
+  where something nearer hides them. It draws only while something moves.
+- **Light and dark** follow the system, or what Settings says.
 - **Tabs and splits** (spec §5): a tab strip (shown with two or more tabs) and
   a pane tree per tab. Split right/down/left/up, directional focus, zoom,
   equalize, New Tab, New Shell Here, previous/next tab, and Close Pane /
@@ -63,26 +97,61 @@ replays.
   `tmux attach` client on the alternate screen, so there the wheel is arrow
   keys, as on the Mac. Faint text draws at
   half alpha and strikethrough as a line.
+- **Selecting and copying**: drag, double-click for a word, triple-click for a
+  line, Shift+click to extend. Ctrl+Shift+C copies and Ctrl+Shift+V pastes
+  (Command on a Mac); a right click has both, and Select All. While a program
+  tracks the mouse, hold Shift to select. Several lines are pasted as one paste
+  when the program asks for that (bracketed paste).
+- **Files and pictures** dropped on a terminal, and pictures pasted into it, go
+  in as a path, which is how coding agents take them. A picture is saved in the
+  system's temporary folder first, as PNG unless agents read its own format.
+  This works only when the daemon runs on this computer; otherwise the app says
+  so. A daemon in WSL gets `/mnt/c/…` paths.
+- **Links**: Ctrl+click (Command on a Mac) opens a web or mail address or a
+  file. What a terminal shows is not trusted: other kinds of address are
+  refused, and a program is shown in its folder, not started.
+- **Find** (Ctrl+Shift+F) looks through the screen and the history the pane
+  has, newest first. A session under tmux keeps its history in tmux, so there it
+  covers what is on the screen.
+- **Input methods** work in every field and in the terminals, where the text
+  being composed is shown at the cursor.
+- **Menus**: a menu bar in the window on Linux and Windows, the system's own on
+  a Mac. Every menu entry is an action of the keymap.
+- **Diffs**: what an agent changed in its last turn, on its branch or since the
+  last commit, unified or side by side, with syntax colours and the changed
+  words marked. A comment on a line goes to the agent with the others as one
+  review. Hunks can be staged, unstaged and, after a question, reverted. A hunk
+  too large to show whole can't be reverted. Files marked as viewed fold.
+- **Settings** (Ctrl+, or the gear): light or dark, the terminals' text size,
+  asking before a pane closes, the daemon's address, the harnesses' order and
+  which are offered (shared with every client), and the list of shortcuts.
+- **Updates**: built and tested, but **switched off until there is a key to
+  sign them with** (see [Updates](#updates)).
 - **Approvals** (spec §7): when the focused session's attention is an
   approvable `permission` or `question` (it has a `request_id`), a bar shows
   the command or question with Allow and Deny (`flow.approve`).
 - **Keymap** (spec §9): the Linux/Windows table (Ctrl+Shift primary, Ctrl+Alt
   for fleet actions, Alt+1–9 to focus a session), overridable by name in
   `~/.smooth/smoothflow/keybindings.toml` (the same file and names as the Mac).
-  Problems and conflicts are printed at startup.
+  Settings lists all of them, with problems and conflicts. The file is read at
+  startup.
 
 The rules (pane trees, tabs and close scope, titles, picker rows,
 approvability, keymap) come from `crates/smooth-flow-client`. This app's own
-pure logic (layout math, the sheet, the text field, frames and HTTP) is
+pure logic (layout math, the sheet, pasting, links, find, frames and HTTP) is
 unit-tested. Everything the window does (engine events, New Session,
 attach/resize, keystrokes, close/kill) lives in the toolkit-free
 `app_core::Core` in the crate's library. The GPUI `Workspace` wraps it and
 the views only draw.
 
-Not yet: steer bar, Inbox, diff/PR/activity tabs, the
-pearl rail, Settings (the "Don't ask again" choice lasts until you quit),
-menus, selection and copy, scrollback search, IME in the sheet's fields,
-Browse… (the platform folder picker), and a bundled Nerd Font.
+What the app keeps between runs (panel, sidebar, whose terminal is whose, the
+"Don't ask again" choice) is in `~/.smooth/smoothflow/desktop.json`.
+
+The terminal font is the Mac app's JetBrainsMono Nerd Font, built in from
+`apps/smoothflow/Resources/Fonts` (OFL).
+
+Not yet: pearls in the general Search (the Pearls page has its own), and the
+steer bar, inbox, PR and activity tabs of the older Mac design.
 
 ## Build
 
@@ -96,7 +165,7 @@ It's its own Cargo workspace, so GPUI never enters the main `th` build. The
 first build also builds libghostty-vt (below), which takes a few minutes. On
 Linux it needs the X11/Wayland/Vulkan/fontconfig/D-Bus/PipeWire development
 packages; `.github/workflows/smoothflow-desktop.yml` lists them. On Windows the
-flow engine runs inside WSL2 until the native PTY host lands (th-2fbc9c).
+flow engine runs natively, or in WSL2 for agents that live there.
 
 ## libghostty-vt
 
@@ -135,6 +204,71 @@ built yourself and skip the script. `GHOSTTY_VT_WORK` moves `.ghostty-vt`.
 On Windows the script runs under Git Bash; `GHOSTTY_VT_BASH` names another
 bash. CI caches `.ghostty-vt/out` keyed on the lock and the script.
 
+## Packages
+
+`packaging/package.sh <folder with smoothflow> <folder with smooth-daemon and th> <out>`
+makes what people install. CI (`.github/workflows/smoothflow-desktop.yml`)
+builds both, installs them, runs `tests/installed.rs` on the installed copy,
+removes it again, and keeps the packages as artifacts. It publishes nothing.
+
+- **Windows** (10 1809 or later, x64): `SmoothFlow-<version>-windows-x86_64.exe`,
+  made with [Inno Setup](https://jrsoftware.org/isinfo.php) 6. It installs for
+  one person, without administrator rights. It isn't signed with a certificate,
+  so Windows warns about an unknown publisher.
+- **Linux** (x86_64, glibc of Ubuntu 24.04 or later):
+  `SmoothFlow-<version>-linux-x86_64.tar.gz`. Unpack it and run `./install.sh`;
+  `./install.sh --uninstall` removes it. It needs no root, and it says which
+  library is missing when a program can't start. A tarball and not an AppImage:
+  that needs FUSE and a tool downloaded while building.
+
+Both put every version in a folder of its own (`src/install.rs` says why):
+`%LOCALAPPDATA%\Programs\SmoothFlow` and `~/.local/share/smoothflow`. Removing
+SmoothFlow leaves `~/.smooth` alone. On Windows end your sessions first: a
+program that runs can't be deleted.
+
+## Updates
+
+The app asks `https://downloads.smoo.ai/smoothflow/desktop/latest.json` every six
+hours, fetches a newer version for its system, and offers a restart. That file is
+signed (Ed25519) and names each package with its size and SHA-256. The app checks
+the signature before it reads the file, the package after the download, and the
+package again right before it installs it. It takes nothing older than itself,
+nothing from another address, and nothing without TLS. The tests in
+`src/updates.rs` try each of those.
+
+**There is no key, so updates are off**: `PUBLIC_KEY` in `src/updates.rs` is
+`None`, the app makes no requests, and the window doesn't mention updates. To
+switch them on:
+
+1. Make a key and keep it safe: `openssl rand -base64 32`. Who has it can install
+   programs on everybody's computer. Who loses it can't update anybody.
+2. Save it as the repo secret `SMOOTHFLOW_DESKTOP_UPDATE_KEY`.
+3. Put what `cargo run --example sign_update public` prints, with the key in
+   `$SMOOTHFLOW_DESKTOP_UPDATE_KEY`, in `PUBLIC_KEY`, and remove the test
+   `updates_are_off_until_there_is_a_key`.
+
+For each version: raise `version` in `Cargo.toml`, run the workflow by hand on
+`main`, upload the two packages to `smoothflow/desktop/<version>/`, and then the
+artifact `latest.json` to `smoothflow/desktop/`. Copies from before step 3 never
+update themselves.
+
+To see an update in the window, build with `--features drive`, install that
+package, and start it with `$SMOOTHFLOW_UPDATE_FEED` (an address on `127.0.0.1`)
+and `$SMOOTHFLOW_UPDATE_KEY` (the public half of a throwaway key).
+
+## Looking at the app without a screen
+
+With `--features drive` (development only: a release build with it doesn't
+compile, and the workflow looks for it in the program it packs) the app reads
+lines from the file `$SMOOTHFLOW_DRIVE` and plays them in its own window:
+`click x y`, `rclick x y`, `drag x y x2 y2`, `scroll x y n`, `key secondary-k`,
+`type words`, `compose text`, `hold cmd`, `drop x y /file`, `size w h`, and `shot /path.png`, which draws the window's own
+frame into a file. It needs no screen recording permission and never touches
+the mouse, the keyboard, the clipboard or another window. `src/drive.rs` lists all of them.
+
+`tests/fixtures/fake-th` stands in for `th board` with made-up projects: start a
+daemon of your own with a scratch `$HOME` and `SMOOTH_TH_BIN=<path to it>`.
+
 ## End-to-end test
 
 `tests/e2e.rs` runs the app's core against a **real `smooth-daemon`**
@@ -153,6 +287,10 @@ computed line. Finally it kills the session through the Kill confirmation.
 a middle-click on its row does (`Core::close_out` with the row's id), through
 the confirmation, and checks that the engine kills it and the row leaves the
 fleet with no refusal.
+
+`the_board_answers_opens_resumes_and_starts` runs the daemon with `fake-th`: it
+answers a question, opens a project with everybody's terminals and types into
+one, resumes a closed agent, and starts a new one in a folder.
 
 ```bash
 cd apps/smoothflow-desktop

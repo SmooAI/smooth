@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::board::{Agent, Place};
 use crate::close::Scope;
 use crate::pane::{Direction, PaneId, Rect, Tab};
 
@@ -49,7 +50,8 @@ impl Surfaces {
         &self.tabs[self.active.min(self.tabs.len() - 1)]
     }
 
-    fn tab_mut(&mut self) -> &mut Tab {
+    /// The active tab, to change it.
+    pub fn tab_mut(&mut self) -> &mut Tab {
         let i = self.active.min(self.tabs.len() - 1);
         &mut self.tabs[i]
     }
@@ -95,6 +97,42 @@ impl Surfaces {
         if i < self.tabs.len() {
             self.active = i;
         }
+    }
+
+    /// The tab of `place`, with everybody on it or only one of them; a new one
+    /// if it has none. A tab with nothing in it yet gives way.
+    pub fn open_place(&mut self, place: &Place, title: &str, only: Option<&str>) {
+        if let Some(i) = self.tabs.iter().position(|t| t.board.as_ref().is_some_and(|b| b.place == *place)) {
+            self.active = i;
+        } else {
+            let t = Tab::of_place(self.alloc(), place.clone(), title);
+            if self.tab().board.is_none() && self.tab().sessions.is_empty() && self.tab().panes().len() == 1 {
+                *self.tab_mut() = t;
+            } else {
+                self.tabs.push(t);
+                self.active = self.tabs.len() - 1;
+            }
+        }
+        self.tab_mut().show_only(only);
+    }
+
+    /// Bring tab `i` in line with who is on its project ([`Tab::sync`]).
+    pub fn sync_tab(&mut self, i: usize, crew: &[Agent], children: &[(String, String)]) {
+        let next = &mut self.next_pane;
+        if let Some(t) = self.tabs.get_mut(i) {
+            t.sync(crew, children, || {
+                *next += 1;
+                *next - 1
+            });
+        }
+    }
+
+    /// A terminal beside the focused pane of a project's tab; returns its
+    /// (empty) pane.
+    pub fn split_terminal(&mut self, direction: Direction) -> PaneId {
+        let id = self.alloc();
+        self.tab_mut().split_terminal(direction, id);
+        id
     }
 
     /// Previous (`-1`) / next (`+1`) tab, wrapping.
@@ -287,5 +325,28 @@ mod tests {
         assert_eq!(s.focused_pane(), 4, "a zoomed tab keeps its focus");
         s.forget("a");
         assert!(s.tabs.iter().all(|t| t.sessions.is_empty()));
+    }
+
+    #[test]
+    fn a_project_has_one_tab_and_an_empty_one_gives_way() {
+        let place = Place::Agent("ada".into());
+        let ada = Agent {
+            name: "ada".into(),
+            is_live: true,
+            ..Agent::default()
+        };
+        let mut s = Surfaces::new();
+        s.open_place(&place, "ada", None);
+        s.sync_tab(0, std::slice::from_ref(&ada), &[]);
+        assert_eq!((s.tabs.len(), s.focused_session()), (1, Some("agent:ada")));
+        s.new_tab(Some("fs-1"));
+        s.open_place(&place, "ada", None);
+        assert_eq!((s.tabs.len(), s.active), (2, 0), "the same tab again");
+        let pane = s.split_terminal(Direction::Down);
+        assert_eq!((s.focused_pane(), s.session_of(pane)), (pane, None));
+        s.select(1);
+        s.open_place(&Place::Agent("bob".into()), "bob", None);
+        assert_eq!((s.tabs.len(), s.active), (3, 2), "a tab with a session stays");
+        s.sync_tab(9, &[], &[]);
     }
 }

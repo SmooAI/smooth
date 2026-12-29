@@ -81,6 +81,10 @@ fn existing_known_dirs(home: Option<&Path>) -> Vec<PathBuf> {
         dirs.push(h.join(".local").join("bin"));
         dirs.push(h.join(".cargo").join("bin"));
     }
+    if cfg!(windows) {
+        // Where npm puts what `npm install -g` installs.
+        dirs.extend(std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("npm")));
+    }
     dirs.retain(|d| d.is_dir());
     dirs
 }

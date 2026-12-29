@@ -67,6 +67,7 @@ macro_rules! actions {
 }
 
 actions! {
+    NewProject => "newProject", "Start Something New…";
     NewSession => "newSession", "New Session…";
     NewShell => "newShell", "New Shell Here";
     SteerFocused => "steerFocused", "Steer Focused…";
@@ -101,6 +102,8 @@ actions! {
     FocusPaneDown => "focusPaneDown", "Focus Pane Down";
     ZoomPane => "zoomPane", "Zoom Pane";
     EqualizePanes => "equalizePanes", "Equalize Panes";
+    Overview => "overview", "Projects Overview";
+    Pearls => "pearls", "Pearls";
     Inbox => "inbox", "Inbox";
     ViewTerminal => "viewTerminal", "Terminal";
     ViewDiff => "viewDiff", "Diff";
@@ -109,7 +112,7 @@ actions! {
     ToggleSidebar => "toggleSidebar", "Toggle Sidebar";
     TogglePearlRail => "togglePearlRail", "Toggle Pearl Rail";
     Settings => "settings", "Settings…";
-    CommandPalette => "commandPalette", "Command Palette…";
+    CommandPalette => "commandPalette", "Search…";
     Find => "find", "Find…";
     FindNext => "findNext", "Find Next";
     FindPrevious => "findPrevious", "Find Previous";
@@ -134,7 +137,10 @@ impl Action {
             };
         }
         let (mac, other) = match self {
-            Self::NewSession => ("cmd+ctrl+n", "ctrl+shift+n"),
+            Self::NewProject => ("cmd+ctrl+n", "ctrl+shift+alt+n"),
+            // The Mac has it in its menus only.
+            Self::NewSession if platform == Platform::Mac => return None,
+            Self::NewSession => ("", "ctrl+shift+n"),
             Self::NewShell => ("cmd+n", "ctrl+shift+alt+t"),
             Self::SteerFocused => ("cmd+enter", "ctrl+enter"),
             Self::SteerAll => ("cmd+opt+enter", "ctrl+alt+enter"),
@@ -159,6 +165,8 @@ impl Action {
             Self::FocusPaneDown => ("cmd+opt+down", "ctrl+alt+down"),
             Self::ZoomPane => ("cmd+shift+enter", "ctrl+shift+enter"),
             Self::EqualizePanes => ("cmd+opt+=", "ctrl+alt+="),
+            Self::Overview => ("cmd+0", "alt+0"),
+            Self::Pearls => ("cmd+opt+0", "ctrl+alt+0"),
             Self::Inbox => ("cmd+i", "ctrl+shift+i"),
             Self::ViewTerminal => ("cmd+opt+1", "ctrl+alt+1"),
             Self::ViewDiff => ("cmd+opt+2", "ctrl+alt+2"),
@@ -556,7 +564,13 @@ mod tests {
         assert_eq!(k.chord(Action::FocusSession3), Some(ch("alt+3")));
         assert_eq!(k.chord(Action::FocusPaneLeft), Some(ch("ctrl+alt+left")));
         assert_eq!(k.action_for(&ch("ctrl+alt+y")), Some(Action::Allow));
+        assert_eq!(k.chord(Action::NewProject), Some(ch("ctrl+shift+alt+n")));
+        assert_eq!(k.chord(Action::Overview), Some(ch("alt+0")));
+        assert_eq!(k.chord(Action::Pearls), Some(ch("ctrl+alt+0")));
         assert!(k.conflicts().is_empty(), "{:?}", k.conflicts());
+        let mac = Keymap::defaults(Platform::Mac);
+        assert_eq!(mac.chord(Action::NewProject), Some(ch("ctrl+cmd+n")));
+        assert_eq!(mac.chord(Action::NewSession), None, "in the Mac's menus only");
         assert!(Keymap::defaults(Platform::Mac).conflicts().is_empty());
         for a in Action::ALL {
             let c = k.chord(*a).unwrap_or_else(|| panic!("{a:?} has a default"));

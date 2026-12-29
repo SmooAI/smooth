@@ -12,15 +12,13 @@
 //!   because killing a session we merely can't talk to loses the user's work;
 //! - otherwise connected and handshaken: `Live`.
 
-use std::os::unix::fs::FileTypeExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use nix::sys::signal::{kill, killpg, Signal};
-use nix::unistd::Pid;
-
 use super::client::{ClientError, HostClient, OnEvent};
+use super::protocol::KillSignal;
 use super::record::{read_record, record_path, valid_id, HostRecord};
+use super::sys;
 
 /// What one record turned out to be.
 #[derive(Debug)]
@@ -101,16 +99,9 @@ fn held_reason(protocol: u32, offer: (u32, u32)) -> String {
     format!("host speaks protocol {protocol}; this daemon speaks {}..{}", offer.0, offer.1)
 }
 
-/// Delete a dead host's record and socket. The socket is only removed when
-/// it is a socket named for this id, so a tampered record can't point us at
-/// some other file.
+/// Delete a dead host's record and socket.
 fn remove_files(dir: &Path, record: &HostRecord) {
-    let sock_name = format!("{}.sock", record.id);
-    if record.socket.file_name().is_some_and(|n| n.to_string_lossy() == sock_name)
-        && std::fs::symlink_metadata(&record.socket).is_ok_and(|m| m.file_type().is_socket())
-    {
-        let _ = std::fs::remove_file(&record.socket);
-    }
+    sys::remove_endpoint(record);
     let _ = std::fs::remove_file(record_path(dir, &record.id));
 }
 
@@ -126,20 +117,15 @@ pub fn kill_host(dir: &Path, record: &HostRecord, grace: Duration) -> bool {
         remove_files(dir, record);
         return true;
     }
-    let to_pid = |p: u32| Pid::from_raw(i32::try_from(p).unwrap_or(i32::MAX));
-    let (host, child) = (to_pid(record.pid), to_pid(record.child_pid));
     // While the host lives it hasn't reaped a running child, so the child's
     // pid (its group id) is still the child's.
-    let signal_all = |sig: Signal| {
+    let signal_all = |sig: KillSignal| {
         // The child's group only while the host hasn't recorded an exit (the
         // freshest record wins): after that its pid may be reused.
         let exited = read_record(&record_path(dir, &record.id)).map_or_else(|_| record.exit.is_some(), |r| r.exit.is_some());
-        if !exited {
-            let _ = killpg(child, sig);
-        }
-        let _ = kill(host, sig);
+        sys::signal_host(record, !exited, sig);
     };
-    signal_all(Signal::SIGTERM);
+    signal_all(KillSignal::Term);
     let deadline = Instant::now() + grace;
     while Instant::now() < deadline {
         if !record.host_alive() {
@@ -148,7 +134,7 @@ pub fn kill_host(dir: &Path, record: &HostRecord, grace: Duration) -> bool {
         std::thread::sleep(Duration::from_millis(20));
     }
     if record.host_alive() {
-        signal_all(Signal::SIGKILL);
+        signal_all(KillSignal::Kill);
         let deadline = Instant::now() + Duration::from_secs(2);
         while record.host_alive() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
@@ -193,7 +179,10 @@ mod tests {
 
     /// A pid that is certainly dead: a child we already reaped.
     fn dead_pid() -> u32 {
-        let mut c = std::process::Command::new("true").spawn().unwrap();
+        let mut c = std::process::Command::new(if cfg!(windows) { "hostname" } else { "true" })
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         let pid = c.id();
         c.wait().unwrap();
         pid
@@ -203,9 +192,9 @@ mod tests {
     fn stale_records_are_removed_and_returned_with_their_exit() {
         let dir = tempfile::tempdir().unwrap();
         let mut r = record("fs-0000000a", "me", dead_pid(), Some(1));
-        let sock = dir.path().join("fs-0000000a.sock");
-        let _l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        r.socket = sock.clone();
+        r.socket = sys::endpoint(dir.path(), "fs-0000000a").unwrap();
+        #[cfg(unix)]
+        let _l = sys::Listener::bind(&r.socket).unwrap();
         r.exit = Some(crate::session_host::protocol::ExitInfo {
             code: Some(4),
             signal: None,
@@ -218,7 +207,7 @@ mod tests {
             "{found:?}"
         );
         assert!(!record_path(dir.path(), "fs-0000000a").exists());
-        assert!(!sock.exists());
+        assert!(!r.socket.exists());
     }
 
     /// Our own process is alive, but a different start time means the pid

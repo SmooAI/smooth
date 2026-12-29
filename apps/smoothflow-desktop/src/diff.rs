@@ -10,7 +10,6 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 use smooth_flow_client::diff::{self as rules, Base, LineKind};
 
-use crate::field::{Edit, Field};
 use crate::frames;
 use crate::net::Outbox;
 
@@ -222,38 +221,63 @@ pub const BASES: [Base; 3] = [Base::Turn, Base::Uncommitted, Base::Branch];
 
 // ── colors ───────────────────────────────────────────────────────────────────
 
-/// Catppuccin Mocha, the default theme (same as the Mac's `DiffPalette`).
+/// Syntax and change colours (the Mac's `DiffPalette`), light and dark.
 pub mod palette {
-    pub const TEXT: u32 = 0xcdd6f4;
-    pub const OVERLAY0: u32 = 0x6c7086;
-    pub const OVERLAY2: u32 = 0x9399b2;
-    pub const GREEN: u32 = 0xa6e3a1;
-    pub const RED: u32 = 0xf38ba8;
-    pub const MAUVE: u32 = 0xcba6f7;
-    pub const PEACH: u32 = 0xfab387;
-    pub const YELLOW: u32 = 0xf9e2af;
-    pub const BLUE: u32 = 0x89b4fa;
-    pub const SKY: u32 = 0x89dceb;
-    pub const LAVENDER: u32 = 0xb4befe;
-    pub const PINK: u32 = 0xf5c2e7;
-    pub const ROSEWATER: u32 = 0xf5e0dc;
+    use crate::theme::current;
+
+    macro_rules! colors {
+        ($($name:ident: $dark:literal, $light:literal;)*) => {
+            $(#[must_use]
+            pub fn $name() -> u32 {
+                if current().is_dark { $dark } else { $light }
+            })*
+        };
+    }
+
+    colors! {
+        green: 0x007f_d69e, 0x001d_7a4c;
+        red: 0x00ee_7f8e, 0x00b8_3232;
+        mauve: 0x00cb_a6f7, 0x007c_3aed;
+        peach: 0x00f5_ae7e, 0x00b8_561a;
+        yellow: 0x00f3_d998, 0x009a_6008;
+        blue: 0x0089_b4fa, 0x0023_53b5;
+        sky: 0x0083_cfe0, 0x000d_7a7e;
+        lavender: 0x00b4_befe, 0x004f_46b5;
+        pink: 0x00f2_b5df, 0x00a8_3279;
+        rosewater: 0x00f5_ddd5, 0x009e_4739;
+    }
+
+    #[must_use]
+    pub fn text() -> u32 {
+        current().ink.rgb
+    }
+
+    #[must_use]
+    pub fn overlay0() -> u32 {
+        current().faint.rgb
+    }
+
+    #[must_use]
+    pub fn overlay2() -> u32 {
+        current().muted.rgb
+    }
 
     /// A syntax token kind (by `legend` name) → its color; `None` is plain text.
     #[must_use]
     pub fn token(name: &str) -> Option<u32> {
         Some(match name {
-            "keyword" => MAUVE,
-            "string" => GREEN,
-            "comment" | "punctuation" => OVERLAY2,
-            "number" | "constant" => PEACH,
-            "function" | "tag" => BLUE,
-            "type" | "attribute" => YELLOW,
-            "variable" => TEXT,
-            "property" => LAVENDER,
-            "operator" => SKY,
-            "macro" | "link" => ROSEWATER,
-            "escape" => PINK,
-            "heading" => RED,
+            "keyword" => mauve(),
+            "string" => green(),
+            "comment" | "punctuation" => overlay2(),
+            "number" | "constant" => peach(),
+            "function" | "tag" => blue(),
+            "type" | "attribute" => yellow(),
+            "variable" => text(),
+            "property" => lavender(),
+            "operator" => sky(),
+            "macro" | "link" => rosewater(),
+            "escape" => pink(),
+            "heading" => red(),
             _ => return None,
         })
     }
@@ -262,11 +286,11 @@ pub mod palette {
     #[must_use]
     pub fn badge(status: &str) -> u32 {
         match status {
-            "added" => GREEN,
-            "deleted" => RED,
-            "renamed" | "copied" => BLUE,
-            "mode_changed" => OVERLAY2,
-            _ => PEACH,
+            "added" => green(),
+            "deleted" => red(),
+            "renamed" | "copied" => blue(),
+            "mode_changed" => overlay2(),
+            _ => peach(),
         }
     }
 }
@@ -286,7 +310,7 @@ pub struct Run {
 #[must_use]
 pub fn styled(l: &Line, legend: &[String]) -> (String, Vec<Run>) {
     let chars: Vec<char> = l.text.chars().collect();
-    let mut fg = vec![palette::TEXT; chars.len()];
+    let mut fg = vec![palette::text(); chars.len()];
     let mut word = vec![false; chars.len()];
     let clamp = |a: u32, b: u32| {
         let (a, b) = (a as usize, b as usize);
@@ -323,10 +347,10 @@ pub fn styled(l: &Line, legend: &[String]) -> (String, Vec<Run>) {
         });
     };
     if l.truncated {
-        suffix(" …", palette::OVERLAY0);
+        suffix(" …", palette::overlay0());
     }
     if l.no_eol {
-        suffix("  (no newline at end of file)", palette::RED);
+        suffix("  (no newline at end of file)", palette::red());
     }
     (text, runs)
 }
@@ -611,46 +635,11 @@ enum Pending {
     Review,
 }
 
-/// A comment being written: multi-line, Enter for a newline, Ctrl/⌘+Enter
-/// to add it. It grows to `DRAFT_LINES` lines, then scrolls with the caret.
+/// A comment being written. The window has the field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Draft {
-    pub field: Field,
+    pub text: String,
     pub target: Comment,
-    /// The first line shown.
-    top: usize,
-}
-
-/// The most lines a comment draft shows at once.
-pub const DRAFT_LINES: usize = 6;
-
-impl Draft {
-    fn new(target: Comment) -> Self {
-        Self {
-            field: Field::multiline(),
-            target,
-            top: 0,
-        }
-    }
-
-    /// The lines on screen: at most `DRAFT_LINES`, always holding the caret's.
-    #[must_use]
-    pub fn window(&self) -> std::ops::Range<usize> {
-        let lines = self.field.lines().count();
-        self.top..(self.top + DRAFT_LINES).min(lines)
-    }
-
-    /// Scroll just enough to keep the caret's line on screen.
-    fn follow(&mut self) {
-        let (line, _) = self.field.caret_line_col();
-        let lines = self.field.lines().count();
-        if line < self.top {
-            self.top = line;
-        } else if line >= self.top + DRAFT_LINES {
-            self.top = line + 1 - DRAFT_LINES;
-        }
-        self.top = self.top.min(lines.saturating_sub(DRAFT_LINES));
-    }
 }
 
 /// Columns ←/→ scroll the diff body by.
@@ -1251,7 +1240,8 @@ impl Viewer {
     pub fn ask_revert(&self, fi: usize, hi: usize) -> Option<RevertAsk> {
         let id = self.session.clone()?;
         let f = self.diff.as_ref()?.files.get(fi)?;
-        let h = f.hunks.get(hi)?;
+        // Nobody can agree to lose lines that aren't shown.
+        let h = f.hunks.get(hi).filter(|h| !h.truncated)?;
         Some(RevertAsk {
             session: id,
             base: self.base,
@@ -1328,13 +1318,20 @@ impl Viewer {
                 target.side = "old";
             }
         }
-        self.draft = Some(Draft::new(target));
+        self.draft = Some(Draft { text: String::new(), target });
+    }
+
+    /// The comment being written says this now.
+    pub fn write(&mut self, text: &str) {
+        if let Some(d) = &mut self.draft {
+            d.text = text.to_string();
+        }
     }
 
     /// Add the draft as a pending comment (a blank one is dropped).
     pub fn commit_draft(&mut self) {
         let Some(mut d) = self.draft.take() else { return };
-        let text = d.field.text().trim().to_string();
+        let text = d.text.trim().to_string();
         if text.is_empty() {
             return;
         }
@@ -1386,18 +1383,12 @@ impl Viewer {
     /// viewer's bare keys (`smooth_flow_client::diff::KEYS`), arrows, Enter
     /// (show/hide the file) and Esc (drop the selection).
     pub fn key(&mut self, key: &str, key_char: Option<&str>, shift: bool, command: bool) -> KeyOutcome {
-        if let Some(d) = &mut self.draft {
+        if self.draft.is_some() {
+            // Its field has the keyboard; what comes here is left over.
             match key {
                 "enter" if command => self.commit_draft(),
-                "enter" => {
-                    d.field.insert("\n");
-                    d.follow();
-                }
                 "escape" => self.draft = None,
-                _ => {
-                    let _: Edit = d.field.key(key, key_char, command);
-                    d.follow();
-                }
+                _ => {}
             }
             return KeyOutcome::Handled;
         }
@@ -1592,18 +1583,18 @@ mod tests {
             runs[1],
             Run {
                 len: 3,
-                fg: palette::MAUVE,
+                fg: palette::mauve(),
                 word: false
             },
             "`let` is a keyword"
         );
         assert!(
-            runs.iter().any(|r| r.word && r.fg == palette::PEACH && r.len == 1),
+            runs.iter().any(|r| r.word && r.fg == palette::peach() && r.len == 1),
             "the changed number: word span + number color"
         );
         let (t, r) = styled(&p.files[0].hunks[1].lines[0], &p.legend);
         assert!(t.ends_with("(no newline at end of file)"));
-        assert_eq!(r.last().map(|x| x.fg), Some(palette::RED));
+        assert_eq!(r.last().map(|x| x.fg), Some(palette::red()));
         // Context lines never get word backgrounds; spans past the end clamp.
         let ctx = Line {
             kind: LineKind::Ctx,
@@ -1621,7 +1612,7 @@ mod tests {
             r[0],
             Run {
                 len: 2,
-                fg: palette::GREEN,
+                fg: palette::green(),
                 word: false
             }
         );
@@ -1711,6 +1702,20 @@ mod tests {
     }
 
     #[test]
+    fn a_hunk_that_is_not_shown_whole_cannot_be_reverted() {
+        let (mut v, mut rx) = shown(Base::Turn);
+        assert!(v.ask_revert(0, 0).is_some());
+        let mut p = payload("turn");
+        p.files[0].hunks[0].truncated = true;
+        v.received("fs-1", Base::Turn, None, p);
+        assert!(v.ask_revert(0, 0).is_none(), "nobody saw all the lines it would lose");
+        assert!(v.ask_revert(0, 1).is_some(), "the others can be");
+        v.move_to(4, false);
+        assert!(!matches!(v.key("r", Some("r"), false, false), KeyOutcome::Revert(_)));
+        assert!(sent(&mut rx).is_empty());
+    }
+
+    #[test]
     fn revert_asks_and_stage_needs_uncommitted() {
         let (mut v, mut rx) = shown(Base::Turn);
         v.move_to(4, false);
@@ -1782,13 +1787,9 @@ mod tests {
         v.click(4, true, true);
         let d = v.draft.as_ref().expect("gutter click starts a comment");
         assert_eq!((d.target.range, d.target.side, d.target.place()), (Some((2, 2)), "new", "src/a.rs:2".into()));
-        for k in ["w", "h", "y"] {
-            v.key(k, Some(k), false, false);
-        }
+        v.write("why\n");
         v.key("enter", None, false, false);
         assert!(v.draft.is_some(), "Enter is a newline, not the end of the comment");
-        v.key("backspace", None, false, false);
-        v.key("space", None, false, false);
         v.key("enter", None, false, true);
         assert!(v.draft.is_none(), "Ctrl/⌘+Enter adds it");
         assert_eq!(v.comments()[0].text, "why");
@@ -1802,7 +1803,7 @@ mod tests {
         // A file-level comment.
         v.move_to(0, false);
         v.comment();
-        v.key("k", Some("k"), false, false);
+        v.write("k");
         v.key("enter", None, false, true);
         assert_eq!(v.comments()[1].range, None);
 
@@ -1827,33 +1828,20 @@ mod tests {
     }
 
     #[test]
-    fn a_comment_is_multi_line_and_its_box_scrolls_with_the_caret() {
+    fn a_comment_may_have_several_lines_and_a_blank_one_is_dropped() {
         let (mut v, mut rx) = shown(Base::Turn);
+        v.write("nobody writes");
+        assert!(v.draft.is_none());
         v.click(4, true, false);
-        for i in 0..8 {
-            let c = i.to_string();
-            v.key(&c, Some(&c), false, false);
-            if i < 7 {
-                v.key("enter", None, true, false);
-            }
-        }
-        let d = v.draft.as_ref().expect("still writing");
-        assert_eq!(d.field.lines().count(), 8, "Enter and Shift+Enter add lines");
-        assert_eq!(d.window(), 2..8, "the box shows the last DRAFT_LINES lines, the caret's included");
-        for _ in 0..7 {
-            v.key("up", None, false, false);
-        }
-        assert_eq!(v.draft.as_ref().map(Draft::window), Some(0..6), "↑ to the top scrolls back");
-        assert_eq!(v.cursor, Some(4), "arrows move the caret, not the diff cursor");
-        v.key("enter", None, false, true);
-        assert_eq!(v.comments()[0].text, "0\n1\n2\n3\n4\n5\n6\n7");
+        v.write("0\n1\n2");
+        v.key("up", None, false, false);
+        assert_eq!(v.cursor, Some(4), "arrows move in the comment, not in the diff");
+        v.commit_draft();
         v.submit_review();
-        assert_eq!(sent(&mut rx)[0]["comments"][0]["text"], "0\n1\n2\n3\n4\n5\n6\n7", "newlines reach the agent");
-        // A blank multi-line draft is dropped, like a blank line.
+        assert_eq!(sent(&mut rx)[0]["comments"][0]["text"], "0\n1\n2", "newlines reach the agent");
         v.click(4, true, false);
-        v.key("enter", None, false, false);
-        v.key("enter", None, false, false);
-        v.key("enter", None, false, true);
+        v.write("\n \n");
+        v.commit_draft();
         assert!(v.draft.is_none() && v.comments().len() == 1);
     }
 

@@ -44,6 +44,16 @@ fn main() {
     );
     println!("cargo:rerun-if-changed={}", lib_dir.join(lib_file).display());
 
+    if windows {
+        let v = |part: &str| env::var(format!("CARGO_PKG_VERSION_{part}")).expect("version");
+        let numbers = format!("VERSION_NUMBERS={},{},{},0", v("MAJOR"), v("MINOR"), v("PATCH"));
+        let text = format!("VERSION_TEXT=\"{}\"", env::var("CARGO_PKG_VERSION").expect("version"));
+        println!("cargo:rerun-if-changed=packaging/icon.ico");
+        embed_resource::compile_for("packaging/windows.rc", ["smoothflow"], [numbers, text])
+            .manifest_optional()
+            .expect("the icon and version");
+    }
+
     cc::Build::new()
         .file("csrc/smoothflow_vt.c")
         .include(&include)

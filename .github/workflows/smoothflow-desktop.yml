@@ -40,6 +40,7 @@ jobs:
     build:
         name: ${{ matrix.os }}
         runs-on: ${{ matrix.os }}
+        timeout-minutes: 120
         strategy:
             fail-fast: false
             matrix:
@@ -101,12 +102,12 @@ jobs:
               run: |
                   cargo build --locked -p smooai-smooth-daemon --bin smooth-daemon
                   echo "SMOOTHFLOW_E2E_DAEMON=$GITHUB_WORKSPACE/target/debug/smooth-daemon" >>"$GITHUB_ENV"
-            # Windows has no native tmux (the engine runs inside WSL2 until
-            # th-2fbc9c), so tests/e2e.rs is `#![cfg(unix)]` and the e2e is
-            # skipped there; the unit tests still run.
+            # tests/e2e.rs drives a daemon on tmux with shell scripts, so it is
+            # `#![cfg(unix)]`; the unit tests still run on Windows. The daemon's
+            # own Windows terminals are tested in pr-checks.yml (th-2b32a6).
             - name: Note the e2e skip (Windows)
               if: runner.os == 'Windows'
-              run: echo "::notice::SmoothFlow Desktop e2e skipped on Windows — no native tmux (the flow engine runs in WSL2; th-2fbc9c)"
+              run: echo "::notice::SmoothFlow Desktop e2e skipped on Windows (it needs tmux and a Unix shell)"
             # Unit tests + the e2e. SMOOTH_E2E_STRICT turns a missing
             # prerequisite (tmux) into a failure instead of a silent skip.
             - name: Test
@@ -115,12 +116,129 @@ jobs:
               run: cargo test --locked
             - name: Build (release)
               run: cargo build --release --locked
-            - name: Upload the binary
+
+            # ── what people install: the app with its daemon and `th` ──
+            - uses: arduino/setup-protoc@v3
+              if: runner.os == 'Windows'
+              with:
+                  repo-token: ${{ secrets.GITHUB_TOKEN }}
+            - uses: pnpm/action-setup@v4
+              if: runner.os != 'macOS'
+            - name: Setup toolchains (mise)
+              if: runner.os != 'macOS'
+              uses: jdx/mise-action@v4
+            - name: Build the daemon's web UI
+              if: runner.os != 'macOS'
+              shell: bash
+              working-directory: crates/smooth-web/web
+              run: |
+                  pnpm install --no-frozen-lockfile
+                  pnpm build
+            # pty-host: the daemon hosts the terminals itself (ADR-011), so
+            # nobody needs tmux. OPENSSL_STATIC: not every Linux has this one's
+            # OpenSSL.
+            - name: Build smooth-daemon + th (release)
+              if: runner.os != 'macOS'
+              shell: bash
+              working-directory: .
+              env:
+                  OPENSSL_STATIC: '1'
+              run: |
+                  export GHOSTTY_VT_WORK="$(pwd -W 2>/dev/null || pwd)/apps/smoothflow-desktop/.ghostty-vt"
+                  cargo build --release --locked -p smooai-smooth-daemon -p smooai-smooth-cli --bin smooth-daemon --bin th \
+                      --features smooai-smooth-daemon/pty-host,smooai-smooth-cli/pty-host
+            - name: Inno Setup
+              if: runner.os == 'Windows'
+              shell: bash
+              run: ls "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" || choco install innosetup -y --no-progress
+            - name: Package
+              if: runner.os != 'macOS'
+              shell: bash
+              run: |
+                  # What the development feature `drive` reads: never in here.
+                  if grep -aqE 'SMOOTHFLOW_(DRIVE|UPDATE_FEED|UPDATE_KEY)' target/release/smoothflow*; then
+                      echo "::error::the release program has the feature drive in it"
+                      exit 1
+                  fi
+                  package="$(packaging/package.sh target/release ../../target/release dist)"
+                  ls -l "$package"
+                  echo "PACKAGE=$package" >>"$GITHUB_ENV"
+                  echo "VERSION=$(target/release/smoothflow --version | tr -d '\r' | cut -d' ' -f2)" >>"$GITHUB_ENV"
+            # The package as a person gets it: installed, started, its daemon
+            # and a shell used, the app ended and started again, and removed.
+            - name: Try the package (Linux)
+              if: runner.os == 'Linux'
+              run: |
+                  mkdir "$RUNNER_TEMP/unpacked"
+                  tar -C "$RUNNER_TEMP/unpacked" -xzf "$PACKAGE"
+                  setup="$RUNNER_TEMP/unpacked/SmoothFlow-$VERSION/install.sh"
+                  "$setup"
+                  [ "$(~/.local/bin/smoothflow --version)" = "smoothflow $VERSION" ]
+                  desktop-file-validate ~/.local/share/applications/ai.smoo.smoothflow.desktop || command -v desktop-file-validate >/dev/null || echo "::notice::desktop-file-validate is not here"
+                  SMOOTHFLOW_INSTALLED="$(readlink -f ~/.local/share/smoothflow/current)" cargo test --locked --test installed
+                  "$setup" --uninstall
+                  [ ! -e ~/.local/share/smoothflow ] && [ ! -L ~/.local/bin/smoothflow ]
+            - name: Try the package (Windows)
+              if: runner.os == 'Windows'
+              shell: pwsh
+              run: |
+                  $ErrorActionPreference = 'Stop'
+                  $root = "$env:LOCALAPPDATA\Programs\SmoothFlow"
+                  $setup = Start-Process -Wait -PassThru $env:PACKAGE.Replace('/d/', 'D:/').Replace('/c/', 'C:/') '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=$env:RUNNER_TEMP\setup.log"
+                  if ($setup.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup.log"; throw "setup: $($setup.ExitCode)" }
+                  $env:SMOOTHFLOW_INSTALLED = "$root\versions\$env:VERSION"
+                  $said = & "$env:SMOOTHFLOW_INSTALLED\smoothflow.exe" --version | Out-String
+                  if ($said.Trim() -ne "smoothflow $env:VERSION") { throw "it says '$said'" }
+                  if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\SmoothFlow.lnk")) { throw 'no shortcut' }
+                  cargo test --locked --test installed
+                  if ($LASTEXITCODE -ne 0) { Get-Content "$HOME\.smooth\smoothflow-daemon.log" -Tail 60; throw 'the installed copy does not work' }
+                  Start-Process -Wait "$root\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES'
+                  Start-Sleep 3
+                  if (Test-Path "$root\versions") { Get-ChildItem -Recurse $root; throw 'something stayed' }
+            - name: Upload the package
+              if: runner.os != 'macOS'
               uses: actions/upload-artifact@v4
               with:
-                  name: smoothflow-${{ runner.os }}
-                  path: |
-                      apps/smoothflow-desktop/target/release/smoothflow
-                      apps/smoothflow-desktop/target/release/smoothflow.exe
-                  if-no-files-found: warn
+                  name: SmoothFlow-${{ runner.os }}
+                  path: apps/smoothflow-desktop/dist/*
+                  if-no-files-found: error
                   retention-days: 14
+            - name: Build the tool that signs updates
+              if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+              run: cargo build --release --locked --example sign_update
+            - uses: actions/upload-artifact@v4
+              if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+              with:
+                  name: sign_update
+                  path: apps/smoothflow-desktop/target/release/examples/sign_update
+                  retention-days: 1
+
+    # The feed that tells installed copies of this version (src/updates.rs),
+    # signed. By hand only, and it publishes nothing: README.md says how. There
+    # is no key yet, and without one there is no feed.
+    feed:
+        name: Signed update feed
+        needs: build
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/download-artifact@v4
+            - name: Sign
+              env:
+                  SMOOTHFLOW_DESKTOP_UPDATE_KEY: ${{ secrets.SMOOTHFLOW_DESKTOP_UPDATE_KEY }}
+              run: |
+                  if [ -z "$SMOOTHFLOW_DESKTOP_UPDATE_KEY" ]; then
+                      echo "::notice::No SMOOTHFLOW_DESKTOP_UPDATE_KEY: updates are switched off, no feed was made."
+                      exit 0
+                  fi
+                  linux=$(ls SmoothFlow-Linux/*.tar.gz)
+                  windows=$(ls SmoothFlow-Windows/*.exe)
+                  version=$(basename "$linux" | sed -E 's/^SmoothFlow-(.*)-linux-x86_64\.tar\.gz$/\1/')
+                  chmod +x sign_update/sign_update
+                  sign_update/sign_update feed "$version" "https://downloads.smoo.ai/smoothflow/desktop/$version" \
+                      "linux-x86_64=$linux" "windows-x86_64=$windows" >latest.json
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: feed
+                  path: latest.json
+                  if-no-files-found: ignore

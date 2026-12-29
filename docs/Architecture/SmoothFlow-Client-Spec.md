@@ -34,10 +34,12 @@ Normative words: **must**, **should**, **may**.
     - The local token goes in `X-Smooth-Token` on HTTP and `?token=` on the WS.
     - Token resolution: `$SMOOTHFLOW_DAEMON_TOKEN` → `$SMOOTH_LOCAL_TOKEN` → `~/.smooth/operator-token`.
     - Daemon lookup: `$SMOOTH_FLOW_ADDR` → `~/.smooth/flow.addr` → `~/.smooth/daemon.addr`.
-- **The macOS app** also launches and supervises its own daemon. The Linux app
-  should do the same. On Windows the app starts the daemon **inside WSL2**
-  (`wsl.exe -d <distro> -- smooth-daemon operator --addr 127.0.0.1:<port>`) and
-  reaches it over localhost, until the native PTY host lands (th-2fbc9c).
+- **The macOS app** also launches and supervises its own daemon, and so does an
+  installed SmoothFlow Desktop (`src/own_daemon.rs`): it starts the daemon with
+  `SMOOTH_STOP_WITH_STDIN=1` and holds its stdin, so the daemon ends with the app
+  even when that crashes. On Windows the daemon runs natively (th-2b32a6) or inside
+  WSL2 (`wsl.exe -d <distro> -- smooth-daemon operator --addr 127.0.0.1:<port>`),
+  which the app reaches over localhost.
 - **Phones** reach a paired daemon through Smoo Relay with end-to-end encrypted
   flow frames ([SmoothFlow.md § End-to-end encryption](SmoothFlow.md#end-to-end-encryption)).
   Only WS frames cross the relay, so a phone feature can never depend on an
@@ -203,7 +205,7 @@ Windows Terminal. The fleet-action family (`⌘⌥` on the Mac) is **Ctrl+Alt**.
 
 | Action                            | macOS                 | Linux / Windows                                               |
 | --------------------------------- | --------------------- | ------------------------------------------------------------- |
-| Start Something New               | ⌃⌘N                   | -                                                             |
+| Start Something New               | ⌃⌘N                   | Ctrl+Shift+Alt+N                                              |
 | New Session                       | menu only             | Ctrl+Shift+N                                                  |
 | New Shell Here                    | ⌘N                    | Ctrl+Shift+Alt+T                                              |
 | Steer Focused / Steer All Working | ⌘↩ / ⌘⌥↩              | Ctrl+Enter / Ctrl+Alt+Enter                                   |
@@ -217,6 +219,8 @@ Windows Terminal. The fleet-action family (`⌘⌥` on the Mac) is **Ctrl+Alt**.
 | Split Right / Down / Left / Up    | ⌘⇧→ / ⌘⇧↓ / ⌘⇧← / ⌘⇧↑ | Ctrl+Shift+D / Ctrl+Shift+Alt+D / Ctrl+Shift+← / Ctrl+Shift+↑ |
 | Focus Pane ←→↑↓                   | ⌘⌥ arrows             | Ctrl+Alt arrows                                               |
 | Zoom Pane / Equalize              | ⌘⇧↩ / ⌘⌥=             | Ctrl+Shift+Enter / Ctrl+Alt+=                                 |
+| Projects Overview                 | ⌘0                    | Alt+0                                                         |
+| Pearls                            | ⌘⌥0                   | Ctrl+Alt+0                                                    |
 | Inbox                             | ⌘I                    | Ctrl+Shift+I                                                  |
 | Terminal / Diff / PR / Activity   | ⌘⌥1–4                 | Ctrl+Alt+1–4                                                  |
 | Toggle Sidebar / Pearl Rail       | ⌃⌘S / ⌃⌘P             | Ctrl+Shift+Alt+S / Ctrl+Shift+Alt+P                           |
@@ -421,6 +425,10 @@ control.
   title without its leading pearl ids and issue keys comes before the pearl id,
   which clients show beside the name as a detail. `title.json` changes the case
   "the pearl wins" to "the work, not the pearl" and gains eight.
+- 2026-12-29: §9 gains Projects Overview, Pearls and Start Something New on
+  every platform (SMOODEV-4337): Alt+0, Ctrl+Alt+0 and Ctrl+Shift+Alt+N on Linux
+  and Windows. On the Mac New Session has no chord any more, as in its app. `keymap.json`
+  changes accordingly.
 
 ## 14. Diff
 

@@ -2,10 +2,9 @@
 
 > Epic th-ce4f88, spec pearl th-c61966. Decision:
 > [ADR-011](../Decisions/ADR-011-smoothflow-engine-owned-ptys.md). Engine and
-> client wire: [SmoothFlow.md](SmoothFlow.md). Status: **implemented on Unix**
-> (the host th-e4aef9, the engine's `PtyHost` th-dc9822; Windows is
-> th-2b32a6). Sessions use it with `SMOOTH_FLOW_HOST=pty`; tmux stays the
-> default until th-68234b. [Implementation notes](#implementation) lists where
+> client wire: [SmoothFlow.md](SmoothFlow.md). Status: **implemented** on Unix
+> (the host th-e4aef9, the engine's `PtyHost` th-dc9822) and on Windows
+> (th-2b32a6). New sessions use it unless `SMOOTH_FLOW_HOST=tmux`. [Implementation notes](#implementation) lists where
 > the code lives and what the build settled that this spec left open.
 
 Every SmoothFlow session on the `pty` host runs under its own
@@ -20,12 +19,12 @@ an old daemon routinely outlives it and is adopted by a newer one.
 
 ## Files and transport
 
-| Item        | Unix                                                    | Windows                                                     |
-| ----------- | ------------------------------------------------------- | ----------------------------------------------------------- |
-| Host dir    | `~/.smooth/flow-hosts/`, mode **0700**                  | `%USERPROFILE%\.smooth\flow-hosts\`, owner-only DACL        |
-| Endpoint    | `<dir>/<id>.sock`, Unix stream socket, mode **0600**    | named pipe `\\.\pipe\smooth-flow-host-<user-sid-hash>-<id>` |
-| Host record | `<dir>/<id>.json`, mode **0600**                        | `<dir>\<id>.json`, owner-only DACL                          |
-| Override    | `$SMOOTH_FLOW_HOSTS_DIR` (tests point it at a temp dir) | same                                                        |
+| Item        | Unix                                                    | Windows                                                |
+| ----------- | ------------------------------------------------------- | ------------------------------------------------------ |
+| Host dir    | `~/.smooth/flow-hosts/`, mode **0700**                  | `%USERPROFILE%\.smooth\flow-hosts\`, owner-only DACL   |
+| Endpoint    | `<dir>/<id>.sock`, Unix stream socket, mode **0600**    | named pipe `\\.\pipe\smooth-flow-<id>-<32 random hex>` |
+| Host record | `<dir>/<id>.json`, mode **0600**                        | `<dir>\<id>.json`, owner-only DACL                     |
+| Override    | `$SMOOTH_FLOW_HOSTS_DIR` (tests point it at a temp dir) | same                                                   |
 
 - `<id>` is the flow session id (`fs-` + 8 hex).
 - The daemon creates the directory with 0700 before the first spawn and
@@ -39,8 +38,12 @@ an old daemon routinely outlives it and is adopted by a newer one.
   daemon **always reads the socket path from the record** and never derives
   it.
 - The Windows pipe is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`,
-  `PIPE_REJECT_REMOTE_CLIENTS`, and a DACL that grants access to the current
-  user's SID only.
+  `PIPE_REJECT_REMOTE_CLIENTS`, and a protected DACL that grants access to the
+  current user's SID only, who also owns it. Its name is random so that nobody
+  can take it first; it is read from the record, like the socket path.
+- On Windows the host dir must also be inside the user's own folder: elsewhere
+  somebody else could have created it, and a folder's creator can open it up
+  again.
 
 ## Authentication
 
@@ -49,7 +52,9 @@ Two layers, both required:
 1. **Filesystem permissions.** Only the owning user can reach the socket or
    the pipe (above). On Unix the host also checks the peer's uid
    (`SO_PEERCRED` on Linux, `getpeereid` on macOS) and closes a connection
-   from any other uid before reading a byte.
+   from any other uid before reading a byte. On Windows both ends check the
+   other process's user (SID): the host before it reads, the client before it
+   sends the token.
 2. **A per-host token.** The daemon generates 32 random bytes (hex) per spawn
    and passes them to the host on stdin, never in argv or the environment, so
    they don't show in `ps`. The host writes the token into its 0600 record,
@@ -81,7 +86,7 @@ with a single JSON object on stdin, then closes stdin:
 - The host detaches first: a new session and process group (`setsid` on Unix,
   `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP` on Windows), stdio pointed at
   `/dev/null` (or `NUL`) once the handshake below is done, and its working
-  directory set to `/`. A daemon crash then can't take it down.
+  directory set to `/` (Windows: `System32`). A daemon crash then can't take it down.
 - It binds the endpoint, writes the record (temp file + rename), spawns the
   child on a fresh PTY (`portable-pty`; ConPTY on Windows) with its own
   process group (Windows: a job object), and prints one line on stdout:
@@ -409,10 +414,30 @@ What the build decided:
   protocol.
 - **The host writes no logs.** Its stdio goes to `/dev/null` after the ready
   line, and it never opens the daemon's rotating log.
-- **Windows.** `server::run` answers `ready:false`, and the client and
-  adoption aren't built. The named pipe with an owner-only DACL needs Win32
-  calls the workspace's `unsafe` ban rules out without a vetted wrapper
-  (th-2b32a6).
+- **One platform module.** What differs between Unix and Windows is in
+  `session_host/sys/`; the protocol, the host and the client are one code.
+- **Windows** (th-2b32a6) keeps the workspace's `unsafe` ban: the pipe is the
+  `interprocess` crate's, the job objects are `win32job`'s, a process's user
+  comes from `sysinfo`. What is different there:
+    - The host dir's DACL is set and read back with Windows' own `icacls.exe`,
+      by its full path. A new folder gets its name only once it is closed, an
+      existing one that is open is refused, not repaired, and an access list
+      that can't be fully understood counts as open.
+    - Everything a session started is in a job object that ends with its host.
+      So a program left running in the background ends with the session, unlike
+      on Unix, and nothing survives a host that crashes.
+    - `kill term` closes the terminal, which tells every program in it, like
+      closing its window; `kill kill` ends the job. An end the host caused is
+      reported as signal 15 or 9, anything else as its exit code.
+    - ConPTY never ends its output by itself. After the child's exit the host
+      waits until the output has been quiet for 100 ms (at most 1 s) and then
+      closes the terminal. Output that comes later than that is lost.
+    - Programs are found by their ending (`crate::programs`). A `.cmd` runs
+      through `cmd.exe`, which would read parts of a prompt as commands, so the
+      launchers npm writes are replaced by what they start, and any other
+      script is refused arguments with characters special to `cmd.exe`.
+    - Not there yet: what runs in a shell (`foreground_command`), the terminals
+      of `th spawn`, and the harness validator, which needs tmux.
 
 What `PtyHost` (th-dc9822) settled on the daemon's side:
 

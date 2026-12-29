@@ -22,9 +22,10 @@ pub mod limit;
 pub mod pane_path;
 pub mod prewarm;
 pub mod proc;
+pub mod programs;
 pub mod protocol;
 pub mod pty;
-#[cfg(all(unix, feature = "pty-host"))]
+#[cfg(feature = "pty-host")]
 pub mod pty_host;
 pub mod remote;
 pub mod replies;
@@ -44,7 +45,7 @@ pub use hook_auth::HookCaller;
 pub use host::{HostKind, SessionHost, SessionRef, TmuxHost};
 pub use infer::{infer, Inferred};
 pub use protocol::{ClientFrame, CloseOutcome, DaemonInfo, Decision, HookEvent, ReplayReason, ServerFrame};
-#[cfg(all(unix, feature = "pty-host"))]
+#[cfg(feature = "pty-host")]
 pub use pty_host::PtyHost;
 pub use remote::RemoteTarget;
 /// The session host's headless terminal, for callers (and tests) that

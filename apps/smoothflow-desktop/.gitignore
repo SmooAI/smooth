@@ -1,3 +1,5 @@
 /target
+# Packages (packaging/package.sh)
+/dist
 # libghostty-vt build output (scripts/build-ghostty-vt.sh)
 /.ghostty-vt

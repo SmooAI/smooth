@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::board_tab::BoardView;
+
 /// A pane's identity: opaque and monotonic, never an index, so removing one
 /// pane can't silently retarget another's surface.
 pub type PaneId = u32;
@@ -157,6 +159,54 @@ impl Node {
         }
     }
 
+    /// Move the divider between `a` and `b`, where the split separates them.
+    #[must_use]
+    pub fn setting_fraction(&self, value: f64, a: PaneId, b: PaneId) -> Self {
+        match self {
+            Self::Leaf { .. } => self.clone(),
+            Self::Split {
+                horizontal,
+                first,
+                second,
+                fraction,
+            } => {
+                let is_here = first.contains(a) && second.contains(b);
+                Self::Split {
+                    horizontal: *horizontal,
+                    first: Box::new(if is_here { (**first).clone() } else { first.setting_fraction(value, a, b) }),
+                    second: Box::new(if is_here { (**second).clone() } else { second.setting_fraction(value, a, b) }),
+                    fraction: if is_here { value.clamp(0.05, 0.95) } else { *fraction },
+                }
+            }
+        }
+    }
+
+    /// Where the dividers stand in `bounds`: a pane on each side of it, the
+    /// split's own rectangle, and whether it separates left from right.
+    #[must_use]
+    pub fn dividers(&self, bounds: Rect) -> Vec<Divider> {
+        let Self::Split {
+            horizontal,
+            first,
+            second,
+            fraction,
+        } = self
+        else {
+            return Vec::new();
+        };
+        let (one, two) = halves(bounds, *horizontal, *fraction);
+        let mut out = vec![Divider {
+            a: first.leaves()[0],
+            b: second.leaves()[0],
+            within: bounds,
+            is_horizontal: *horizontal,
+            at: if *horizontal { two.x } else { two.y },
+        }];
+        out.extend(first.dividers(one));
+        out.extend(second.dividers(two));
+        out
+    }
+
     /// Every divider back to an even split.
     #[must_use]
     pub fn equalized(&self) -> Self {
@@ -191,17 +241,48 @@ impl Node {
                 second,
                 fraction,
             } => {
-                let (r1, r2) = if *horizontal {
-                    let w = b.w * fraction;
-                    (Rect { w, ..b }, Rect { x: b.x + w, w: b.w - w, ..b })
-                } else {
-                    let h = b.h * fraction;
-                    (Rect { h, ..b }, Rect { y: b.y + h, h: b.h - h, ..b })
-                };
+                let (r1, r2) = halves(b, *horizontal, *fraction);
                 first.frames_into(r1, out);
                 second.frames_into(r2, out);
             }
         }
+    }
+}
+
+/// A line between two halves of a split, as a view draws and drags it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Divider {
+    pub a: PaneId,
+    pub b: PaneId,
+    /// The rectangle the split divides.
+    pub within: Rect,
+    /// It separates left from right (and stands upright).
+    pub is_horizontal: bool,
+    /// Where it is, on x or y.
+    pub at: f64,
+}
+
+impl Divider {
+    /// The fraction that puts it under a pointer at (`x`, `y`).
+    #[must_use]
+    pub fn fraction_at(&self, x: f64, y: f64) -> f64 {
+        let r = self.within;
+        let (from, size, at) = if self.is_horizontal { (r.x, r.w, x) } else { (r.y, r.h, y) };
+        if size > 0.0 {
+            (at - from) / size
+        } else {
+            0.5
+        }
+    }
+}
+
+fn halves(b: Rect, horizontal: bool, fraction: f64) -> (Rect, Rect) {
+    if horizontal {
+        let w = b.w * fraction;
+        (Rect { w, ..b }, Rect { x: b.x + w, w: b.w - w, ..b })
+    } else {
+        let h = b.h * fraction;
+        (Rect { h, ..b }, Rect { y: b.y + h, h: b.h - h, ..b })
     }
 }
 
@@ -255,6 +336,9 @@ pub struct Tab {
     pub zoomed: Option<PaneId>,
     #[serde(default)]
     pub sessions: BTreeMap<PaneId, String>,
+    /// The project or agent this tab is about; plain tabs have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<BoardView>,
 }
 
 impl Tab {
@@ -270,6 +354,7 @@ impl Tab {
             focused: pane,
             zoomed: None,
             sessions,
+            board: None,
         }
     }
 
@@ -304,7 +389,12 @@ impl Tab {
             .map_or(order[0], |i| order[if i == 0 { 1 } else { i - 1 }]);
         let Some(root) = self.root.removing(gone) else { return false };
         self.root = root;
-        self.sessions.remove(&gone);
+        let session = self.sessions.remove(&gone);
+        if let (Some(b), Some(session)) = (&mut self.board, session) {
+            if b.terminals.remove(&gone).is_some() {
+                b.closed_terminals.insert(session);
+            }
+        }
         self.focused = if self.root.contains(next) { next } else { self.root.leaves()[0] };
         if self.zoomed == Some(gone) {
             self.zoomed = None;
@@ -411,5 +501,24 @@ mod tests {
         }
         t.equalize();
         assert!(matches!(t.root, Node::Split { fraction, .. } if (fraction - 0.5).abs() < f64::EPSILON));
+    }
+
+    #[test]
+    fn a_divider_is_dragged_where_the_pointer_is() {
+        let mut t = Tab::new(1, None);
+        t.split(Direction::Right, 2);
+        t.split(Direction::Down, 3);
+        let all = t.root.dividers(B);
+        assert_eq!(
+            all.iter().map(|d| (d.a, d.b, d.is_horizontal)).collect::<Vec<_>>(),
+            [(1, 2, true), (2, 3, false)]
+        );
+        assert!((all[0].at - 50.0).abs() < 1e-9 && (all[1].within.x - 50.0).abs() < 1e-9);
+        let root = t.root.setting_fraction(all[1].fraction_at(0.0, 20.0), 2, 3);
+        assert!((root.frames(B)[&3].h - 80.0).abs() < 1e-9);
+        assert!((root.frames(B)[&1].w - 50.0).abs() < 1e-9, "the other one stays");
+        let edge = root.setting_fraction(all[0].fraction_at(-9.0, 0.0), 1, 2);
+        assert!((edge.frames(B)[&1].w - 5.0).abs() < 1e-9, "never closed by dragging");
+        assert!(Node::Leaf { pane: 1 }.dividers(B).is_empty());
     }
 }

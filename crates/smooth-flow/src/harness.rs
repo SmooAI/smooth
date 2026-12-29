@@ -556,7 +556,7 @@ impl Manifest {
     /// `skip_path_patterns` directory. `None` when nothing is installed.
     #[must_use]
     pub fn resolve_binary_in(&self, home: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
-        if let Some(p) = self.binary.prefer_paths.iter().map(|rel| home.join(rel)).find(|p| is_executable(p)) {
+        if let Some(p) = self.binary.prefer_paths.iter().find_map(|rel| crate::programs::at(&home.join(rel))) {
             return Some(p);
         }
         let skip = |dir: &Path| {
@@ -566,8 +566,7 @@ impl Manifest {
         for name in &self.binary.names {
             if let Some(p) = std::env::split_paths(path)
                 .filter(|d| !skip(d))
-                .map(|d| d.join(name))
-                .find(|p| is_executable(p))
+                .find_map(|d| crate::programs::at(&d.join(name)))
             {
                 return Some(p);
             }
@@ -595,18 +594,6 @@ impl Manifest {
     #[must_use]
     pub fn map_event(&self, event: &str) -> Option<FlowEventName> {
         self.state.hooks.event_map.get(event).copied()
-    }
-}
-
-fn is_executable(p: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        p.is_file() && std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        p.is_file()
     }
 }
 
