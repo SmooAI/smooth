@@ -97,7 +97,7 @@ class MockFlowUiTest : MockTest() {
         // section, and a keyed LazyColumn keeps the previously-first row anchored, so the new one can sit
         // ABOVE the viewport until we scroll to it.
         compose.waitUntil(20_000) { graph.store.state.value.sessions.values.any { it.title.contains(title) && it.state == FlowState.NEEDS_YOU } }
-        node("sessions.list").performScrollToNode(needsYouRow)
+        scrollTo(needsYouRow, title)
         until("new session $title to reach needs_you", 5_000) { compose.onAllNodes(needsYouRow, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         val allow = compose.onAllNodes(hasTestTag("approval.allow") and hasAnyAncestor(needsYouRow), useUnmergedTree = true)
         assert(allow.fetchSemanticsNodes().size == 1) { "expected exactly one Allow inside the new row, got ${allow.fetchSemanticsNodes().size}" }
@@ -110,7 +110,7 @@ class MockFlowUiTest : MockTest() {
         node("sessions.filter.done").performClick()
         val doneRow = tagged("sessions.row.", ".done") and hasAnyDescendant(hasText(title, substring = true))
         compose.waitUntil(15_000) { graph.store.state.value.sessions.values.any { it.title.contains(title) && it.state == FlowState.DONE } }
-        node("sessions.list").performScrollToNode(doneRow)
+        scrollTo(doneRow, title)
         compose.waitUntil(5_000) { compose.onAllNodes(doneRow, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         node("sessions.filter.done").performClick() // clear the filter
         // The seeded permission row is still pending — this test did not consume it.
@@ -296,8 +296,8 @@ class MockFlowUiTest : MockTest() {
             node("diff.file.view").performScrollToNode(hasTestTag("diff.hunk.h-store-open"))
             node("diff.line.h-store-open.2").performTouchInput { longClick() }
             waitForTag("diff.comment.field", 5_000)
-            node("diff.comment.field").performTextInput("why WAL here?")
-            tapBesideKeyboard("diff.comment.add")
+            type("diff.comment.field", "why WAL here?")
+            tap("diff.comment.add")
             waitForTag("diff.comment", 5_000)
             node("diff.review.send").performClick()
             assertTrue(
@@ -319,8 +319,8 @@ class MockFlowUiTest : MockTest() {
         waitForTag("diff.file.comment", 5_000)
         node("diff.file.comment").performClick()
         waitForTag("diff.comment.field", 5_000)
-        node("diff.comment.field").performTextInput("split this file")
-        tapBesideKeyboard("diff.comment.add")
+        type("diff.comment.field", "split this file")
+        tap("diff.comment.add")
         waitForTag("diff.review.send", 5_000)
         node("diff.review.send").performClick()
         waitForText("answer its approval first", 10_000)
@@ -336,7 +336,7 @@ class MockFlowUiTest : MockTest() {
         waitForTag("sessions.row.fs-3040dddd.working")
         node("sessions.row.fs-3040dddd.working").performClick()
         waitForTag("session.steer.field")
-        node("session.steer.field").performTextInput("run the tests")
+        type("session.steer.field", "run the tests")
         node("session.steer.send").performClick()
         waitForText("run the tests", 10_000)
         compose.onAllNodesWithText("run the tests", substring = true, useUnmergedTree = true)[0].assertIsDisplayed()

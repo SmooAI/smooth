@@ -125,6 +125,7 @@ jobs:
                   name: smoothflow-android-ui
                   path: |
                       apps/smoothflow-mobile/android/app/build/reports/androidTests
+                      apps/smoothflow-mobile/android/app/build/outputs/androidTest-results
                       ${{ runner.temp }}/mock.log
                   if-no-files-found: ignore
                   retention-days: 3

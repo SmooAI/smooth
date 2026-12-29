@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -106,16 +107,39 @@ abstract class MockTest {
     protected fun waitForText(text: String, timeoutMs: Long = 15_000) = until("text $text", timeoutMs) { has(hasText(text, substring = true)) }
     protected fun gone(tag: String, timeoutMs: Long = 10_000) = until("$tag to go", timeoutMs) { !has(tag) }
     protected fun tap(tag: String, timeoutMs: Long = 15_000) { waitForTag(tag, timeoutMs).performClick() }
-    protected fun type(tag: String, text: String) { waitForTag(tag).performTextInput(text) }
+
+    /**
+     * Writes as a person does: into the field first, and the words once the keyboard is there. Words put in before the keyboard has
+     * connected can be taken back by it, and what stands beside the field moves up with it, so that a tap aimed earlier hits nothing.
+     */
+    protected fun type(tag: String, text: String) {
+        waitForTag(tag).requestFocus()
+        // No failure when it stays away: a device may have real keys.
+        val end = System.currentTimeMillis() + 5_000
+        while (!isKeyboardThere() && System.currentTimeMillis() < end) Thread.sleep(50)
+        var before = topOrNull(tag)
+        var same = 0
+        until("$tag to stand still") {
+            Thread.sleep(150)
+            val now = topOrNull(tag)
+            same = if (now == before) same + 1 else 0
+            before = now
+            same >= 2
+        }
+        node(tag).performTextInput(text)
+    }
 
     /** Rows below the fold aren't composed, so a list is scrolled to them by tag. */
     protected fun scrollToTag(tag: String, session: String? = null, list: String = "sessions.list") {
         session?.let { until("session $it") { graph.store.value.sessions.containsKey(it) } }
         waitForTag(list)
-        // The board comes a moment after the sessions do.
-        until("$tag in $list") { runCatching { node(list).performScrollToNode(hasTestTag(tag)) }.isSuccess }
+        scrollTo(hasTestTag(tag), tag, list)
         waitForTag(tag, 5_000)
     }
+
+    /** What the app knows is in the list a moment later, and only then can it be scrolled to. */
+    protected fun scrollTo(row: SemanticsMatcher, what: String, list: String = "sessions.list") =
+        until("$what in $list") { runCatching { node(list).performScrollToNode(row) }.isSuccess }
 
     /** The code on the mock's screen right now, good once. */
     protected fun pairingLink(): String = MockObserver(mockUrl).use { mac ->
@@ -139,16 +163,8 @@ abstract class MockTest {
         until("no keyboard") { !isKeyboardUp() }
     }
 
-    /** Taps in a sheet that was just written in: the keyboard moves it, and a tap on its way misses. */
-    protected fun tapBesideKeyboard(tag: String) {
-        waitForTag(tag)
-        // No failure when it stays away: an emulator may have a keyboard of its own.
-        val end = System.currentTimeMillis() + 5_000
-        while (!isKeyboardUp() && System.currentTimeMillis() < end) Thread.sleep(50)
-        var before: Float? = null
-        until("$tag to stand still") { Thread.sleep(200); topOrNull(tag).let { now -> (now != null && now == before).also { before = now } } }
-        tap(tag)
-    }
+    /** Not only asked for, but on the screen. */
+    private fun isKeyboardThere() = shell("dumpsys input_method").let { "mInputShown=true" in it && "mWindowVisible=true" in it }
 
     protected fun isKeyboardUp() = shell("dumpsys input_method").contains("mInputShown=true")
 
