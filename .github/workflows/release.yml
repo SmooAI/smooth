@@ -16,7 +16,8 @@ env:
 
 jobs:
     version:
-        timeout-minutes: 30
+        # Without its Rust cache it needs a little over 30, and was cut off after all of it passed.
+        timeout-minutes: 45
         runs-on: ubuntu-latest
         permissions:
             contents: write

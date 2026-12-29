@@ -142,13 +142,20 @@ final class FlowClient {
         let old = socket
         socket = nil
         if let old { Task { await old.close() } }
-        for (_, waiting) in boardAsks { waiting.resume(throwing: CancellationError()) }
-        boardAsks = [:]
+        dropBoardAsks()
     }
 
     // MARK: - Projects (SMOODEV-4311)
 
     private var boardAsks: [Int: CheckedContinuation<Data, Error>] = [:]
+
+    /// What was asked on a socket that is gone gets no answer any more. Waiting for one took
+    /// 35 seconds, and then blamed the Mac for being too old.
+    private func dropBoardAsks() {
+        let waiting = boardAsks.values
+        boardAsks = [:]
+        for ask in waiting { ask.resume(throwing: CancellationError()) }
+    }
 
     /// Coming back to the app, its connection takes a moment to come back as well.
     private func reached<T>(_ ask: () async throws -> T) async throws -> T {
@@ -162,16 +169,23 @@ final class FlowClient {
         }
     }
 
+    /// How long an answer may take, and what it means when none came. A Mac from before
+    /// `flow.board` never answers; `th` itself has 30 s, and five minutes for a clone. A piece
+    /// of a photo is half a megabyte, which a phone with one bar needs minutes for.
+    static func limit(_ what: String, _ with: JSONValue) -> (seconds: Int, tooLate: any Error) {
+        if what == "attach" { return (180, CancellationError()) }
+        let isClone = if case let .object(o) = with { o["clone"] != nil } else { false }
+        return (isClone ? 310 : 35, BoardStore.tooOld)
+    }
+
     private func askBoard(_ what: String, _ with: JSONValue) async throws -> Data {
         guard store.connection == .connected else { throw CancellationError() }
         diffSeq += 1
         let seq = diffSeq
-        // A Mac from before `flow.board` never answers; `th` itself has 30 s, and
-        // five minutes for a clone.
-        let isClone = if case let .object(o) = with { o["clone"] != nil } else { false }
+        let (seconds, tooLate) = Self.limit(what, with)
         let limit = Task { [weak self] in
-            try await Task.sleep(for: .seconds(isClone ? 310 : 35))
-            self?.answerBoard(seq, .failure(BoardStore.tooOld))
+            try await Task.sleep(for: .seconds(seconds))
+            self?.answerBoard(seq, .failure(tooLate))
         }
         defer { limit.cancel() }
         return try await withCheckedThrowingContinuation { waiting in
@@ -218,6 +232,7 @@ final class FlowClient {
             // Replies to requests sent on the dead socket never come; without this a
             // listing in flight swallowed the hello's refetch and the tab hung.
             dropDiffRequests()
+            dropBoardAsks()
         case let .frame(data):
             await receive(data)
         }
