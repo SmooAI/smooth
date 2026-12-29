@@ -332,6 +332,21 @@ final class ComputerTests: XCTestCase {
         XCTAssertTrue(said.contains("pressed Stop"), said)
     }
 
+    @MainActor func testStopWhileNoAgentIsNamedStopsThemAll() async throws {
+        let use = ComputerUse()
+        use.patience = 0.1
+        func isAsked() -> Bool { (try? use.allow("ivy", app: "Notes", bundleId: "com.apple.Notes", isActing: true)) == nil }
+        XCTAssertTrue(isAsked())
+        await until("the question") { use.question != nil }
+        use.answer(.once)
+        XCTAssertFalse(isAsked())
+        use.takeOver()
+        XCTAssertNil(use.work)
+        use.stop()
+        XCTAssertFalse(use.isHeld)
+        XCTAssertTrue(isAsked())
+    }
+
     @MainActor func testAPhoneThatIsGoneIsAStop() async throws {
         let clock = Clock(), phone = Phone()
         let use = ComputerUse(now: { clock.now })

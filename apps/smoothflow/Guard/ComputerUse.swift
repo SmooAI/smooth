@@ -294,7 +294,8 @@ final class ComputerUse: ObservableObject, @unchecked Sendable {
         let agent = work?.agent
         lock.withLock {
             stops += 1
-            if let agent { policy.stop(agent: agent) }
+            // Held without a name to it, a Stop is for all of them.
+            if let agent { policy.stop(agent: agent) } else if isHolding { policy.stopAll() }
             endHold()
             last = nil
         }
