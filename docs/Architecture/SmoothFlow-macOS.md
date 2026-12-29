@@ -705,7 +705,7 @@ pane carries over and the session's launch worktree is only the fallback.
 With nothing focused, ⌘N uses the last directory you opened (remembered in
 UserDefaults, `lastShellDirectory`), then `$HOME`. The dialog with every option of
 an agent session is Session ▸ New Agent Session… or the arrow half of the sidebar's **+**
-split button (which also has New Shell in Directory… and Fan Out…). App
+split button (which also has New Shell in Directory…). App
 chords beat Ghostty's own bindings (its ⌘⇧↑/↓ is `jump_to_prompt`): menu key
 equivalents are matched before the surface's `keyDown`, and `keyDown` hands
 any app chord that still reaches it back to the app
@@ -714,7 +714,7 @@ any app chord that still reaches it back to the app
 | Keys                  | Action                                                         |
 | --------------------- | -------------------------------------------------------------- |
 | ⌘N                    | new shell, in a new tab, at the focused pane's directory       |
-| ⌃⌘N / ⌘⇧N             | start something new / fan out                                  |
+| ⌃⌘N                   | start something new                                            |
 | ⌘0                    | overview of your projects                                      |
 | ⌥⌘0                   | every pearl, in 3D                                             |
 | ⌘I                    | inbox                                                          |
@@ -763,8 +763,6 @@ about 0.7 s. To read each stage of a real ⌘N in Console, run
 `log stream --predicate 'subsystem == "ai.smoo.smoothflow" AND category == "latency"'`.
 It shows the engine's answer, the surface being created and attached, and
 the first output on screen.
-
-![fan-out](assets/smoothflow/fanout.png)
 
 ## Agents in this Mac's apps (SMOODEV-4323)
 

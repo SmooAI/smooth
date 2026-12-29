@@ -10,7 +10,6 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
     case newShell
     case newShellInDirectory
     case newSession
-    case fanOut
     case steerFocused
     case steerAll
     case allow
@@ -147,7 +146,7 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
 
     var category: Category {
         switch self {
-        case .newSession, .newShell, .newShellInDirectory, .fanOut, .steerFocused, .steerAll, .allow, .deny, .killResume, .kill, .closeOut,
+        case .newSession, .newShell, .newShellInDirectory, .steerFocused, .steerAll, .allow, .deny, .killResume, .kill, .closeOut,
              .focusSession1, .focusSession2, .focusSession3, .focusSession4, .focusSession5,
              .focusSession6, .focusSession7, .focusSession8, .focusSession9:
             .session
@@ -176,7 +175,6 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         case .newSession: return "New Agent Session…"
         case .newShell: return "New Shell"
         case .newShellInDirectory: return "New Shell in Directory…"
-        case .fanOut: return "Fan Out…"
         case .steerFocused: return "Steer Focused…"
         case .steerAll: return "Steer All Working"
         case .allow: return "Approve (Allow)"
@@ -277,7 +275,6 @@ enum FlowAction: String, CaseIterable, Identifiable, Sendable {
         case .newShell: return KeyChord("n", command: true)
         case .newShellInDirectory: return nil
         case .newSession: return nil
-        case .fanOut: return KeyChord("n", command: true, shift: true)
         case .steerFocused: return KeyChord("enter", command: true)
         case .steerAll: return KeyChord("enter", command: true, option: true)
         case .allow: return KeyChord("y", command: true, option: true)

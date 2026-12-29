@@ -136,13 +136,6 @@ final class FlowFrameTests: XCTestCase {
         XCTAssertNil(cleared)
     }
 
-    func testFanout() throws {
-        let f = try decode(#"{"type":"flow.fanout","fan_out":{"id":"fo-1","prompt":"p","base_commit":"abc","pearl_id":"th-1","created_at":"x","winner_session_id":null},"candidates":[{"id":"fs-a","fan_out_id":"fo-1"},{"id":"fs-b","fan_out_id":"fo-1"}]}"#)
-        guard case let .fanout(fo, cands) = f else { return XCTFail() }
-        XCTAssertEqual(fo.baseCommit, "abc")
-        XCTAssertEqual(cands.map(\.id), ["fs-a", "fs-b"])
-    }
-
     func testErrorIsObjectNeverBareString() throws {
         guard case let .error(ref, code, message) = try decode(#"{"type":"flow.error","ref":3,"code":"not_found","message":"no such session"}"#) else { return XCTFail() }
         XCTAssertEqual(ref, 3)
@@ -175,8 +168,7 @@ final class FlowFrameTests: XCTestCase {
             .attach(id: "a", cols: 80, rows: 24), .detach(id: "a"), .input(id: "a", data: Data("x".utf8)), .resize(id: "a", cols: 1, rows: 2),
             .snapshot(id: "a"), .new(NewSession(kind: "claude", pearlId: "th-1", prompt: "go")), .send(id: "a", text: "hi"),
             .approve(id: "a", requestId: "r", decision: .allowSession), .kill(id: "a", resume: true),
-            .fanoutNew(prompt: "p", pearlId: nil, candidates: [FanOutCandidate(kind: "claude", model: "opus", label: "A")]),
-            .fanoutPick(fanOutId: "fo", winnerSessionId: "a"), .markRead(id: "a"),
+            .markRead(id: "a"),
             .close(id: "a", closePearl: true, removeWorktree: true, force: false),
             .rename(id: "a", title: "x"), .prewarm(worktree: "/w", cwdOf: nil),
         ]
@@ -186,7 +178,7 @@ final class FlowFrameTests: XCTestCase {
             return try XCTUnwrap(o["type"] as? String)
         }
         XCTAssertEqual(types, ["flow.attach", "flow.detach", "flow.input", "flow.resize", "flow.snapshot", "flow.new", "flow.send", "flow.approve",
-                               "flow.kill", "flow.fanout.new", "flow.fanout.pick", "flow.mark_read", "flow.close", "flow.rename", "flow.prewarm"])
+                               "flow.kill", "flow.mark_read", "flow.close", "flow.rename", "flow.prewarm"])
     }
 
     /// SMOODEV-4127: a rename with no title resets (JSON null, which the
@@ -251,14 +243,8 @@ final class FlowFrameTests: XCTestCase {
         let new = try fields(.new(NewSession(kind: "claude", pearlId: "th-1")))
         XCTAssertEqual(new["pearl_id"] as? String, "th-1")
         XCTAssertTrue(new["worktree"] is NSNull, "optional fields serialize as JSON null, not missing")
-        let fan = try fields(.fanoutNew(prompt: "p", pearlId: nil, candidates: [FanOutCandidate(kind: "codex", model: nil, label: "C")]))
-        let cands = try XCTUnwrap(fan["candidates"] as? [[String: Any]])
-        XCTAssertEqual(cands.first?["label"] as? String, "C")
-        XCTAssertTrue(cands.first?["model"] is NSNull)
         let kill = try fields(.kill(id: "a", resume: false))
         XCTAssertEqual(kill["resume"] as? Bool, false)
-        let pick = try fields(.fanoutPick(fanOutId: "fo", winnerSessionId: "w"))
-        XCTAssertEqual(pick["winner_session_id"] as? String, "w")
     }
 }
 

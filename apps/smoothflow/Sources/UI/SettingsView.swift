@@ -296,7 +296,7 @@ struct HarnessesPane: View {
                     Text("Harnesses")
                         .font(Theme.TextStyle.sectionTitle)
                         .foregroundStyle(Color(Theme.ink))
-                    Text("The order here is the order in every picker — New session, fan-out candidates, the phones. Hidden harnesses keep their manifest and come back with one toggle. `th harness add` installs a new one.")
+                    Text("The order here is the order in every picker — New session, the phones. Hidden harnesses keep their manifest and come back with one toggle. `th harness add` installs a new one.")
                         .font(Theme.TextStyle.callout)
                         .foregroundStyle(Color(Theme.muted))
                         .fixedSize(horizontal: false, vertical: true)

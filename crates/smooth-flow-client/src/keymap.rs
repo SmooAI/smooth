@@ -69,7 +69,6 @@ macro_rules! actions {
 actions! {
     NewSession => "newSession", "New Session…";
     NewShell => "newShell", "New Shell Here";
-    FanOut => "fanOut", "Fan Out…";
     SteerFocused => "steerFocused", "Steer Focused…";
     SteerAll => "steerAll", "Steer All Working";
     Allow => "allow", "Approve (Allow)";
@@ -137,7 +136,6 @@ impl Action {
         let (mac, other) = match self {
             Self::NewSession => ("cmd+ctrl+n", "ctrl+shift+n"),
             Self::NewShell => ("cmd+n", "ctrl+shift+alt+t"),
-            Self::FanOut => ("cmd+shift+n", "ctrl+shift+alt+n"),
             Self::SteerFocused => ("cmd+enter", "ctrl+enter"),
             Self::SteerAll => ("cmd+opt+enter", "ctrl+alt+enter"),
             Self::Allow => ("cmd+opt+y", "ctrl+alt+y"),

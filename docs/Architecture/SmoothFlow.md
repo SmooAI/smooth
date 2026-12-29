@@ -1510,6 +1510,8 @@ SmoothFlow does not wrap it in anything on the far side. Run it under `tmux` or
 
 ## Fan-out
 
+Only from `th flow fanout` and the `flow_fanout_*` tools; the apps have no button for it.
+
 `flow.fanout.new {prompt, pearl_id, candidates:[{kind, model, label}]}` records
 `base_commit = HEAD` of the project, then per candidate: `git worktree add
 ../<repo>-<pearl>-<label> -b <pearl>-<label> <base>`, `th pearls create` a child

@@ -45,8 +45,6 @@ final class FlowStore: ObservableObject {
     @Published private(set) var order: [String] = []
     @Published var focusedId: String?
     @Published var connection: ConnectionState = .disconnected(reason: nil)
-    @Published private(set) var fanOuts: [String: FanOut] = [:]
-    @Published private(set) var fanOutCandidates: [String: [String]] = [:]
     @Published var lastError: String?
     /// Activity per session from `flow.event`, newest last. ponytail: capped
     /// at `eventCap` per session; page from the engine if history matters.
@@ -120,11 +118,6 @@ final class FlowStore: ObservableObject {
 
     func session(atIndex i: Int) -> Session? { i < order.count ? sessions[order[i]] : nil }
 
-    func fanOut(for session: Session) -> (FanOut, [Session])? {
-        guard let fid = session.fanOutId, let f = fanOuts[fid] else { return nil }
-        return (f, (fanOutCandidates[fid] ?? []).compactMap { sessions[$0] })
-    }
-
     /// Does this row update mean a new process, so a surface must attach again?
     ///
     /// A pid appearing for the first time on a live row does not: an agent's row
@@ -167,7 +160,6 @@ final class FlowStore: ObservableObject {
             sessions[id] = nil
             events[id] = nil
             order.removeAll { $0 == id }
-            for (fid, ids) in fanOutCandidates { fanOutCandidates[fid] = ids.filter { $0 != id } }
             if focusedId == id { focusedId = order.first }
             return []
 
@@ -186,12 +178,6 @@ final class FlowStore: ObservableObject {
             s.attention = attention
             sessions[id] = s
             return changed && attention != nil ? [.attention(s)] : []
-
-        case let .fanout(f, candidates):
-            fanOuts[f.id] = f
-            for c in candidates { upsert(c) }
-            fanOutCandidates[f.id] = candidates.map(\.id)
-            return []
 
         case let .event(e):
             guard sessions[e.sessionId] != nil else { return [] }

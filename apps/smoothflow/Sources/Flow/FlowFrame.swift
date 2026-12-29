@@ -81,7 +81,6 @@ struct Session: Codable, Equatable, Identifiable {
     var pid: Int?
     var state: SessionState
     var attention: Attention?
-    var fanOutId: String?
     var createdAt: String
     var updatedAt: String
     var endedAt: String?
@@ -103,17 +102,17 @@ struct Session: Codable, Equatable, Identifiable {
         case id, kind, title, project, worktree, branch, argv, pid, state, attention, unread, host, remote, confidence
         case titlePinned = "title_pinned"
         case pearlId = "pearl_id", agentSessionId = "agent_session_id", tmuxSession = "tmux_session"
-        case fanOutId = "fan_out_id", createdAt = "created_at", updatedAt = "updated_at", endedAt = "ended_at", exitCode = "exit_code"
+        case createdAt = "created_at", updatedAt = "updated_at", endedAt = "ended_at", exitCode = "exit_code"
     }
 
     init(id: String, kind: String = "claude", title: String = "", project: String = "", worktree: String = "", branch: String? = nil,
          pearlId: String? = nil, agentSessionId: String? = nil, argv: [String] = [], tmuxSession: String? = nil, pid: Int? = nil,
-         state: SessionState = .idle, attention: Attention? = nil, fanOutId: String? = nil, createdAt: String = "", updatedAt: String = "",
+         state: SessionState = .idle, attention: Attention? = nil, createdAt: String = "", updatedAt: String = "",
          endedAt: String? = nil, exitCode: Int? = nil, unread: Bool = false, host: String? = nil, titlePinned: Bool = false,
          remote: RemoteTarget? = nil, confidence: Confidence = .confirmed) {
         self.id = id; self.kind = kind; self.title = title; self.project = project; self.worktree = worktree; self.branch = branch
         self.pearlId = pearlId; self.agentSessionId = agentSessionId; self.argv = argv; self.tmuxSession = tmuxSession; self.pid = pid
-        self.state = state; self.attention = attention; self.fanOutId = fanOutId; self.createdAt = createdAt; self.updatedAt = updatedAt
+        self.state = state; self.attention = attention; self.createdAt = createdAt; self.updatedAt = updatedAt
         self.endedAt = endedAt; self.exitCode = exitCode; self.unread = unread; self.host = host; self.titlePinned = titlePinned
         self.remote = remote
         self.confidence = confidence
@@ -142,7 +141,6 @@ struct Session: Codable, Equatable, Identifiable {
         pid = try c.decodeIfPresent(Int.self, forKey: .pid)
         state = try c.decodeIfPresent(SessionState.self, forKey: .state) ?? .unknown
         attention = try c.decodeIfPresent(Attention.self, forKey: .attention)
-        fanOutId = try c.decodeIfPresent(String.self, forKey: .fanOutId)
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
         endedAt = try c.decodeIfPresent(String.self, forKey: .endedAt)
@@ -212,19 +210,6 @@ struct Session: Codable, Equatable, Identifiable {
     /// Has (or will have) a PTY to attach to. `done`/`dead` rows keep their
     /// surface scrollback but must not be attached — the engine refuses.
     var isLive: Bool { state != .done && state != .dead }
-}
-
-struct FanOut: Codable, Equatable, Identifiable {
-    var id: String
-    var prompt: String
-    var baseCommit: String?
-    var pearlId: String?
-    var createdAt: String?
-    var winnerSessionId: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id, prompt, baseCommit = "base_commit", pearlId = "pearl_id", createdAt = "created_at", winnerSessionId = "winner_session_id"
-    }
 }
 
 /// One harness the engine can launch (th-0f6126) — a row of
@@ -411,7 +396,6 @@ enum FlowFrame: Equatable {
     case output(id: String, seq: UInt64, data: Data)
     case screen(id: String, cols: Int, rows: Int, text: String)
     case attention(id: String, attention: Attention?)
-    case fanout(FanOut, candidates: [Session])
     case error(ref: Int?, code: String, message: String)
     /// Additive (engine follow-up): one activity line for a session.
     case event(FlowEvent)
@@ -467,9 +451,6 @@ enum FlowFrame: Equatable {
             case "flow.attention":
                 frame = .attention(id: try c.decode(String.self, forKey: Key("id")),
                                    attention: try c.decodeIfPresent(Attention.self, forKey: Key("attention")))
-            case "flow.fanout":
-                frame = .fanout(try c.decode(FanOut.self, forKey: Key("fan_out")),
-                                candidates: try c.decodeIfPresent([Session].self, forKey: Key("candidates")) ?? [])
             case "flow.event":
                 frame = .event(try FlowEvent(from: decoder))
             case "flow.handoff":
@@ -511,8 +492,6 @@ enum ClientFrame: Equatable {
     case send(id: String, text: String)
     case approve(id: String, requestId: String, decision: ApproveDecision)
     case kill(id: String, resume: Bool)
-    case fanoutNew(prompt: String, pearlId: String?, candidates: [FanOutCandidate])
-    case fanoutPick(fanOutId: String, winnerSessionId: String)
     case markRead(id: String)
     /// th-e126cc / th-883ce9: finish a session for good — close its pearl,
     /// remove the merged worktree + branch, drop the row. The engine refuses a
@@ -543,8 +522,6 @@ enum ClientFrame: Equatable {
         case .send: "flow.send"
         case .approve: "flow.approve"
         case .kill: "flow.kill"
-        case .fanoutNew: "flow.fanout.new"
-        case .fanoutPick: "flow.fanout.pick"
         case .markRead: "flow.mark_read"
         case .close: "flow.close"
         case .diff: "flow.diff"
@@ -569,9 +546,6 @@ enum ClientFrame: Equatable {
         case let .send(id, text): ["id": id, "text": text]
         case let .approve(id, requestId, decision): ["id": id, "request_id": requestId, "decision": decision.rawValue]
         case let .kill(id, resume): ["id": id, "resume": resume]
-        case let .fanoutNew(prompt, pearlId, candidates):
-            ["prompt": prompt, "pearl_id": pearlId as Any, "candidates": candidates.map(\.fields)]
-        case let .fanoutPick(fanOutId, winner): ["fan_out_id": fanOutId, "winner_session_id": winner]
         case let .markRead(id): ["id": id]
         case let .close(id, closePearl, removeWorktree, force):
             ["id": id, "close_pearl": closePearl, "remove_worktree": removeWorktree, "force": force]
@@ -700,13 +674,6 @@ struct NewSession: Equatable {
         if let remote { f["remote"] = remote.fields }
         return f
     }
-}
-
-struct FanOutCandidate: Equatable {
-    var kind: String
-    var model: String?
-    var label: String
-    var fields: [String: Any] { ["kind": kind, "model": model as Any, "label": label] }
 }
 
 extension KeyedDecodingContainer {

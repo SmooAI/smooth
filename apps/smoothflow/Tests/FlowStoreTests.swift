@@ -39,7 +39,6 @@ final class FlowStoreTests: XCTestCase {
         store.apply(.harnesses([]))
         XCTAssertEqual(HarnessPicker.defaultKind(store), "shell")
         XCTAssertEqual(HarnessPicker.defaultKind(store, includeShell: false), "claude")
-        XCTAssertEqual(FanOutSheet.defaultCandidates(h).map(\.label), ["th-code", "claude · opus 5", "claude · fable 5.1"], "one per installed harness, in order")
         // Pure ordering helpers behind Settings ▸ Harnesses.
         XCTAssertEqual(HarnessOrdering.moved(["a", "b", "c"], at: 1, by: -1), ["b", "a", "c"])
         XCTAssertEqual(HarnessOrdering.moved(["a", "b", "c"], at: 0, by: -1), ["a", "b", "c"], "off the top is a no-op")
@@ -74,18 +73,14 @@ final class FlowStoreTests: XCTestCase {
         XCTAssertEqual(store.apply(.session(dead)), [.finished(dead)])
     }
 
-    func testRemovedFixesFocusAndFanoutMembership() {
+    func testRemovedFixesFocus() {
         let store = FlowStore()
-        let fo = FanOut(id: "fo", prompt: "p")
-        var a = s("a"), b = s("b")
-        a.fanOutId = "fo"; b.fanOutId = "fo"
-        store.apply(.fanout(fo, candidates: [a, b]))
+        store.apply(.session(s("a")))
+        store.apply(.session(s("b")))
         store.focusedId = "b"
         store.apply(.sessionRemoved(id: "b"))
         XCTAssertEqual(store.order, ["a"])
         XCTAssertEqual(store.focusedId, "a")
-        XCTAssertEqual(store.fanOutCandidates["fo"], ["a"])
-        XCTAssertEqual(store.fanOut(for: store.sessions["a"]!)?.1.map(\.id), ["a"])
     }
 
     func testOutputOnlyForKnownSessionsAndNonEmpty() {

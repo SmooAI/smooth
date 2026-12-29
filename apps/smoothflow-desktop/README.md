@@ -79,7 +79,7 @@ attach/resize, keystrokes, close/kill) lives in the toolkit-free
 `app_core::Core` in the crate's library. The GPUI `Workspace` wraps it and
 the views only draw.
 
-Not yet: Fan Out, steer bar, Inbox, diff/PR/activity tabs, the
+Not yet: steer bar, Inbox, diff/PR/activity tabs, the
 pearl rail, Settings (the "Don't ask again" choice lasts until you quit),
 menus, selection and copy, scrollback search, IME in the sheet's fields,
 Browse… (the platform folder picker), and a bundled Nerd Font.

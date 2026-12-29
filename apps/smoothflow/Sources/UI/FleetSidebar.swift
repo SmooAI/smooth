@@ -126,7 +126,6 @@ struct FleetSidebar: View {
             Button("New Shell in Directory…") { app.showNewShellInDirectory() }.accessibilityIdentifier("sidebar.new.directory")
             Divider()
             Button("New Agent Session…") { app.showNewSession() }.accessibilityIdentifier("sidebar.new.agent")
-            Button("Fan Out…") { app.showFanOut() }.accessibilityIdentifier("sidebar.new.fanout")
         } label: {
             Label("New shell", systemImage: "plus")
         } primaryAction: {
@@ -135,7 +134,7 @@ struct FleetSidebar: View {
         .menuStyle(.button)
         .buttonStyle(.bordered)
         .fixedSize()
-        .help("New shell (\(app.keymap.chord(for: .newShell)?.display ?? "⌘N")) — the arrow has agent sessions and fan-out")
+        .help("New shell (\(app.keymap.chord(for: .newShell)?.display ?? "⌘N")) — the arrow has agent sessions")
         .accessibilityIdentifier("sidebar.new")
     }
 

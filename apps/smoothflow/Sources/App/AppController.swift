@@ -568,10 +568,6 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     func rescanRepos() async { try? await client.rescanRepos() }
-    func fanoutNew(prompt: String, pearlId: String?, candidates: [FanOutCandidate]) {
-        client.send(.fanoutNew(prompt: prompt, pearlId: pearlId, candidates: candidates))
-    }
-    func fanoutPick(fanOutId: String, winner: String) { client.send(.fanoutPick(fanOutId: fanOutId, winnerSessionId: winner)) }
 
     func loadAllHarnesses() async {
         if let h = try? await client.allHarnesses() { allHarnesses = h }
@@ -741,10 +737,6 @@ final class AppController: NSObject, ObservableObject, UNUserNotificationCenterD
                               force: { dismiss(); self.forceClose(s) },
                               keep: { dismiss(); self.dismissCloseRefusal(s.id) })
         }
-    }
-
-    func showFanOut(existing: String? = nil) {
-        mainWindow.contentViewController?.presentSheet { dismiss in FanOutSheet(store: self.store, app: self, existingId: existing, dismiss: dismiss) }
     }
 
     func showTab(_ t: CenterTab) { mainWindow.center.tab = t }
