@@ -63,7 +63,7 @@ A click prefers the element's own press action. Only when it has none is a mouse
 
 The name in the question is what the agent's session calls itself. Another program running as you could give a false one, just as it could read your files: the rules keep agents honest, they don't contain malware. An agent running in a terminal app that you gave Accessibility yourself has that app's permission, and needs no question.
 
-## This screen on the iPhone
+## This screen on the phone
 
 The Guard also shows the Mac's screen to a phone you allowed (SMOODEV-4327) and lets it use the Mac (SMOODEV-4335). Agents have no part in it.
 

@@ -24,6 +24,7 @@ class ScreenWindowTest {
                 "drag" -> w.drag(a[0], a[1])
                 "follow" -> w.jump(w.following(Spot(a[0], a[1])))
                 "glide" -> w.glide(w.holding(Spot(a[0], a[1])), a[2])
+                "show" -> w.show(Area(a[0], a[1], a[2], a[3]))
                 else -> error(what)
             }
             val look = w.look(3, 3.0)

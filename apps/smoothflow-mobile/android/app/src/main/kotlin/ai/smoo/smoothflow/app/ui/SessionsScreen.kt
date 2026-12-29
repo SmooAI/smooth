@@ -70,11 +70,15 @@ fun SessionsScreen(graph: FlowGraph, onOpen: (HomeRoute) -> Unit, onConnect: () 
     val showsProjects = state.filter == null && (board != null || boardState.problem != null)
     val sections = state.sections
     val pinned = sections.firstOrNull { it.kind == FlowListSection.Kind.NEEDS_YOU }
-    val needYou = (board?.asks?.size ?: 0) + state.count(FlowBucket.NEEDS_YOU)
+    val isConnected = state.connection == FlowConnection.Connected
+    WhileSeen(isConnected) { if (isConnected) graph.macAgents.follow() }
+    // Of an agent that uses the Mac, or would like to.
+    val onMac = graph.macAgents.now?.takeIf { isConnected && (state.filter == null || state.filter == FlowBucket.NEEDS_YOU && it.question != null) }
+    val needYou = (board?.asks?.size ?: 0) + state.count(FlowBucket.NEEDS_YOU) + if (graph.macAgents.now?.question != null) 1 else 0
     val working = maxOf(state.count(FlowBucket.WORKING), board?.agents?.count { it.isWorking } ?: 0)
 
     Column(Modifier.fillMaxSize().background(Flow.ground).safeDrawingPadding()) {
-        Header(state, settings, graph::watch.takeIf { graph.face.isPossible }, onConnect)
+        Header(state, settings, { graph.watch() }.takeIf { graph.face.isPossible }, onConnect)
         FlowErrorBanner(state.lastError, graph.store::dismissError)
         Chips(state, needYou, graph.store::setFilter)
         LazyColumn(
@@ -82,9 +86,10 @@ fun SessionsScreen(graph: FlowGraph, onOpen: (HomeRoute) -> Unit, onConnect: () 
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (state.connection == FlowConnection.Connected && (state.filter == null || (needYou > 0 && state.filter == FlowBucket.NEEDS_YOU))) {
+            if (isConnected && (state.filter == null || (needYou > 0 && state.filter == FlowBucket.NEEDS_YOU))) {
                 item("summary") { Summary(needYou, working, all = state.filter == null, tag = if (pinned != null) "sessions.group.needs-you" else "home.needsYou") }
             }
+            if (onMac != null) item("onMac") { MacAgentRow(onMac, { graph.watch(atAgent = true) }.takeIf { graph.face.isPossible }) }
             if (state.filter == null && notificationsOff) item("notifications") { NotificationsOffLine(graph) }
             items(asks, key = { "ask:${it.who.name}" }) { BoardAskCard(graph, it, onOpen) }
             items(pinned?.sessions.orEmpty(), key = { "row:${it.id}" }) { SessionRow(it, state, graph.client, projectLabel(it)) { onOpen(HomeRoute.Session(it.id)) } }
@@ -116,7 +121,7 @@ fun SessionsScreen(graph: FlowGraph, onOpen: (HomeRoute) -> Unit, onConnect: () 
                 }
             }
             val rest = sections.filter { it.kind != FlowListSection.Kind.NEEDS_YOU }
-            if (state.visible.isEmpty() && asks.isEmpty()) {
+            if (state.visible.isEmpty() && asks.isEmpty() && onMac?.question == null) {
                 item("empty") { Empty(state, settings, { graph.store.setFilter(null) }, onConnect) }
             }
             if (showsProjects && rest.isNotEmpty()) item("sessions") { Text("Sessions", Modifier.padding(top = 4.dp).semantics { heading() }, style = Type.title, color = Flow.ink) }
@@ -129,7 +134,7 @@ fun SessionsScreen(graph: FlowGraph, onOpen: (HomeRoute) -> Unit, onConnect: () 
             }
         }
         Hairline()
-        Dock(state.connection == FlowConnection.Connected, { starts = true }) { onOpen(HomeRoute.Search) }
+        Dock(isConnected, { starts = true }) { onOpen(HomeRoute.Search) }
     }
     if (starts) StartSheet(graph, null, onOpen) { starts = false }
 }

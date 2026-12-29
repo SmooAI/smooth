@@ -19,6 +19,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
+private const val ID = "0D3C4C3C-4F0B-4C8E-9A43-0C6C6E3D1B11"
+
 class ScreenTalkTest {
     private val heard = checkNotNull(GuardVectors.talk.obj("heard"))
     private val said = checkNotNull(GuardVectors.talk.obj("said"))
@@ -41,6 +43,13 @@ class ScreenTalkTest {
             "scroll" to ScreenTalk.FromPhone.Scroll(Extent(-3.0, 12.0)),
             "type" to ScreenTalk.FromPhone.Type("a\"/ü\n"),
             "key" to ScreenTalk.FromPhone.Key("cmd+shift+s"),
+            "agents" to ScreenTalk.FromPhone.Agents,
+            "answer" to ScreenTalk.FromPhone.Answer(ID, ScreenTalk.Answer.ONCE),
+            "always" to ScreenTalk.FromPhone.Answer(ID, ScreenTalk.Answer.ALWAYS),
+            "no" to ScreenTalk.FromPhone.Answer(ID, ScreenTalk.Answer.NO),
+            "stopAgents" to ScreenTalk.FromPhone.StopAgents,
+            "takeOver" to ScreenTalk.FromPhone.TakeOver,
+            "handBack" to ScreenTalk.FromPhone.HandBack,
         )
         assertEquals(said.keys, all.keys)
         for ((k, m) in all) assertEquals(same(Json.parseToJsonElement(said.text(k))), same(Json.parseToJsonElement(String(ScreenTalk.bytes(m)))))
@@ -55,6 +64,14 @@ class ScreenTalkTest {
         val d = (ScreenTalk.message(heard.bytes("displays")) as ScreenTalk.Displays).all
         assertEquals(listOf(0L, 5L, 6L), d.map { it.id })
         assertEquals(ScreenTalk.Display(6, "Two", Extent(1920.0, 1080.0), 1.0, Spot(2560.0, 0.0), true), d[2])
+    }
+
+    @Test
+    fun `what the Mac says about agents is understood`() {
+        assertEquals(listOf(true), (ScreenTalk.message(heard.bytes("telling")) as ScreenTalk.Displays).all.map { it.tellsAgents })
+        assertEquals(ScreenTalk.Agents(), ScreenTalk.message(heard.bytes("quiet")))
+        val window = ScreenTalk.Display(ScreenTalk.AGENT_WINDOW, "Notes", Extent(800.0, 600.0), 2.0, Spot(10.0, 20.0), false)
+        assertEquals(ScreenTalk.Agents(ScreenTalk.Agents.Work("ivy", "Notes"), ScreenTalk.Agents.Question(ID, "bob", "Mail", true), true, window), ScreenTalk.message(heard.bytes("agents")))
     }
 
     @Test
@@ -81,7 +98,7 @@ class ScreenTalkTest {
         assertEquals("a negative length", damaged, refused(picture.copyOf().also { it[26] = 0xFF.toByte() }))
         assertEquals("a place that is no number", damaged, refused(picture.copyOf().also { it[9] = 0x7F; it[10] = 0xC0.toByte() }))
         assertEquals(update, refused(byteArrayOf(2, 0, 0)))
-        for (s in listOf("", "{", "[]", "{}", "{\"new\":{}}", "{\"pointer\":{\"display\":1}}", "{\"pointer\":{\"display\":1,\"at\":[1]}}", "{\"pointer\":{\"display\":\"x\",\"at\":[1,2]}}", "{\"displays\":{\"_0\":[{\"id\":1}]}}", "{\"displays\":{\"_0\":7}}", "{\"ended\":{}}")) {
+        for (s in listOf("", "{", "[]", "{}", "{\"new\":{}}", "{\"pointer\":{\"display\":1}}", "{\"pointer\":{\"display\":1,\"at\":[1]}}", "{\"pointer\":{\"display\":\"x\",\"at\":[1,2]}}", "{\"displays\":{\"_0\":[{\"id\":1}]}}", "{\"displays\":{\"_0\":7}}", "{\"ended\":{}}", "{\"agents\":{}}", "{\"agents\":{\"_0\":{}}}", "{\"agents\":{\"_0\":{\"isHeld\":\"x\"}}}", "{\"agents\":{\"_0\":{\"isHeld\":false,\"question\":{\"agent\":\"a\",\"app\":\"b\"}}}}")) {
             assertEquals(s, update, refused(byteArrayOf(0) + s.toByteArray()))
         }
     }

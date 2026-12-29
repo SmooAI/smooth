@@ -132,6 +132,10 @@ private fun Live(screen: MacScreen, onClose: () -> Unit) {
             if (!isBarShown) Round(Icons.Default.KeyboardArrowUp, "Show the controls", Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(12.dp).testTag("screen.show")) { isBarShown = true }
             if (isTyping) KeyCatcher(keys) { isTyping = false }
         }
+        screen.agents?.let { a ->
+            val q = a.question
+            if (q != null) AgentQuestion(q) { screen.answer(q, it) } else if (isBarShown || a.isHeld) AgentStrip(screen, a)
+        }
         if (isTyping) Keys(keys)
         if (isBarShown) {
             if (hasButtons) Buttons(screen)
@@ -367,7 +371,18 @@ private fun Help(screen: MacScreen, onDismiss: () -> Unit) {
     FlowSheet(onDismiss) {
         Column(Modifier.testTag("screen.helpsheet").verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Your Mac's screen", Modifier.semantics { heading() }, style = Type.pageTitle, color = Flow.ink)
-            if (screen.isUsable) {
+            if (screen.agents?.let { it.work != null || it.isHeld } == true) {
+                SectionHeader("Agents")
+                HelpRow(Icons.Outlined.Visibility, "Watch", "Shows the agent's own window, also when others cover it. You only look.")
+                HelpRow(Icons.Outlined.BackHand, "Take over", "The agent waits and you use the Mac. Hand it back when you are done. If this phone is away for ten minutes, the agent is stopped.")
+                HelpRow(Icons.Outlined.StopCircle, "Stop", "Ends what the agent is doing. It has to ask you again.")
+            }
+            if (screen.isWatching) {
+                SectionHeader("Looking")
+                HelpRow(Icons.Outlined.PanTool, "Drag", "Moves the picture.")
+                HelpRow(Icons.Default.OpenInFull, "Pinch", "Makes it larger or smaller.")
+                HelpRow(Icons.Outlined.TouchApp, "Tap twice", "Reading size there, and back.")
+            } else if (screen.isUsable) {
                 SectionHeader("Your fingers")
                 HelpRow(Icons.Outlined.PanTool, "Drag", "Moves the pointer. It stays in the middle and the screen goes past.")
                 HelpRow(Icons.Outlined.TouchApp, "Tap", "Clicks where the pointer is. Twice for a double click.")
