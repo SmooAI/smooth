@@ -104,9 +104,9 @@ jobs:
                   npm ci
                   npm test
                   node mock/server.mjs 8787 > "$RUNNER_TEMP/mock.log" 2>&1 &
-                  # Its pairing link, good once: in base64, because a phone's shell stops at the "&".
+                  # Its pairing link, good once.
                   for _ in $(seq 30); do grep -q 'smoothflow://pair' "$RUNNER_TEMP/mock.log" && break; sleep 1; done
-                  echo "PAIR_LINK=$(grep -o 'smoothflow://pair[^ ]*' "$RUNNER_TEMP/mock.log" | head -1 | base64 -w0)" >> "$GITHUB_ENV"
+                  echo "PAIR_LINK=$(grep -o 'smoothflow://pair[^ ]*' "$RUNNER_TEMP/mock.log" | head -1)" >> "$GITHUB_ENV"
 
             - name: UI tests
               uses: reactivecircus/android-emulator-runner@v2

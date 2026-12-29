@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -196,7 +197,8 @@ private fun Page(file: ShownFile) {
                 settings.allowContentAccess = false
                 settings.builtInZoomControls = true
                 settings.displayZoomControls = false
-                settings.useWideViewPort = true
+                // As wide as the phone, so words are large enough to read; what is wider is shown smaller.
+                settings.useWideViewPort = false
                 settings.loadWithOverviewMode = true
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
@@ -205,7 +207,8 @@ private fun Page(file: ShownFile) {
                 loadDataWithBaseURL(null, runCatching { file.at.readText() }.getOrDefault(""), type, "utf-8", null)
             }
         },
-        Modifier.fillMaxSize(),
+        // Or it paints over the bar with Back and Share.
+        Modifier.fillMaxSize().clipToBounds(),
         onRelease = { it.destroy() },
     )
 }

@@ -29,19 +29,21 @@ page is composed, so what has to outlast opening another page belongs there.
   leaves it. The key for the Mac's screen and for sign-ins is a P-256 key in StrongBox, or in the
   phone's secure hardware when there is no StrongBox.
 - **A touch opens that key for three seconds.** Android has no public way to tie one key agreement to
-  one touch, as the Secure Enclave does. The app always asks before it uses the key, never relies on
-  those seconds, and Android drops the key when a finger or face is added or the screen lock goes. It
-  needs Android 12. On an older phone the display button and the approvals card are not shown.
+  one touch, as the Secure Enclave does. The app always asks before it uses the key and never
+  relies on those seconds. Without its screen lock the phone has to be set up again. The app also asks
+  Android to drop the key when a finger or face is added; the emulator didn't do that, and it is yet to
+  be seen on a real phone. It needs Android 12. On an older phone the display button and the approvals card are not shown.
 - **The Mac's screen** is decoded by `MediaCodec`. `Hevc.inOrder` tells the decoder that pictures come
   in order, or some phones hold several back.
 - **Files that were opened or attached** are copies in the app's cache, wiped later. HTML files open
-  without scripts and without the network.
+  without scripts and without the network, laid out as wide as the phone.
 - **The QR code** is read by Google's code scanner, so the app needs no camera permission. A phone
   without Google's services can still find the Mac in the list, or take the link.
 - **The pearls** are drawn with OpenGL ES 3.0, two points for each dp. Without it the Pearls button is
   not there. A picture that stands still draws nothing.
 - **Dark mode and larger text** don't rebuild the activity; Compose follows them.
-- **Notifications** come only while Android keeps the app alive.
+- **Notifications** that an agent needs you come only while the app is connected to the Mac. Android
+  ends that connection some time after you leave the app, and nothing wakes it then.
 
 ## Running it
 
@@ -76,13 +78,13 @@ Developer, **Use mock server**. The emulator reaches this computer at `10.0.2.2`
 
 Arguments, each as `-Pandroid.testInstrumentationRunnerArguments.<name>=<value>`:
 
-| Name          | What it does                                                                                                             |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `mockUrl`     | another mock than `ws://10.0.2.2:8787/ws`                                                                                |
-| `dark`        | the tests in dark mode                                                                                                   |
-| `screenshots` | `true` takes a picture of every page, light and dark (`ScreenshotTest`)                                                  |
-| `pairLink`    | pairs with whoever made that link: the mock prints one when it starts, `th flow pair --json` makes a real one. In base64 |
-| `finger`      | uses the real key; needs a finger enrolled, and somebody to touch (`adb emu finger touch 1`)                             |
+| Name          | What it does                                                                                                   |
+| ------------- | -------------------------------------------------------------------------------------------------------------- |
+| `mockUrl`     | another mock than `ws://10.0.2.2:8787/ws`                                                                      |
+| `dark`        | the tests in dark mode                                                                                         |
+| `screenshots` | `true` takes a picture of every page, light and dark (`ScreenshotTest`)                                        |
+| `pairLink`    | pairs with whoever made that link: the mock prints one when it starts, `th flow pair --json` makes a real one. |
+| `finger`      | uses the real key; needs a finger enrolled, and somebody to touch (`adb emu finger touch 1`)                   |
 
 Pictures land in the app's external folder, `screenshots/`. `smoothflow-android.yml` runs the unit and
 UI tests on every pull request that touches the app, the mock or the shared data.

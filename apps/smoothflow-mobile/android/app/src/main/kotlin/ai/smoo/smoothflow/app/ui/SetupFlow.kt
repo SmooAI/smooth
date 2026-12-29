@@ -84,7 +84,7 @@ private fun NotificationsStep(graph: FlowGraph, onContinue: () -> Unit) {
     val turnOn = rememberTurnOnNotifications(graph)
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
         ExampleNotification()
-        Heading("Know when an agent needs you", "SmoothFlow only alerts you when an agent pauses for approval or asks a question.")
+        Heading("Know when an agent needs you", "SmoothFlow only alerts you when an agent pauses for approval or asks a question, and only while it is connected to your Mac.")
         when {
             status.isAllowed -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Yes("Notifications are on")

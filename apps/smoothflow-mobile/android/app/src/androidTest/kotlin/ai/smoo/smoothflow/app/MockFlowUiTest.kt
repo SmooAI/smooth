@@ -1,8 +1,8 @@
 package ai.smoo.smoothflow.app
 
+import ai.smoo.smoothflow.app.flow.FlowConnection
 import ai.smoo.smoothflow.app.flow.FlowState
 import ai.smoo.smoothflow.app.flow.str
-import android.util.Base64
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -373,15 +373,17 @@ class MockFlowUiTest : MockTest() {
     }
 
     /**
-     * Pairing with the mock: pass the link it printed in base64, since the device's shell stops at
-     * its `&`, as `-Pandroid.testInstrumentationRunnerArguments.pairLink=…`; skipped without.
+     * Pairing with the mock: pass the link it printed as
+     * `-Pandroid.testInstrumentationRunnerArguments.pairLink=smoothflow://pair?…`; skipped without.
      * The whole way on a device: pasted link, pairing, encrypted session, sealed frames. The mock's
      * link works once per start of the mock.
      */
     @Test
     fun pairsWithTheMockOverThePastedLink() {
-        val link = argument("pairLink")?.let { String(Base64.decode(it, Base64.DEFAULT)).trim() }
+        val link = argument("pairLink")
         assumeTrue("no pairLink argument", link != null)
+        // A link without an address is for the mock the app is connected to.
+        until("a connection") { graph.store.value.connection == FlowConnection.Connected }
         tap("sessions.connection")
         tap("connect.pair")
         type("pair.link", link!!)
