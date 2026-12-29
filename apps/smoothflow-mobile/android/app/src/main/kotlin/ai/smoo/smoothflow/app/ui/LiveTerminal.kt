@@ -147,13 +147,26 @@ private fun LiveTerminalTab(graph: FlowGraph, id: String, controller: TerminalCo
         }
     }
 
+    // The same as in its chat, so a photo added there can go from here.
+    val files = graph.board.files(if (isAgent) id else "session:$id")
+    val canSend = live && (files.items.isEmpty() || files.isReady)
+
     fun send() {
         // Until the terminal is connected nothing would arrive.
-        if (!live) return
+        if (!canSend) return
         // On one line: in a shell a second one would be a command.
-        controller.write(written.lines().joinToString(" ").trim())
+        controller.write(files.message(written.lines().joinToString(" "), " "))
         written = ""
+        files.clear()
     }
+
+    fun typePaths() {
+        if (!live || writes || !files.isReady) return
+        controller.paste(files.message("", " ") + " ")
+        files.clear()
+    }
+    // Without a writing line they go in as soon as they are there.
+    LaunchedEffect(live, writes, files.isReady) { typePaths() }
 
     Column(Modifier.fillMaxSize().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.weight(1f).padding(horizontal = 16.dp).clip(frame).background(Flow.ground).border(1.dp, Flow.border, frame)) {
@@ -169,6 +182,7 @@ private fun LiveTerminalTab(graph: FlowGraph, id: String, controller: TerminalCo
                 writes = !writes
                 prefs.edit().putBoolean(remembered, writes).apply()
             }) { Text("Aa", style = Type.label, color = it) }
+            if (!writes) AttachButton(files, "session.terminal.attach")
             val latched by controller.ctrlLatched
             TerminalAccessoryKey.entries.forEach { key ->
                 val ctrl = key == TerminalAccessoryKey.CTRL
@@ -182,8 +196,10 @@ private fun LiveTerminalTab(graph: FlowGraph, id: String, controller: TerminalCo
             }) { Icon(Icons.Default.ContentPaste, null, Modifier.size(18.dp), tint = it) }
             TerminalKey("session.terminal.key.keyboard", "Keyboard", onClick = toggleKeyboard) { Icon(Icons.Default.Keyboard, null, Modifier.size(18.dp), tint = it) }
         }
+        AttachedRow(files)
         if (writes) {
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                AttachButton(files, "session.terminal.attach")
                 FlowField(
                     written,
                     { new ->
@@ -209,13 +225,13 @@ private fun LiveTerminalTab(graph: FlowGraph, id: String, controller: TerminalCo
                             }
                         },
                 )
-                val nothing = written.isEmpty()
+                val nothing = written.isEmpty() && files.items.isEmpty()
                 SquareButton(
                     if (nothing) Icons.AutoMirrored.Filled.KeyboardReturn else Icons.Default.ArrowUpward,
                     if (nothing) "Return" else "Send",
                     ::send,
                     Modifier.testTag("session.terminal.writer.send"),
-                    enabled = live,
+                    enabled = canSend,
                     main = !nothing,
                 )
             }

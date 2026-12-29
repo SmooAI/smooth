@@ -1,6 +1,7 @@
 package ai.smoo.smoothflow.app
 
 import ai.smoo.smoothflow.app.board.BoardStore
+import ai.smoo.smoothflow.app.board.PhoneFiles
 import ai.smoo.smoothflow.app.flow.FlowClient
 import ai.smoo.smoothflow.app.flow.FlowStore
 import ai.smoo.smoothflow.app.flow.MacFinder
@@ -13,6 +14,7 @@ import ai.smoo.smoothflow.app.store.SecureStore
 import ai.smoo.smoothflow.app.ui.ShownFile
 import android.app.Application
 import android.os.Build
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,10 +36,10 @@ class FlowGraph(app: Application) {
     val pairings = PairingRepository(secure.text("pairings"))
     val store = FlowStore()
     val client = FlowClient(store, settings, pairings, scope, Build.MODEL.orEmpty(), onReset = { board.reset() })
-    val board: BoardStore = BoardStore(client::askBoard)
-
     /** What the person set going, such as sending a message, isn't stopped by leaving the page. */
     val doing = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val attached = File(app.cacheDir, "attached")
+    val board: BoardStore = BoardStore({ ask -> PhoneFiles(doing, attached, ask = ask) }, client::askBoard)
     val finder = MacFinder(
         scope,
         heard = NearbyAnnouncements(app)::heard,
@@ -83,6 +85,9 @@ class SmoothFlowApplication : Application() {
         super.onCreate()
         graph = FlowGraph(this)
         graph.start()
-        graph.scope.launch(Dispatchers.IO) { ShownFile.forgetAll(this@SmoothFlowApplication) }
+        graph.scope.launch(Dispatchers.IO) {
+            ShownFile.forgetAll(this@SmoothFlowApplication)
+            listOf("attached", "camera").forEach { PhoneFiles.forgetOld(File(cacheDir, it)) }
+        }
     }
 }

@@ -2,4 +2,6 @@
 <paths>
     <!-- Only what the person is looking at and shares. -->
     <cache-path name="shown" path="shown/" />
+    <!-- Where the camera app puts a new photo. -->
+    <cache-path name="camera" path="camera/" />
 </paths>

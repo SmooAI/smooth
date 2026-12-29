@@ -3,6 +3,11 @@ package ai.smoo.smoothflow.app
 import ai.smoo.smoothflow.app.flow.FlowConnection
 import ai.smoo.smoothflow.app.flow.obj
 import ai.smoo.smoothflow.app.flow.str
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.provider.MediaStore
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -18,6 +23,8 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -148,6 +155,61 @@ class MockBoardUiTest : MockTest() {
             tap("agent.tab.chat")
             waitForTag("agent.composer.field")
         }
+    }
+
+    /** From the phone's own photo picker into an agent's chat, and from there into its terminal. */
+    @Test
+    fun aPhotoGoesToAnAgentAndIntoItsTerminal() {
+        val resolver = ApplicationProvider.getApplicationContext<SmoothFlowApplication>().contentResolver
+        val photo = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "smoothflow-test.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        }))
+        try {
+            resolver.openOutputStream(photo)!!.use { Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFC04020.toInt()) }.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            scrollToTag("home.agent.ivy")
+            tap("home.agent.ivy")
+            pickAPhoto("agent.composer.attach")
+            type("agent.composer.field", "Look at this")
+            until("the words") { says("agent.composer.field", "Look at this") }
+            snap("attach-chat")
+            tap("agent.composer.send")
+            gone("attached.item")
+            waitForText("Look at this")
+            waitForText("phone-files")
+            tap("agent.tab.terminal")
+            pickAPhoto("session.terminal.attach")
+            until("the terminal") { says("session.terminal.screen", "Watching ivy") }
+            Thread.sleep(700)
+            snap("attach-terminal")
+            tap("session.terminal.writer.send")
+            gone("attached.item")
+            until("the path in the terminal") { says("session.terminal.screen", "phone-files") }
+        } finally {
+            resolver.delete(photo, null, null)
+        }
+    }
+
+    private fun pickAPhoto(button: String) {
+        tap(button)
+        tap("attach.photos")
+        // Another app draws it, so it is found the way TalkBack does.
+        val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun find(node: AccessibilityNodeInfo?, wanted: (String) -> Boolean): Rect? {
+            if (node == null) return null
+            if (listOfNotNull(node.text, node.contentDescription).any { wanted(it.toString()) }) return Rect().apply(node::getBoundsInScreen)
+            for (i in 0 until node.childCount) find(node.getChild(i), wanted)?.let { return it }
+            return null
+        }
+        fun touch(at: Rect) = shell("input tap ${at.centerX()} ${at.centerY()}")
+        until("the photo picker", 30_000) {
+            Thread.sleep(1_000)
+            val done = find(ui.rootInActiveWindow) { Regex("(Add|Done)\\b.*").matches(it) }
+            // Its sheet is still coming up at first, and takes no tap then.
+            if (done != null) touch(done) else find(ui.rootInActiveWindow) { it.startsWith("Photo taken") }?.let(::touch)
+            done != null
+        }
+        until("the photo on the Mac", 20_000) { has(hasText("On your Mac")) }
     }
 
     /** Text in the terminal's memory is not yet text on the screen. */

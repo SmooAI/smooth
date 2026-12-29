@@ -49,7 +49,11 @@ sealed interface Outcome<out T> {
  * The Mac's projects and agents, and what the person does on them, asked for over the flow socket
  * (`flow.board`). Twin of the iPhone's `BoardStore`.
  */
-class BoardStore(private val ask: suspend (what: String, with: JsonElement) -> JsonElement) {
+class BoardStore(
+    /** Makes the photos and files of one message. */
+    private val filesFor: ((ask: suspend (String, JsonElement) -> JsonElement) -> PhoneFiles)? = null,
+    private val ask: suspend (what: String, with: JsonElement) -> JsonElement,
+) {
     /** What `th` said about it. */
     @Serializable
     data class Answer(val note: String? = null, val id: String? = null, val root: String? = null, val agent: String? = null)
@@ -59,6 +63,11 @@ class BoardStore(private val ask: suspend (what: String, with: JsonElement) -> J
 
     /** Half-written messages, by what they are for. The screens read and write these on the main thread. */
     val drafts = mutableStateMapOf<String, String>()
+
+    /** Photos and files that go along with them. */
+    private val attached = mutableMapOf<String, PhoneFiles>()
+
+    fun files(draft: String): PhoneFiles = attached.getOrPut(draft) { checkNotNull(filesFor) { "no files here" }(ask) }
 
     /** Answers can overtake each other; an old one must not undo a new one. */
     private val lock = Any()

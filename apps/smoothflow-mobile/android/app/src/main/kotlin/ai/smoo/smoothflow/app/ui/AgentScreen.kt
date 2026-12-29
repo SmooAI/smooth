@@ -57,20 +57,22 @@ fun AgentScreen(graph: FlowGraph, name: String, terminal: Boolean, onOpen: (Home
     val haptics = LocalHapticFeedback.current
     val draftKey = "agent:$name"
     val text = graph.board.drafts[draftKey].orEmpty()
+    val files = graph.board.files(draftKey)
 
     WhileSeen(storyKey) { storyKey?.let { graph.board.follow(it) } }
     WhileSeen(ownKey) { ownKey?.let { graph.board.follow(it) } }
     ScrollToEnd(list, talk?.lines?.size ?: 0, tab == "chat")
 
     fun send() {
-        if (agent == null || sending || text.isBlank()) return
+        if (agent == null || sending || !files.canGo(text)) return
         sending = true
         refusal = null
         if (agent.needsYou) haptics.answered()
         graph.doing.launch {
-            when (val result = graph.board.send(text.trim(), agent)) {
+            when (val result = graph.board.send(files.message(text), agent)) {
                 is Outcome.Done -> {
                     graph.board.drafts.remove(draftKey)
+                    files.clear()
                     listOfNotNull(storyKey, ownKey).forEach { graph.board.read(it) }
                 }
                 is Outcome.Failed -> refusal = result.text
@@ -151,7 +153,7 @@ fun AgentScreen(graph: FlowGraph, name: String, terminal: Boolean, onOpen: (Home
                 ResumeButton(graph, agent, { refusal = it }, Modifier.fillMaxWidth(), main = true) { picked = "terminal" }
             }
         } else {
-            Composer(text, { graph.board.drafts[draftKey] = it }, "Message $name…", "agent.composer", text.isNotBlank() && !sending && agent != null, label = "Send message", onSend = ::send)
+            Composer(text, { graph.board.drafts[draftKey] = it }, "Message $name…", "agent.composer", files.canGo(text) && !sending && agent != null, files, label = "Send message", onSend = ::send)
         }
     }
 }

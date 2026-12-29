@@ -221,16 +221,18 @@ private fun ProjectComposer(graph: FlowGraph, key: StoryKey, crew: List<Agent>, 
     val haptics = LocalHapticFeedback.current
     val draftKey = "project:${key.id}"
     val text = graph.board.drafts[draftKey].orEmpty()
+    val files = graph.board.files(draftKey)
     fun go() {
-        if (sending || text.isBlank()) return
+        if (sending || !files.canGo(text)) return
         sending = true
         onRefusal(null)
         if (target?.needsYou == true) haptics.answered()
         graph.doing.launch {
-            val said = text.trim()
+            val said = files.message(text)
             when (val result = if (target != null) graph.board.send(said, target) else graph.board.start(key, said, harness)) {
                 is Outcome.Done -> {
                     graph.board.drafts.remove(draftKey)
+                    files.clear()
                     graph.board.read(key)
                 }
                 is Outcome.Failed -> onRefusal(result.text)
@@ -240,7 +242,8 @@ private fun ProjectComposer(graph: FlowGraph, key: StoryKey, crew: List<Agent>, 
     }
     Composer(
         text, { graph.board.drafts[draftKey] = it }, if (target != null) "Message ${target.name}…" else hint, "project.composer",
-        canSend = text.isNotBlank() && !sending && (target != null || canStart),
+        canSend = files.canGo(text) && !sending && (target != null || canStart),
+        files = files,
         icon = if (crew.isEmpty()) Icons.Default.PlayArrow else Icons.Default.ArrowUpward,
         label = if (crew.isEmpty()) "Start agent" else "Send message",
         above = {

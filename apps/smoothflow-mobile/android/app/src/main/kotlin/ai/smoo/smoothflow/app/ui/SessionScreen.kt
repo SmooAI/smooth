@@ -1,6 +1,7 @@
 package ai.smoo.smoothflow.app.ui
 
 import ai.smoo.smoothflow.app.FlowGraph
+import ai.smoo.smoothflow.app.board.PhoneFiles
 import ai.smoo.smoothflow.app.flow.FlowCenterTab
 import ai.smoo.smoothflow.app.flow.FlowClientRules
 import ai.smoo.smoothflow.app.flow.FlowEvent
@@ -112,9 +113,11 @@ fun SessionScreen(graph: FlowGraph, sessionId: String, onBack: () -> Unit) {
         }
         if (tab != SessionTab.TERMINAL) {
             Hairline()
-            Composer(steer, { steer = it }, "Steer this session…", "session.steer", steer.isNotBlank()) {
-                graph.client.steer(sessionId, steer)
+            val files = graph.board.files("session:$sessionId")
+            Composer(steer, { steer = it }, "Steer this session…", "session.steer", files.canGo(steer), files) {
+                graph.client.steer(sessionId, files.message(steer))
                 steer = ""
+                files.clear()
             }
         }
     }
@@ -128,6 +131,7 @@ fun Composer(
     hint: String,
     tag: String,
     canSend: Boolean,
+    files: PhoneFiles,
     icon: ImageVector = Icons.Default.ArrowUpward,
     label: String = "Send",
     /** Over the line: whom it goes to. */
@@ -137,7 +141,9 @@ fun Composer(
     val send = { if (canSend) onSend() }
     Column(Modifier.fillMaxWidth().background(Flow.panelGround).padding(vertical = if (above == null) 10.dp else 6.dp)) {
         above?.invoke()
+        AttachedRow(files)
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AttachButton(files, "$tag.attach")
             FlowField(
                 text, onText, hint, Modifier.weight(1f),
                 keyboard = KeyboardOptions(KeyboardCapitalization.Sentences, autoCorrectEnabled = true, imeAction = ImeAction.Send),
