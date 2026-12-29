@@ -891,8 +891,8 @@ pub(crate) fn gateway_from_providers_at(path: &Path, route: &str) -> Option<(Str
 /// it, and stays unprompted.
 ///
 /// SmoothFlow (th-8b3918): every flow tool that changes the fleet parks too —
-/// starting or steering an agent, killing or closing a session, a fan-out and
-/// its pick, and `project_setup` (which also `git clone`s on the host). And
+/// starting or steering an agent, killing or closing a session,
+/// and `project_setup` (which also `git clone`s on the host). And
 /// `flow_approve` — answering ANOTHER agent's permission prompt — is the
 /// user's call by definition, so it is here unconditionally: this floor is
 /// installed whatever `SMOOTH_AUTO_MODE` says (`bypass` included), and core's
@@ -907,8 +907,6 @@ const CONFIRM_TOOLS: &[&str] = &[
     "flow_approve",
     "flow_kill",
     "flow_close",
-    "flow_fanout_new",
-    "flow_fanout_pick",
     "project_setup",
 ];
 

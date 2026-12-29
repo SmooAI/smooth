@@ -483,7 +483,7 @@ enum Commands {
     /// SmoothFlow — agent/shell sessions run by Big Smooth under tmux.
     ///
     /// `ls` / `new` / `attach` / `send` / `approve` / `kill` / `snapshot` /
-    /// `fanout` / `inbox`. A thin client: the engine in the daemon holds all
+    /// `inbox`. A thin client: the engine in the daemon holds all
     /// state, so sessions survive this terminal, the app, and `th` itself.
     Flow {
         #[command(subcommand)]

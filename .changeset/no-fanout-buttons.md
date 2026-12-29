@@ -1,5 +1,5 @@
 ---
-'@smooai/smooth': patch
+'@smooai/smooth': minor
 ---
 
-SmoothFlow for Mac: Fan Out is gone from the menus, the inbox and the shortcuts.
+Fan-out is gone: the buttons in SmoothFlow for Mac, `th flow fanout`, and the `flow_fanout_new` / `flow_fanout_pick` tools.

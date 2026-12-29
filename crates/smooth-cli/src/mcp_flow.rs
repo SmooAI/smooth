@@ -1,6 +1,6 @@
 //! SmoothFlow as MCP tools (th-1efb59): Claude Desktop, Claude Code, Codex or
 //! Cursor can see the fleet, start agent sessions, steer them, wait for a turn,
-//! answer approvals, fan out, and close work out — the same engine the
+//! answer approvals, and close work out — the same engine the
 //! SmoothFlow apps drive, over its local HTTP API (`crate::flow::call`).
 //!
 //! Read tools carry `read_only_hint`, so `SMOOTH_MCP_ALLOW_WRITE=0` leaves them
@@ -133,42 +133,6 @@ pub struct FlowCloseArgs {
     /// Also remove its worktree once the branch is merged. Default false.
     #[serde(default)]
     pub remove_worktree: Option<bool>,
-}
-
-/// One fan-out candidate.
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct FanoutCandidateArg {
-    /// Short label (becomes part of the branch name).
-    pub label: String,
-    /// Harness kind (default claude).
-    #[serde(default)]
-    pub kind: Option<String>,
-    /// Model override.
-    #[serde(default)]
-    pub model: Option<String>,
-}
-
-/// Arguments for `flow_fanout_new`.
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct FlowFanoutArgs {
-    /// The one prompt every candidate gets.
-    pub prompt: String,
-    /// The pearl the race is for (each candidate gets a child pearl + worktree).
-    pub pearl_id: String,
-    /// The racers.
-    pub candidates: Vec<FanoutCandidateArg>,
-    /// Main checkout to fan out from. Default: the daemon's workspace.
-    #[serde(default)]
-    pub project: Option<String>,
-}
-
-/// Arguments for `flow_fanout_pick`.
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct FlowPickArgs {
-    /// The fan-out id.
-    pub fan_out_id: String,
-    /// The winning candidate's session id.
-    pub winner_session_id: String,
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -458,54 +422,6 @@ impl SmoothMcp {
         )
         .await?;
         Ok(format!("Closed {}.\n{}", a.id, serde_json::to_string_pretty(&v).unwrap_or_default()))
-    }
-
-    /// Race several agents on one prompt.
-    ///
-    /// # Errors
-    /// When the pearl or project is invalid or the engine is unreachable.
-    #[tool(
-        name = "flow_fanout_new",
-        description = "Race several agents on one prompt: each candidate gets its own worktree and child pearl. Pick the winner later with flow_fanout_pick."
-    )]
-    pub async fn flow_fanout_new(&self, params: Parameters<FlowFanoutArgs>) -> Result<String, ErrorData> {
-        let a = params.0;
-        let candidates: Vec<Value> = a
-            .candidates
-            .iter()
-            .map(|c| json!({ "label": c.label, "kind": c.kind.as_deref().unwrap_or("claude"), "model": c.model }))
-            .collect();
-        let v = call(
-            Method::POST,
-            "/api/flow/fanout",
-            Some(json!({ "prompt": a.prompt, "pearl_id": a.pearl_id, "candidates": candidates, "project": a.project })),
-        )
-        .await?;
-        let mut out = format!("Fan-out {} started:\n", v.pointer("/fan_out/id").and_then(Value::as_str).unwrap_or("?"));
-        for c in v.get("candidates").and_then(Value::as_array).cloned().unwrap_or_default() {
-            let _ = writeln!(out, "{}", session_line(&c));
-        }
-        Ok(out)
-    }
-
-    /// Pick a fan-out's winner.
-    ///
-    /// # Errors
-    /// When the fan-out or winner is unknown, or the merge fails.
-    #[tool(
-        name = "flow_fanout_pick",
-        description = "Pick a fan-out's winner: its branch is merged, the other candidates' worktrees and child pearls are cleaned up (transcripts kept). Confirm with the user first.",
-        annotations(destructive_hint = true)
-    )]
-    pub async fn flow_fanout_pick(&self, params: Parameters<FlowPickArgs>) -> Result<String, ErrorData> {
-        let a = params.0;
-        call(
-            Method::POST,
-            &format!("/api/flow/fanout/{}/pick", a.fan_out_id),
-            Some(json!({ "winner_session_id": a.winner_session_id })),
-        )
-        .await?;
-        Ok(format!("{} won fan-out {}.", a.winner_session_id, a.fan_out_id))
     }
 }
 

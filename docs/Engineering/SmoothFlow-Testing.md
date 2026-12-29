@@ -227,8 +227,6 @@ compiles the crate empty.
 
 - The two slow tests wait real backoff/limit windows; an engine test clock
   would cut ~2 min of CI to seconds.
-- Fan-out (`flow.fanout.new` / `pick`) is unit-tested only; an e2e needs
-  `th pearls` in the rig's HOME.
 - The real-harness launches are opt-in and creds-free: a nightly on a
   runner with Claude Code / opencode / codex installed would make them a gate.
 - `fake-claude` → `fake-agent` in the macOS lane.

@@ -414,7 +414,7 @@ fn harness_vectors() -> Value {
     let mut cases = Vec::new();
     for (name, list, shell) in [
         ("engine order, hidden dropped, shell last, disabled and degraded", &all, true),
-        ("no shell row when the caller has none (fan-out)", &all, false),
+        ("no shell row when the caller has none", &all, false),
         ("nothing startable but shell", &only_missing, true),
         ("nothing at all", &Vec::new(), false),
     ] {

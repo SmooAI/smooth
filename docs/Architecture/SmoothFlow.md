@@ -305,12 +305,12 @@ sessions(id TEXT PK,             -- "fs-" + 8 hex
          tmux_session, pid, pid_start,
          state,                  -- starting|working|idle|needs_you|limited|done|dead
          attention,              -- JSON {reason, detail, resume_at, request_id}
-         fan_out_id, created_at, updated_at, ended_at, exit_code, unread,
+         fan_out_id,             -- unused since SMOODEV-4333, kept for older versions
+         created_at, updated_at, ended_at, exit_code, unread,
          tmux_socket,            -- the `tmux -L` server the session lives on (v0.1)
          state_source,           -- hooks | native | inferred (th-5c5457 / th-0f6126)
          host,                   -- tmux | pty; NULL (older rows) = tmux (th-dc9822)
          remote)                 -- JSON {host, cwd?} = runs over ssh; NULL = here (SMOODEV-4269)
-fan_outs(id TEXT PK, prompt, base_commit, pearl_id, created_at, winner_session_id)
 events(session_id, seq, at, kind, text, PK(session_id, seq))  -- last 200 per session (v0.1)
 config(key TEXT PK, value)      -- harness_prefs = {order, hidden} (th-0f6126)
 ```
@@ -324,7 +324,7 @@ real signals).
 
 Engine → clients (broadcast; `flow.output` and `flow.replay` only to clients
 that attached the id): `flow.hello`, `flow.session`, `flow.session.removed`,
-`flow.output`, `flow.screen`, `flow.attention`, `flow.fanout`, `flow.error`,
+`flow.output`, `flow.screen`, `flow.attention`, `flow.error`,
 (v0.1) `flow.event`, `flow.handoff`, (th-0f6126) `flow.harnesses`,
 (th-26f5b9) `flow.diff.changed` — plus the direct replies `flow.diff` and
 `flow.diff.result` — and (th-c61966) `flow.replay`, see
@@ -332,7 +332,7 @@ that attached the id): `flow.hello`, `flow.session`, `flow.session.removed`,
 
 Clients → engine: `flow.attach`, `flow.detach`, `flow.input`, `flow.resize`,
 `flow.snapshot`, `flow.new`, `flow.send`, `flow.approve`, `flow.kill`,
-`flow.fanout.new`, `flow.fanout.pick`, `flow.mark_read`, (v0.1)
+`flow.mark_read`, (v0.1)
 `flow.hello`, `flow.handoff`, (th-e126cc) `flow.close`, and (th-26f5b9)
 `flow.diff`, `flow.diff.revert`, `flow.diff.stage`, `flow.diff.unstage`,
 `flow.diff.review` — see [SmoothFlow-Diff.md](SmoothFlow-Diff.md) — and
@@ -340,9 +340,7 @@ Clients → engine: `flow.attach`, `flow.detach`, `flow.input`, `flow.resize`,
 [Shell names and pre-warmed shells](#shell-names).
 
 Field-level shapes are the types in `crates/smooth-flow/src/protocol.rs`
-(`ClientFrame`, `ServerFrame`), which the round-trip tests pin. One additive
-field: `flow.fanout.new` accepts `project` (the main checkout to fan out from;
-defaults to the daemon's workspace).
+(`ClientFrame`, `ServerFrame`), which the round-trip tests pin.
 
 ## Replay and per-session `seq` (th-c61966) {#replay}
 
@@ -822,7 +820,7 @@ pickers' list, in the user's order, hidden ones dropped — and `flow.harnesses
 {harnesses}` is broadcast when it changes. `GET /api/flow/harnesses` returns
 every manifest (hidden flagged); `PUT /api/flow/harnesses/prefs {order?,
 hidden?}` persists `{order, hidden}` in flow.db's `config` table and
-broadcasts. Every picker (macOS New-session sheet, fan-out candidates, the
+broadcasts. Every picker (macOS New-session sheet, the
 phones) renders exactly this list: an uninstalled harness is disabled with
 `reason`, never hidden, so the user learns what to install.
 
@@ -1494,7 +1492,7 @@ SmoothFlow does not wrap it in anything on the far side. Run it under `tmux` or
 - **State is read from the screen** (`inferred`). With no hooks there are no
   approvals in the Inbox: answer prompts in the pane. `th-code` needs a local
   daemon to report to, so it is refused.
-- **Refused with `remote`:** `pearl_id`, `worktree`, `project`, fan-out. Worktrees
+- **Refused with `remote`:** `pearl_id`, `worktree`, `project`. Worktrees
   and pearls are local concepts. Diff and PR are disabled and `flow.diff` refuses,
   because the code isn't here.
 - **Not sampled:** autotitle and shell cwd tracking skip remote rows, and pre-warm
@@ -1507,23 +1505,6 @@ SmoothFlow does not wrap it in anything on the far side. Run it under `tmux` or
   desktop client show, attach to and steer these rows but have no create UI yet.
 - **Not built:** wrapping the remote program in remote `tmux` so it survives a
   dropped connection. It would need remote state and is a separate decision.
-
-## Fan-out
-
-Only from `th flow fanout` and the `flow_fanout_*` tools; the apps have no button for it.
-
-`flow.fanout.new {prompt, pearl_id, candidates:[{kind, model, label}]}` records
-`base_commit = HEAD` of the project, then per candidate: `git worktree add
-../<repo>-<pearl>-<label> -b <pearl>-<label> <base>`, `th pearls create` a child
-pearl (label `fanout`, run from the main checkout so it isn't lost with a
-worktree), and a session titled `<pearl> · <label>` with the prompt. Every
-candidate carries the `fan_out_id`.
-
-`flow.fanout.pick {fan_out_id, winner_session_id}` runs the `th worktree merge`
-steps in the main checkout (`checkout main`, `pull --rebase`, `merge <branch>
---no-ff`), then for each loser: kill the session, `git worktree remove
---force`, `git branch -D`. Child pearls of every candidate are closed with one
-`th pearls close`. Session rows (transcripts) are kept.
 
 ## Pearl rail
 
@@ -1558,8 +1539,8 @@ one-line session summary, the prompt refusal, and `turn_progress`
 | Tool                                                                                       | Class       | Gate                                  |
 | ------------------------------------------------------------------------------------------ | ----------- | ------------------------------------- |
 | `flow_list`, `flow_snapshot`, `flow_handoff`, `flow_harnesses`, `flow_repos`, `flow_infer` | read        | none; kept in Plan mode               |
-| `flow_new`, `flow_send`, `flow_prompt_wait`, `flow_fanout_new`, `project_setup`            | write       | confirm; dropped in Plan mode         |
-| `flow_kill`, `flow_close`, `flow_fanout_pick`                                              | destructive | confirm; dropped in Plan mode         |
+| `flow_new`, `flow_send`, `flow_prompt_wait`, `project_setup`                               | write       | confirm; dropped in Plan mode         |
+| `flow_kill`, `flow_close`                                                                  | destructive | confirm; dropped in Plan mode         |
 | `flow_approve`                                                                             | approve     | confirm, always; dropped in Plan mode |
 
 - **Confirm** is the daemon's `CONFIRM_TOOLS` floor (`operator.rs`). Core's

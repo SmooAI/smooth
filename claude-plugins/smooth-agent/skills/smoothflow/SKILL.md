@@ -1,6 +1,6 @@
 ---
 name: smoothflow
-description: Run and coordinate OTHER coding agents (Claude Code, Codex, OpenCode, th code, shells) through SmoothFlow, the fleet the user watches in the SmoothFlow app and on their phone. Start an agent in a repo or a pearl's worktree, prompt it and wait for its turn to end, read its screen, answer its permission prompts with the user's consent, race several agents on one task and pick the winner, then close the session out. Uses the `flow_*` MCP tools or the `th flow` CLI. Use when the user asks you to start, drive, monitor or clean up agents, or to fan a task out.
+description: Run and coordinate OTHER coding agents (Claude Code, Codex, OpenCode, th code, shells) through SmoothFlow, the fleet the user watches in the SmoothFlow app and on their phone. Start an agent in a repo or a pearl's worktree, prompt it and wait for its turn to end, read its screen, answer its permission prompts with the user's consent, then close the session out. Uses the `flow_*` MCP tools or the `th flow` CLI. Use when the user asks you to start, drive, monitor or clean up agents.
 ---
 
 # SmoothFlow — run a fleet of agents
@@ -12,7 +12,7 @@ give it a pearl when there is one, and close it when it's done.
 
 Two equal ways in:
 
-- **MCP tools** (`th mcp serve`, and so Claude Desktop, Claude Code, Codex and Cursor): `flow_list`, `flow_snapshot`, `flow_handoff`, `flow_harnesses`, `flow_repos`, `flow_infer` (read-only), and `flow_new`, `flow_send`, `flow_prompt_wait`, `flow_approve`, `flow_kill`, `flow_close`, `flow_fanout_new`, `flow_fanout_pick` (writes).
+- **MCP tools** (`th mcp serve`, and so Claude Desktop, Claude Code, Codex and Cursor): `flow_list`, `flow_snapshot`, `flow_handoff`, `flow_harnesses`, `flow_repos`, `flow_infer` (read-only), and `flow_new`, `flow_send`, `flow_prompt_wait`, `flow_approve`, `flow_kill`, `flow_close` (writes).
 - **CLI**: `th flow <verb>`. Add `--json` to anything you parse.
 
 Both need a running flow engine: the SmoothFlow app, or `th up`. If a call
@@ -57,15 +57,6 @@ or a plan to approve. `flow_list` shows the attention (the command or question).
 `limited` means the harness hit a usage limit. SmoothFlow schedules the resume
 itself; there's nothing to do but say when.
 
-## Racing agents (fan-out)
-
-For a task where you want options:
-
-- `flow_fanout_new` / `th flow fanout new "<prompt>" --pearl <id> --candidate a:claude --candidate b:codex --candidate c:claude:<model>`.
-- It creates one worktree, session and child pearl per candidate.
-- The candidates already have the prompt. Don't `flow_prompt_wait` them, which would send another; watch `flow_list` until each settles (idle or done). Then compare them with `flow_handoff` and a look at each diff.
-- **Let the user pick the winner** unless they told you the criteria. Then `flow_fanout_pick` / `th flow fanout pick <fan-out-id> <winner-session-id>` merges the winner and cleans up the losers. That can't be undone.
-
 ## Killing
 
 - `flow_kill` / `th flow kill <id>` kills the session's process tree. `--resume` relaunches a Claude session into the same conversation.
@@ -75,6 +66,6 @@ For a task where you want options:
 ## Etiquette
 
 - Titles are what the user reads in the sidebar and on their phone. Say what the session does ("SMOODEV-123 fix login redirect"), not "claude session".
-- One agent per worktree. To try two approaches, fan out.
+- One agent per worktree.
 - Report what you started (ids, titles, worktrees), so the user can find it in the app.
 - Writes can be switched off (`SMOOTH_MCP_ALLOW_WRITE=0`). If a write tool is missing, that's the user's setting; say so rather than working around it with the CLI.

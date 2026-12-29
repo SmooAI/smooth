@@ -51,4 +51,4 @@ pub use remote::RemoteTarget;
 /// replay its snapshots.
 #[cfg(feature = "pty-host")]
 pub use smooth_flow_vt as vt;
-pub use store::{Attention, FanOut, FlowStore, Session, SessionKind, SessionState};
+pub use store::{Attention, FlowStore, Session, SessionKind, SessionState};

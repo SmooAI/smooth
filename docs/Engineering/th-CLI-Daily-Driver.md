@@ -98,7 +98,6 @@ th harness budget --statusline  # the statusline's context segment (◔ 162k/300
 
 # SmoothFlow — agent/shell sessions Big Smooth keeps alive under tmux
 th flow ls / new / attach / send / approve / kill / snapshot / inbox / handoff
-th flow fanout new / pick
 
 # Install an agent package (skills, rules, MCP, hooks) into every harness from
 # ONE Claude-plugin-layout source: path, owner/repo[/subdir][#ref], or a

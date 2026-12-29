@@ -58,7 +58,6 @@ public struct FlowSession: Codable, Sendable, Equatable, Identifiable {
     public var agentSessionId: String?
     public var state: FlowState
     public var attention: FlowAttention?
-    public var fanOutId: String?
     public var createdAt: Date?
     public var updatedAt: Date?
     public var endedAt: Date?
@@ -68,7 +67,7 @@ public struct FlowSession: Codable, Sendable, Equatable, Identifiable {
     public var detail: String?
 
     public init(id: String, kind: String = "claude", title: String, titlePinned: Bool = false, project: String? = nil, worktree: String? = nil, branch: String? = nil,
-                pearlId: String? = nil, agentSessionId: String? = nil, state: FlowState, attention: FlowAttention? = nil, fanOutId: String? = nil,
+                pearlId: String? = nil, agentSessionId: String? = nil, state: FlowState, attention: FlowAttention? = nil,
                 createdAt: Date? = nil, updatedAt: Date? = nil, endedAt: Date? = nil, exitCode: Int? = nil, unread: Bool = false, detail: String? = nil) {
         self.id = id
         self.kind = kind
@@ -81,7 +80,6 @@ public struct FlowSession: Codable, Sendable, Equatable, Identifiable {
         self.agentSessionId = agentSessionId
         self.state = state
         self.attention = attention
-        self.fanOutId = fanOutId
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.endedAt = endedAt
@@ -328,7 +326,6 @@ extension FlowSession {
             state: c.decode(FlowState.self, forKey: .state),
             // A malformed attention is no attention, not a lost session.
             attention: (try? c.decodeIfPresent(FlowAttention.self, forKey: .attention)) ?? nil,
-            fanOutId: c.decodeIfPresent(String.self, forKey: .fanOutId),
             createdAt: (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? nil,
             updatedAt: (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? nil,
             endedAt: (try? c.decodeIfPresent(Date.self, forKey: .endedAt)) ?? nil,

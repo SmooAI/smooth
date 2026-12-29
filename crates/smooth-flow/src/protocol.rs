@@ -10,19 +10,10 @@ use serde_json::{json, Value};
 
 use crate::diff::{Diff, DiffBase, ReviewComment};
 use crate::harness::HarnessInfo;
-use crate::store::{Attention, FanOut, Session, SessionKind, SessionState};
+use crate::store::{Attention, Session, SessionKind, SessionState};
 
 /// The `channel` value every flow frame carries.
 pub const CHANNEL: &str = "flow";
-
-/// One fan-out candidate spec.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CandidateSpec {
-    pub kind: SessionKind,
-    #[serde(default)]
-    pub model: Option<String>,
-    pub label: String,
-}
 
 /// Client → engine frames.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,18 +94,6 @@ pub enum ClientFrame {
         #[serde(default)]
         resume: bool,
     },
-    #[serde(rename = "flow.fanout.new")]
-    FanoutNew {
-        prompt: String,
-        pearl_id: String,
-        candidates: Vec<CandidateSpec>,
-        /// Additive to the v0 spec: the main checkout to fan out from. Defaults
-        /// to the daemon's workspace when absent.
-        #[serde(default)]
-        project: Option<String>,
-    },
-    #[serde(rename = "flow.fanout.pick")]
-    FanoutPick { fan_out_id: String, winner_session_id: String },
     #[serde(rename = "flow.mark_read")]
     MarkRead { id: String },
     /// Additive (th-d33afa): a client asking for `flow.hello` again — the
@@ -360,8 +339,6 @@ pub enum ServerFrame {
     Screen { id: String, cols: u16, rows: u16, text: String },
     #[serde(rename = "flow.attention")]
     Attention { id: String, attention: Option<Attention> },
-    #[serde(rename = "flow.fanout")]
-    Fanout { fan_out: FanOut, candidates: Vec<Session> },
     #[serde(rename = "flow.error")]
     Error {
         #[serde(rename = "ref")]
@@ -727,7 +704,6 @@ mod tests {
             pid_start: Some(1),
             state: SessionState::Working,
             attention: None,
-            fan_out_id: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
             ended_at: None,
@@ -811,20 +787,6 @@ mod tests {
                 decision: Decision::AllowSession,
             },
             ClientFrame::Kill { id: "a".into(), resume: true },
-            ClientFrame::FanoutNew {
-                prompt: "p".into(),
-                pearl_id: "th-1".into(),
-                candidates: vec![CandidateSpec {
-                    kind: SessionKind::Claude,
-                    model: Some("opus".into()),
-                    label: "a".into(),
-                }],
-                project: None,
-            },
-            ClientFrame::FanoutPick {
-                fan_out_id: "fo-1".into(),
-                winner_session_id: "fs-1".into(),
-            },
             ClientFrame::MarkRead { id: "a".into() },
             ClientFrame::Rename {
                 id: "a".into(),
@@ -1033,14 +995,6 @@ mod tests {
 
     #[test]
     fn client_frame_type_names_match_the_spec() {
-        let v = serde_json::to_value(ClientFrame::FanoutNew {
-            prompt: "p".into(),
-            pearl_id: "x".into(),
-            candidates: vec![],
-            project: None,
-        })
-        .unwrap();
-        assert_eq!(v["type"], "flow.fanout.new");
         let v = serde_json::to_value(ClientFrame::Approve {
             id: "a".into(),
             request_id: "r".into(),
@@ -1177,17 +1131,6 @@ mod tests {
             ServerFrame::Attention {
                 id: "x".into(),
                 attention: Some(Attention::new("held")),
-            },
-            ServerFrame::Fanout {
-                fan_out: FanOut {
-                    id: "fo-1".into(),
-                    prompt: "p".into(),
-                    base_commit: "c".into(),
-                    pearl_id: "th-1".into(),
-                    created_at: Utc::now(),
-                    winner_session_id: None,
-                },
-                candidates: vec![session()],
             },
             ServerFrame::error(Some(json!(1)), "not_found", "no such session"),
         ];

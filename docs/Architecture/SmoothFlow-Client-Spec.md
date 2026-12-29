@@ -181,8 +181,6 @@ Normative words: **must**, **should**, **may**.
       forced close that is refused anyway offers nothing further. The Mac
       offers this on the Inbox card or in a sheet, and SmoothFlow Desktop in
       the refusal dialog.
-- **Fan out** has no buttons or shortcut (SMOODEV-4333). Its sessions are
-  listed like any other.
 
 ## 8. Attention and notifications
 
