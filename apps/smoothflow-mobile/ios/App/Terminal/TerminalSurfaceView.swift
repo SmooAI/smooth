@@ -154,7 +154,7 @@ final class TerminalSurfaceView: UIView, UIKeyInput {
     }
 
     /// Stop rendering and free the surface on its queue, after every queued
-    /// call that captured it. The view is kept alive until the free returns
+    /// call that captured it (delayed ones go through `later`). The view is kept alive until the free returns
     /// (libghostty presents into its layer) and then released on main.
     func dismantle() {
         guard !dismantled else { return }
@@ -209,9 +209,9 @@ final class TerminalSurfaceView: UIView, UIKeyInput {
     /// The visible screen as text, for VoiceOver (and the UI tests). Throttled,
     /// and read on the queue — `read_text` takes the same lock as `process_output`.
     private func scheduleTextRefresh() {
-        guard !textRefreshPending, let surface else { return }
+        guard !textRefreshPending, surface != nil else { return }
         textRefreshPending = true
-        queue.asyncAfter(deadline: .now() + .milliseconds(300)) { [weak self] in
+        later(.milliseconds(300)) { [weak self] surface in
             let text = Self.viewportText(surface)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -219,6 +219,17 @@ final class TerminalSurfaceView: UIView, UIKeyInput {
                     self.textRefreshPending = false
                     if let text, !self.dismantled { self.accessibilityLabel = text }
                 }
+            }
+        }
+    }
+
+    /// Work on the surface after a wait. It waits on main and only then joins the queue, if
+    /// there still is a surface: a wait on the queue itself comes out behind the free.
+    private func later(_ wait: DispatchTimeInterval, _ work: @escaping @Sendable (GhosttySurfaceRef) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let surface = self.surface else { return }
+                self.queue.async { work(surface) }
             }
         }
     }
@@ -334,7 +345,7 @@ final class TerminalSurfaceView: UIView, UIKeyInput {
         }
         // libghostty may settle the grid a beat later (the Mac saw stale reads);
         // re-read once so a real change always reaches the engine.
-        queue.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
+        later(.milliseconds(150)) { [weak self] surface in
             let s = ghostty_surface_size(surface.raw)
             let cols = Int(s.columns), rows = Int(s.rows)
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.gridMeasured(cols: cols, rows: rows) } }
