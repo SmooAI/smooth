@@ -34,8 +34,10 @@ Normative words: **must**, **should**, **may**.
     - The local token goes in `X-Smooth-Token` on HTTP and `?token=` on the WS.
     - Token resolution: `$SMOOTHFLOW_DAEMON_TOKEN` → `$SMOOTH_LOCAL_TOKEN` → `~/.smooth/operator-token`.
     - Daemon lookup: `$SMOOTH_FLOW_ADDR` → `~/.smooth/flow.addr` → `~/.smooth/daemon.addr`.
-- **The macOS app** also launches and supervises its own daemon. The Linux app
-  should do the same. On Windows the daemon runs natively (th-2b32a6) or inside
+- **The macOS app** also launches and supervises its own daemon, and so does an
+  installed SmoothFlow Desktop (`src/own_daemon.rs`): it starts the daemon with
+  `SMOOTH_STOP_WITH_STDIN=1` and holds its stdin, so the daemon ends with the app
+  even when that crashes. On Windows the daemon runs natively (th-2b32a6) or inside
   WSL2 (`wsl.exe -d <distro> -- smooth-daemon operator --addr 127.0.0.1:<port>`),
   which the app reaches over localhost.
 - **Phones** reach a paired daemon through Smoo Relay with end-to-end encrypted

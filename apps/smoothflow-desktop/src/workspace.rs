@@ -161,6 +161,8 @@ pub struct Workspace {
     /// The room the menus take at the top.
     pub(crate) menu_height: f32,
     pub(crate) ui: Ui,
+    /// None in a copy that can't update itself.
+    pub(crate) updates: Option<crate::updating::Updates>,
     parts: HashMap<What, Entity<Part>>,
     fields: HashMap<String, Kept>,
     saved_at: PathBuf,
@@ -209,6 +211,7 @@ impl Workspace {
         events: futures::channel::mpsc::UnboundedReceiver<Event>,
         keymap: Keymap,
         smooth_dir: &std::path::Path,
+        updates: Option<crate::updating::Updates>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -239,6 +242,7 @@ impl Workspace {
                 }
                 let is_looked_at = ws.active_at.elapsed() < LOOKED_AT;
                 ws.core.tick(Instant::now(), is_looked_at);
+                ws.update_when_due(cx);
                 ws.run_queue(cx);
             });
             if done.is_err() {
@@ -272,6 +276,7 @@ impl Workspace {
             menu_height: if menus.is_some() { crate::menus::BAR_HEIGHT } else { 0.0 },
             menus,
             ui: Ui::default(),
+            updates,
             parts,
             fields: HashMap::new(),
             saved_at,

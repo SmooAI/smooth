@@ -18,7 +18,7 @@ use smoothflow_desktop::app_core::{unix_now, PaneFrame};
 use smoothflow_desktop::layout::{CellMetrics, PANE_HEADER, PANE_PADDING};
 use smoothflow_desktop::pages;
 
-use crate::menus::Run;
+use crate::menus::{CheckForUpdates, Run};
 use crate::panel::PANEL_WIDTH;
 use crate::sidebar::{eid, menu_item, with_chord, SIDEBAR_WIDTH};
 use crate::ui::{self, *};
@@ -683,6 +683,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &FieldNext, _, cx| ws.sheet_key("tab", false, cx)))
             .on_action(cx.listener(|ws, _: &FieldBack, _, cx| ws.sheet_key("tab", true, cx)))
             .on_action(cx.listener(|ws, run: &Run, _, cx| ws.run(run.0, cx)))
+            .on_action(cx.listener(|ws, _: &CheckForUpdates, _, cx| ws.check_for_updates(cx)))
             .on_action(cx.listener(|ws, _: &Copy, _, cx| {
                 if ws.typing_to().is_some() {
                     ws.copy_selected(cx);

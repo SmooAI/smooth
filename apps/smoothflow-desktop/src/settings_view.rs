@@ -115,7 +115,7 @@ impl Workspace {
             Connection::Connecting => (Glyph::Quiet, "Connecting…".into()),
             Connection::Offline(why) => (Glyph::Quiet, format!("Not connected: {why}")),
         };
-        let place = self.address().unwrap_or_else(|| "No address yet. Start the daemon with th up.".into());
+        let place = self.address().unwrap_or_else(|| "No address yet.".into());
         let daemon = card().child(
             row(10.0)
                 .child(glyph(mark))
@@ -125,6 +125,7 @@ impl Workspace {
         column(20.0)
             .child(window)
             .child(column(10.0).child(text(SECTION, p.ink, "Daemon")).child(daemon))
+            .children(self.updates_card(cx))
             .child(about)
     }
 

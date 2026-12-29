@@ -43,19 +43,22 @@ impl Outbox {
     }
 }
 
+/// Said where no daemon left its address.
+pub const NONE_RUNS: &str = "no flow engine advertised — start SmoothFlow's daemon or `th up`";
+
 /// Start the connection thread, discovering the engine on this machine
 /// (`discovery::discover`: the environment, then `smooth_dir`).
 #[must_use]
 pub fn start(smooth_dir: PathBuf) -> (Outbox, fmpsc::UnboundedReceiver<Event>) {
-    start_with(move || discovery::discover(&smooth_dir))
+    start_with(move || discovery::discover(&smooth_dir).ok_or_else(|| NONE_RUNS.to_string()))
 }
 
 /// Start the connection thread with `locate` finding the engine, re-run
-/// before every (re)connect. The e2e test passes
+/// before every (re)connect, or saying why there is none. The e2e test passes
 /// `discovery::discover_in(scratch, no env)` so a developer's
 /// `$SMOOTH_FLOW_ADDR` can never point it at their real daemon.
 #[must_use]
-pub fn start_with(locate: impl FnMut() -> Option<discovery::Endpoint> + Send + 'static) -> (Outbox, fmpsc::UnboundedReceiver<Event>) {
+pub fn start_with(locate: impl FnMut() -> Result<discovery::Endpoint, String> + Send + 'static) -> (Outbox, fmpsc::UnboundedReceiver<Event>) {
     let (out_tx, out_rx) = mpsc::unbounded_channel::<String>();
     let (ev_tx, ev_rx) = fmpsc::unbounded::<Event>();
     std::thread::Builder::new()
@@ -71,15 +74,22 @@ pub fn start_with(locate: impl FnMut() -> Option<discovery::Endpoint> + Send + '
     (Outbox(out_tx), ev_rx)
 }
 
-async fn run(mut locate: impl FnMut() -> Option<discovery::Endpoint>, mut out_rx: mpsc::UnboundedReceiver<String>, ev_tx: fmpsc::UnboundedSender<Event>) {
+async fn run(
+    mut locate: impl FnMut() -> Result<discovery::Endpoint, String>,
+    mut out_rx: mpsc::UnboundedReceiver<String>,
+    ev_tx: fmpsc::UnboundedSender<Event>,
+) {
     let mut backoff = Duration::from_millis(500);
     loop {
         let _ = ev_tx.unbounded_send(Event::Connecting);
-        let Some(endpoint) = locate() else {
-            let _ = ev_tx.unbounded_send(Event::Offline("no flow engine advertised — start SmoothFlow's daemon or `th up`".into()));
-            tokio::time::sleep(backoff).await;
-            backoff = (backoff * 2).min(Duration::from_secs(10));
-            continue;
+        let endpoint = match locate() {
+            Ok(found) => found,
+            Err(why) => {
+                let _ = ev_tx.unbounded_send(Event::Offline(why));
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(10));
+                continue;
+            }
         };
         match tokio_tungstenite::connect_async(endpoint.ws_url()).await {
             Ok((ws, _)) => {

@@ -327,7 +327,7 @@ struct App {
 impl App {
     fn connect(smooth_dir: PathBuf) -> Self {
         // Only the scratch HOME's files: never `$SMOOTH_FLOW_ADDR` & co.
-        let (out, events) = net::start_with(move || discovery::discover_in(&smooth_dir, |_| None));
+        let (out, events) = net::start_with(move || discovery::discover_in(&smooth_dir, |_| None).ok_or_else(|| net::NONE_RUNS.to_string()));
         Self {
             core: Core::new(out, Keymap::defaults(Platform::current()), String::new()),
             events,

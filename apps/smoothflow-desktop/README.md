@@ -11,6 +11,12 @@ replays.
 
 ## Status
 
+- **An installed copy brings its own daemon** and `th`, as the Mac app does. It
+  starts the daemon, keeps it running, and the daemon ends with the app. The
+  sessions live on, and the next start finds them. Its log is
+  `~/.smooth/smoothflow-daemon.log`. With `$SMOOTH_FLOW_ADDR` set it uses that
+  daemon instead. A build from source has no daemon beside it and only looks for
+  one that runs.
 - Connects to the flow engine the way every client does: `$SMOOTH_FLOW_ADDR` →
   `~/.smooth/flow.addr` → `~/.smooth/daemon.addr`, with the local token.
   It reconnects with backoff.
@@ -104,6 +110,8 @@ replays.
 - **Settings** (Ctrl+, or the gear): light or dark, the terminals' text size,
   asking before a pane closes, the daemon's address, the harnesses' order and
   which are offered (shared with every client), and the list of shortcuts.
+- **Updates**: built and tested, but **switched off until there is a key to
+  sign them with** (see [Updates](#updates)).
 - **Approvals** (spec §7): when the focused session's attention is an
   approvable `permission` or `question` (it has a `request_id`), a bar shows
   the command or question with Allow and Deny (`flow.approve`).
@@ -180,6 +188,58 @@ Set `GHOSTTY_VT_DIR=<dir>` (with `include/` and `lib/`) to link a library you
 built yourself and skip the script. `GHOSTTY_VT_WORK` moves `.ghostty-vt`.
 On Windows the script runs under Git Bash; `GHOSTTY_VT_BASH` names another
 bash. CI caches `.ghostty-vt/out` keyed on the lock and the script.
+
+## Packages
+
+`packaging/package.sh <folder with smoothflow> <folder with smooth-daemon and th> <out>`
+makes what people install. CI (`.github/workflows/smoothflow-desktop.yml`)
+builds both, installs them, runs `tests/installed.rs` on the installed copy,
+removes it again, and keeps the packages as artifacts. It publishes nothing.
+
+- **Windows** (10 1809 or later, x64): `SmoothFlow-<version>-windows-x86_64.exe`,
+  made with [Inno Setup](https://jrsoftware.org/isinfo.php) 6. It installs for
+  one person, without administrator rights. It isn't signed with a certificate,
+  so Windows warns about an unknown publisher.
+- **Linux** (x86_64, glibc of Ubuntu 24.04 or later):
+  `SmoothFlow-<version>-linux-x86_64.tar.gz`. Unpack it and run `./install.sh`;
+  `./install.sh --uninstall` removes it. It needs no root, and it says which
+  library is missing when a program can't start. A tarball and not an AppImage:
+  that needs FUSE and a tool downloaded while building.
+
+Both put every version in a folder of its own (`src/install.rs` says why):
+`%LOCALAPPDATA%\Programs\SmoothFlow` and `~/.local/share/smoothflow`. Removing
+SmoothFlow leaves `~/.smooth` alone. On Windows end your sessions first: a
+program that runs can't be deleted.
+
+## Updates
+
+The app asks `https://downloads.smoo.ai/smoothflow/desktop/latest.json` every six
+hours, fetches a newer version for its system, and offers a restart. That file is
+signed (Ed25519) and names each package with its size and SHA-256. The app checks
+the signature before it reads the file, the package after the download, and the
+package again right before it installs it. It takes nothing older than itself,
+nothing from another address, and nothing without TLS. The tests in
+`src/updates.rs` try each of those.
+
+**There is no key, so updates are off**: `PUBLIC_KEY` in `src/updates.rs` is
+`None`, the app makes no requests, and the window doesn't mention updates. To
+switch them on:
+
+1. Make a key and keep it safe: `openssl rand -base64 32`. Who has it can install
+   programs on everybody's computer. Who loses it can't update anybody.
+2. Save it as the repo secret `SMOOTHFLOW_DESKTOP_UPDATE_KEY`.
+3. Put what `cargo run --example sign_update public` prints, with the key in
+   `$SMOOTHFLOW_DESKTOP_UPDATE_KEY`, in `PUBLIC_KEY`, and remove the test
+   `updates_are_off_until_there_is_a_key`.
+
+For each version: raise `version` in `Cargo.toml`, run the workflow by hand on
+`main`, upload the two packages to `smoothflow/desktop/<version>/`, and then the
+artifact `latest.json` to `smoothflow/desktop/`. Copies from before step 3 never
+update themselves.
+
+To see an update in the window, build with `--features drive`, install that
+package, and start it with `$SMOOTHFLOW_UPDATE_FEED` (an address on `127.0.0.1`)
+and `$SMOOTHFLOW_UPDATE_KEY` (the public half of a throwaway key).
 
 ## Looking at the app without a screen
 

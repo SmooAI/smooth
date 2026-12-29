@@ -1,3 +1,5 @@
+// A release has no console window behind it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! SmoothFlow for Linux and Windows: the projects and agents of this computer
 //! with GPU-rendered terminals, built on GPUI from the SmoothFlow Client Spec
 //! (docs/Architecture/SmoothFlow-Client-Spec.md).
@@ -14,13 +16,16 @@ mod sidebar;
 mod team_view;
 mod typing;
 mod ui;
+mod updating;
 mod view;
 mod workspace;
 
 use gpui_kit::component::input::{Copy, Paste, SelectAll};
 use gpui_kit::component::Root;
 use gpui_kit::*;
+use smoothflow_desktop::install::Installed;
 use smoothflow_desktop::net;
+use smoothflow_desktop::own_daemon::{self, OwnDaemon};
 use workspace::{FieldBack, FieldNext, Leave, SearchDown, SearchUp};
 
 /// Set, the window opens behind the others: for tests and screenshots.
@@ -65,9 +70,32 @@ fn keys() -> Vec<KeyBinding> {
     all
 }
 
+/// `--version`, for the installer's check and for people.
+fn said_its_version() -> bool {
+    let is_asked = std::env::args_os().nth(1).is_some_and(|a| a == "--version");
+    if is_asked {
+        println!("smoothflow {}", env!("CARGO_PKG_VERSION"));
+    }
+    is_asked
+}
+
 fn main() {
-    let smooth_dir = dirs_next::home_dir().unwrap_or_default().join(".smooth");
-    let (out, events) = net::start(smooth_dir.clone());
+    if said_its_version() {
+        return;
+    }
+    let home = dirs_next::home_dir().unwrap_or_default();
+    let smooth_dir = home.join(".smooth");
+    let installed = Installed::this();
+    if let Some(i) = installed.clone() {
+        std::thread::spawn(move || i.tidy());
+    }
+    // An installed copy brings its daemon; a build uses the one that runs.
+    let daemon = installed.as_ref().and_then(|i| OwnDaemon::of(i, &home));
+    let (out, events) = match daemon.clone() {
+        Some(d) => net::start_with(move || d.locate().ok_or_else(|| own_daemon::NO_START.to_string())),
+        None => net::start(smooth_dir.clone()),
+    };
+    let updates = updating::Updates::new(installed, daemon);
     let keymap = workspace::load_keymap(&smooth_dir);
     gpui_kit::application().with_assets(ui::Icons).run(move |cx: &mut App| {
         gpui_kit::init(cx);
@@ -85,6 +113,7 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            app_id: Some("ai.smoo.smoothflow".into()),
             window_min_size: Some(size(px(860.0), px(520.0))),
             focus: !is_in_back,
             titlebar: Some(TitlebarOptions {
@@ -94,7 +123,7 @@ fn main() {
             ..Default::default()
         };
         let opened = cx.open_window(options, move |window, cx| {
-            let view = cx.new(|cx| workspace::Workspace::new(out, events, keymap, &smooth_dir, window, cx));
+            let view = cx.new(|cx| workspace::Workspace::new(out, events, keymap, &smooth_dir, updates, window, cx));
             view.read(cx).focus_handle().clone().focus(window, cx);
             cx.new(|cx| Root::new(view, window, cx))
         });

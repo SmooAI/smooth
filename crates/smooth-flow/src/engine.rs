@@ -4710,7 +4710,7 @@ mod tests {
         assert_eq!(tail("codex", None, Some("m"), Some("p")), vec!["--model", "m", "p"]);
         assert_eq!(tail("opencode", None, Some("m"), Some("p")), vec!["--model", "m", "--prompt", "p"]);
         assert!(argv("opencode", None, None, None)[0].ends_with("opencode"));
-        assert_eq!(argv("shell", None, None, None)[1], "-l");
+        assert_eq!(argv("shell", None, None, None), crate::programs::shell());
         // th code: the prompt is pasted, not passed; env carries the flow id + daemon.
         assert_eq!(tail("th-code", Some("fs-1"), Some("m"), Some("p")), vec!["code", "--model", "m"]);
         assert!(argv("th-code", None, None, None)[0].ends_with("th"));

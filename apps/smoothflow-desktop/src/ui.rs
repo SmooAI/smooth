@@ -33,7 +33,8 @@ gpui_kit::assets::icon_assets!(
         SquarePen,
         ChevronUp,
         ChevronDown,
-        Settings
+        Settings,
+        CircleArrowUp
     ]
 );
 

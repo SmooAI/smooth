@@ -107,6 +107,7 @@ impl Workspace {
             .border_r_1()
             .border_color(c(p.border))
             .child(div().id("sidebar-list").flex_1().min_h_0().overflow_y_scroll().child(list))
+            .children(self.update_row(cx))
             .child(self.foot(cx))
             .into_any_element()
     }

@@ -10,7 +10,7 @@ use smooth_flow_client::keymap::{self, Keymap};
 use smoothflow_desktop::app_core::is_built;
 use smoothflow_desktop::keys;
 
-actions!(smoothflow, [Quit]);
+actions!(smoothflow, [Quit, CheckForUpdates]);
 
 /// Something of the keymap, from a menu or its chord.
 #[derive(Debug, Clone, PartialEq, Eq, gpui_kit::Action)]
@@ -115,17 +115,22 @@ fn all() -> Vec<Menu> {
         Some(A::PreviousTab),
         Some(A::NextTab),
     ];
+    let updates = crate::updating::are_on();
     let mut all = Vec::new();
     if is_mac {
-        all.push(Menu::new("SmoothFlow").items([
+        let updates = updates.then(|| [MenuItem::action("Check for Updates…", CheckForUpdates), MenuItem::separator()]);
+        all.push(Menu::new("SmoothFlow").items(updates.into_iter().flatten().chain([
             MenuItem::action(A::Settings.title(), Run(A::Settings)),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
             MenuItem::action("Quit SmoothFlow", Quit),
-        ]));
+        ])));
     }
     all.extend([file, edit, menu("View", &view), menu("Session", &session), menu("Panes", &panes)]);
+    if updates && !is_mac {
+        all.push(Menu::new("Help").items([MenuItem::action("Check for Updates…", CheckForUpdates)]));
+    }
     all
 }
 
