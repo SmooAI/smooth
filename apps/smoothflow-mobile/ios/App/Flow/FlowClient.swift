@@ -28,11 +28,11 @@ final class FlowClient {
     })
     /// The Mac's screen, for one time looking at it.
     func screen() -> MacScreen {
-        var face: any FaceKey = ChipKey(), backing: any PairingBacking = KeychainPairingBacking(service: "ai.smoo.smoothflow.screen")
+        var face: any FaceKey = ChipKey()
         #if DEBUG
-            if ProcessInfo.processInfo.environment["SMOOTHFLOW_UI_TEST"] == "1" { (face, backing) = (PretendKey(), pretendScreens) }
+            if ProcessInfo.processInfo.environment["SMOOTHFLOW_UI_TEST"] == "1" { face = PretendKey() }
         #endif
-        return MacScreen(phone: env.settings.deviceId, mac: tailnet?.device ?? "mock", face: face, backing: backing) { [weak self] in
+        return MacScreen(phone: env.settings.deviceId, mac: tailnet?.device ?? "mock", face: face, backing: screens) { [weak self] in
             struct Ticket: Decodable { var ticket: String }
             guard let self else { throw CancellationError() }
             let t = try await JSONDecoder().decode(Ticket.self, from: reached { try await self.askBoard("screen", .object([:])) })
@@ -41,9 +41,8 @@ final class FlowClient {
             return url.appending(queryItems: [URLQueryItem(name: "screen", value: t.ticket)])
         }
     }
-    #if DEBUG
-        @ObservationIgnored private let pretendScreens = MemoryPairingBacking()
-    #endif
+    /// The Macs that let this phone see their screen.
+    @ObservationIgnored private let screens: any PairingBacking
     private let env: FlowEnvironment
     private let pairingStore: PairingStore
     private var socket: MacSocket?
@@ -69,7 +68,13 @@ final class FlowClient {
     /// The pairing in use for the current Mac, if any.
     public var currentPairing: FlowPairing? { e2e?.pairing }
 
-    init(env: FlowEnvironment, store: FlowStore = FlowStore(), pairingStore: PairingStore = PairingStore()) {
+    init(env: FlowEnvironment, store: FlowStore = FlowStore(), pairingStore: PairingStore = PairingStore(), screens: (any PairingBacking)? = nil) {
+        #if DEBUG
+            let isPretend = ProcessInfo.processInfo.environment["SMOOTHFLOW_UI_TEST"] == "1"
+        #else
+            let isPretend = false
+        #endif
+        self.screens = screens ?? (isPretend ? MemoryPairingBacking() : KeychainPairingBacking(service: "ai.smoo.smoothflow.screen"))
         self.env = env
         self.store = store
         self.pairingStore = pairingStore
@@ -585,7 +590,10 @@ final class FlowClient {
     /// Forget a Mac. The Mac keeps its side until `th flow pair revoke` — its
     /// next encrypted frame from us would simply fail, so we reconnect plain.
     public func unpair(_ daemonDevice: String) {
+        // It said "Paired with" that Mac.
+        pairingMessage = nil
         Task {
+            await MacScreen.forget(daemonDevice, in: screens)
             await pairingStore.remove(daemonDevice)
             pairings = await pairingStore.load()
             if env.settings.tailnetMac?.device == daemonDevice {
