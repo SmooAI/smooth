@@ -31,6 +31,11 @@ pub struct Terminal {
     pub cursor: Rgb,
     pub cursor_text: Rgb,
     pub selection: Rgb,
+    /// Behind a match of Find, and behind the chosen one.
+    pub found: Rgb,
+    pub chosen: Rgb,
+    /// The text of the chosen one.
+    pub found_text: Rgb,
     /// ANSI 0–15.
     pub ansi: [Rgb; 16],
 }
@@ -103,6 +108,9 @@ pub static DARK: Theme = Theme {
         cursor: 0x00db_5f40,
         cursor_text: 0x0017_1513,
         selection: 0x003d_352e,
+        found: 0x0057_4a3c,
+        chosen: 0x00cc_5031,
+        found_text: 0x00ff_ffff,
         ansi: [
             0x003a_332d,
             0x00e5_686b,
@@ -160,6 +168,9 @@ pub static LIGHT: Theme = Theme {
         cursor: 0x00be_4424,
         cursor_text: 0x00fa_f8f4,
         selection: 0x00e4_ddd0,
+        found: 0x00f0_d3b4,
+        chosen: 0x00be_4424,
+        found_text: 0x00ff_ffff,
         ansi: [
             0x002d_2824,
             0x00b8_3232,

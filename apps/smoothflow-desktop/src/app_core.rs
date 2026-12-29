@@ -8,6 +8,7 @@
 //! directly against a real daemon. Nothing here may depend on GPUI.
 
 mod board;
+mod input;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::Instant;
@@ -25,6 +26,7 @@ use smooth_flow_client::{title, Session};
 use smooth_flow_client::board_tab::agent_of;
 
 pub use board::{can_be_shown, draft_start, draft_to, is_built, unix_now, unix_of, Fleet, Search, Shown};
+pub use input::At;
 
 use crate::board_store::{Answer, Ask, BoardStore};
 use crate::diff::{KeyOutcome, Viewer};
@@ -222,8 +224,17 @@ pub struct Closing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::large_enum_variant, reason = "a handful exist at a time")]
 pub enum Fetch {
-    Sheet { endpoint: Endpoint, effect: Effect },
+    Sheet {
+        endpoint: Endpoint,
+        effect: Effect,
+    },
     Board(Box<Ask>),
+    /// All harnesses, after changing their order or which are shown if `prefs`
+    /// is given.
+    Harnesses {
+        endpoint: Endpoint,
+        prefs: Option<String>,
+    },
 }
 
 /// A [`Fetch`]'s answer.
@@ -232,6 +243,7 @@ pub enum Loaded {
     Repos { generation: u64, result: Result<RepoList, String> },
     Inferred { generation: u64, result: Result<Inferred, String> },
     Board(Box<Answer>),
+    Harnesses(Result<Vec<http::HarnessRow>, String>),
 }
 
 impl Fetch {
@@ -240,6 +252,7 @@ impl Fetch {
     pub fn run(self) -> Loaded {
         let (endpoint, effect) = match self {
             Self::Board(ask) => return Loaded::Board(Box::new(ask.run())),
+            Self::Harnesses { endpoint, prefs } => return Loaded::Harnesses(http::harnesses(&endpoint, prefs.as_deref())),
             Self::Sheet { endpoint, effect } => (endpoint, effect),
         };
         match effect {
@@ -297,6 +310,12 @@ pub struct Core {
     /// Close Outs in flight by `seq`. The engine answers with
     /// `flow.session.removed`, or `flow.error` whose `ref` is the seq.
     closing: HashMap<u64, Closing>,
+    /// The mouse button that went down in a terminal.
+    held: Option<input::Held>,
+    /// The session the find bar is on.
+    finding: Option<String>,
+    /// Every agent harness with its place in the lists, for Settings.
+    pub all_harnesses: Option<Result<Vec<http::HarnessRow>, String>>,
     /// Wheel movement per pane not yet a whole line (trackpads send pixels).
     wheel_rest: HashMap<PaneId, f32>,
     /// The center tab on screen (spec §4): the focused pane's terminal(s),
@@ -358,6 +377,9 @@ impl Core {
             notice: None,
             next_seq: 1,
             closing: HashMap::new(),
+            held: None,
+            finding: None,
+            all_harnesses: None,
             wheel_rest: HashMap::new(),
             facts: HashMap::new(),
             page: None,
@@ -553,6 +575,9 @@ impl Core {
                 self.sessions.remove(&id);
                 self.attention.remove(&id);
                 self.facts.remove(&id);
+                if self.finding.as_ref() == Some(&id) {
+                    self.close_find();
+                }
                 self.terminals.remove(&id);
                 self.attached.remove(&id);
                 // Before the pane forgets what it showed: on a project's tab it
@@ -763,7 +788,7 @@ impl Core {
             return Vec::new();
         }
         if let Some(sheet) = &mut self.sheet {
-            let effects = sheet.key(key.key, key.key_char, key.control || key.platform, key.shift);
+            let effects = sheet.key(key.key, key.shift);
             return self.run_effects(effects);
         }
         if self.search.is_some() {
@@ -793,13 +818,13 @@ impl Core {
         let Some(id) = self.surfaces.focused_session().filter(|id| self.attached.contains_key(*id)).map(str::to_string) else {
             return Vec::new();
         };
-        if let Some(bytes) = keys::encode(key) {
+        if let Some(bytes) = keys::press(key)
+            .and_then(|p| Some(self.terminals.get_mut(&id)?.key(p)))
+            .filter(|b| !b.is_empty())
+        {
             // Typing snaps a scrolled-back pane to the live screen; output
             // never does (Ghostty's `scroll-to-bottom = keystroke`).
-            if let Some(t) = self.terminals.get_mut(&id) {
-                t.scroll(Scroll::Bottom);
-            }
-            self.out.send(frames::input(&id, &bytes));
+            self.type_into(&id, &bytes);
         }
         Vec::new()
     }
@@ -898,6 +923,10 @@ impl Core {
             Action::CommandPalette => self.toggle_search(),
             Action::TogglePearlRail => self.save(|s| s.panel_visible = !s.panel_visible),
             Action::NewSession => return self.open_sheet(),
+            Action::Settings => self.show_page(Page::Settings),
+            Action::Find => self.open_find(),
+            Action::FindNext => self.step_find(true),
+            Action::FindPrevious => self.step_find(false),
             Action::NewShell => self.new_shell_here(),
             Action::Allow => self.approve(Decision::Allow),
             Action::Deny => self.approve(Decision::Deny),
@@ -1109,6 +1138,71 @@ impl Core {
         }
     }
 
+    // ── Settings ────────────────────────────────────────────────────────
+
+    /// Where the daemon is.
+    #[must_use]
+    pub fn address(&self) -> Option<String> {
+        self.endpoint.as_ref().map(|e| e.addr.clone())
+    }
+
+    /// What is wrong with the person's own shortcuts.
+    #[must_use]
+    pub fn keymap_problems(&self) -> Vec<String> {
+        let twice = self.keymap.conflicts().into_iter().map(|(chord, actions)| {
+            let names: Vec<&str> = actions.iter().map(|a| a.name()).collect();
+            format!(
+                "{} is used for {}. The first one gets it.",
+                chord.display(Platform::current()),
+                names.join(", ")
+            )
+        });
+        self.keymap.problems.iter().cloned().chain(twice).collect()
+    }
+
+    /// Ask for every harness, hidden ones too.
+    pub fn read_harnesses(&mut self) {
+        self.ask_harnesses(None);
+    }
+
+    fn ask_harnesses(&mut self, prefs: Option<String>) {
+        if let Some(endpoint) = self.endpoint.clone() {
+            self.queue.push(Fetch::Harnesses { endpoint, prefs });
+        }
+    }
+
+    fn harnesses_loaded(&mut self, r: Result<Vec<http::HarnessRow>, String>) {
+        match (r, &self.all_harnesses) {
+            // What is on screen stays; the change didn't happen.
+            (Err(why), Some(Ok(_))) => self.notice = Some(format!("The agents' list couldn't be changed: {why}")),
+            (r, _) => self.all_harnesses = Some(r),
+        }
+    }
+
+    /// Move a harness up (-1) or down (1) in every list.
+    pub fn move_harness(&mut self, i: usize, by: isize) {
+        let Some(Ok(all)) = &self.all_harnesses else { return };
+        let mut order: Vec<&str> = all.iter().map(|h| h.harness.name.as_str()).collect();
+        let Some(to) = i.checked_add_signed(by).filter(|to| i.max(*to) < order.len()) else {
+            return;
+        };
+        order.swap(i, to);
+        let prefs = serde_json::json!({ "order": order }).to_string();
+        self.ask_harnesses(Some(prefs));
+    }
+
+    /// Show a harness in the lists, or hide it.
+    pub fn toggle_harness(&mut self, name: &str) {
+        let Some(Ok(all)) = &self.all_harnesses else { return };
+        let hidden: Vec<&str> = all
+            .iter()
+            .filter(|h| h.harness.hidden != (h.harness.name == name))
+            .map(|h| h.harness.name.as_str())
+            .collect();
+        let prefs = serde_json::json!({ "hidden": hidden }).to_string();
+        self.ask_harnesses(Some(prefs));
+    }
+
     // ── New Session ─────────────────────────────────────────────────────
 
     /// Open the New Session sheet; returns its first loads.
@@ -1151,6 +1245,7 @@ impl Core {
     pub fn loaded(&mut self, l: Loaded) {
         match (l, &mut self.sheet) {
             (Loaded::Board(a), _) => self.board_answered(*a),
+            (Loaded::Harnesses(r), _) => self.harnesses_loaded(r),
             (Loaded::Repos { generation, result }, Some(s)) => s.repos_loaded(generation, result),
             (Loaded::Inferred { generation, result }, Some(s)) => s.inferred_loaded(generation, result),
             (_, None) => {}
@@ -1181,11 +1276,14 @@ const fn needs_panes(action: Action) -> bool {
             | Action::ViewDiff
             | Action::ViewPr
             | Action::ViewActivity
+            | Action::Find
+            | Action::FindNext
+            | Action::FindPrevious
     )
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::Value;
 
@@ -1201,7 +1299,7 @@ mod tests {
         (Core::new(out, Keymap::defaults(Platform::Other), "/home/me".into()), rx)
     }
 
-    fn sent(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Vec<Value> {
+    pub(super) fn sent(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Vec<Value> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|t| serde_json::from_str(&t).ok())
             .collect()
@@ -1314,6 +1412,38 @@ mod tests {
             addr: "127.0.0.1:1".into(),
             token: None,
         }));
+    }
+
+    #[test]
+    fn harnesses_change_their_place_and_hide_through_the_daemon() {
+        let (mut c, _rx) = core();
+        c.read_harnesses();
+        assert!(c.take_fetches().is_empty(), "nobody to ask");
+        connected(&mut c);
+        let _ = c.take_fetches();
+        c.read_harnesses();
+        assert!(matches!(&c.take_fetches()[..], [Fetch::Harnesses { prefs: None, .. }]));
+        let row = |name: &str, hidden| http::HarnessRow {
+            harness: Harness { hidden, ..Harness::new(name) },
+            ..http::HarnessRow::default()
+        };
+        c.loaded(Loaded::Harnesses(Ok(vec![row("claude", false), row("codex", true), row("cursor", false)])));
+        let asked = |c: &mut Core| match c.take_fetches().pop() {
+            Some(Fetch::Harnesses { prefs: Some(p), .. }) => p,
+            other => panic!("{other:?}"),
+        };
+        c.move_harness(2, -1);
+        assert_eq!(asked(&mut c), r#"{"order":["claude","cursor","codex"]}"#);
+        c.toggle_harness("cursor");
+        assert_eq!(asked(&mut c), r#"{"hidden":["codex","cursor"]}"#);
+        c.toggle_harness("codex");
+        assert_eq!(asked(&mut c), r#"{"hidden":[]}"#);
+        c.move_harness(0, -1);
+        c.move_harness(2, 1);
+        assert!(c.take_fetches().is_empty(), "no further than the ends");
+        c.loaded(Loaded::Harnesses(Err("HTTP 500".into())));
+        assert!(matches!(&c.all_harnesses, Some(Ok(all)) if all.len() == 3), "the list stays");
+        assert!(c.notice.is_some());
     }
 
     #[test]
@@ -1481,7 +1611,16 @@ mod tests {
     }
 
     /// A shell with `n` numbered lines of output, attached and focused.
-    fn scrolled_shell(n: usize) -> (Core, tokio::sync::mpsc::UnboundedReceiver<String>, PaneId) {
+    /// The engine sent output of `fs-1`.
+    pub(super) fn output(c: &mut Core, seq: u64, text: &str) {
+        c.apply(Event::Frame(Inbound::Output {
+            id: "fs-1".into(),
+            seq,
+            bytes: text.as_bytes().to_vec(),
+        }));
+    }
+
+    pub(super) fn scrolled_shell(n: usize) -> (Core, tokio::sync::mpsc::UnboundedReceiver<String>, PaneId) {
         let (mut c, mut rx) = core();
         connected(&mut c);
         c.apply(hello(r#"{"id":"fs-1","kind":"shell","state":"idle"}"#));
@@ -1557,7 +1696,7 @@ mod tests {
         c.key(shift("pageup"));
         let v = sent(&mut rx);
         assert_eq!(v.len(), 1, "less/vim get Shift+PageUp on the alternate screen");
-        assert_eq!(v[0]["data_b64"], "G1s1fg==", "ESC [5~");
+        assert_eq!(v[0]["data_b64"], "G1s1OzJ+", "ESC [5;2~");
     }
 
     #[test]

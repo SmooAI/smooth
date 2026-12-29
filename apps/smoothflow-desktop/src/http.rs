@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value;
+use smooth_flow_client::harness::Harness;
 
 use crate::discovery::Endpoint;
 
@@ -62,6 +63,28 @@ pub struct Inferred {
     pub title: String,
 }
 
+/// A harness as Settings lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HarnessRow {
+    #[serde(flatten)]
+    pub harness: Harness,
+    #[serde(default)]
+    pub binary_path: Option<String>,
+    /// `builtin`, or that the person added it.
+    #[serde(default)]
+    pub origin: String,
+}
+
+impl Default for HarnessRow {
+    fn default() -> Self {
+        Self {
+            harness: Harness::new(""),
+            binary_path: None,
+            origin: String::new(),
+        }
+    }
+}
+
 /// The request line's target for the repo search.
 #[must_use]
 pub fn repos_path(query: &str, limit: usize) -> String {
@@ -77,14 +100,14 @@ pub fn infer_path(cwd: Option<&str>) -> String {
     }
 }
 
-/// The request bytes: a GET, or a POST of the JSON `body`.
+/// The request bytes: a GET, or the JSON `body` with `method`.
 #[must_use]
-pub fn request(endpoint: &Endpoint, path: &str, body: Option<&str>) -> String {
+pub fn request(endpoint: &Endpoint, method: &str, path: &str, body: Option<&str>) -> String {
     let token = endpoint.token.as_deref().map(|t| format!("X-Smooth-Token: {t}\r\n")).unwrap_or_default();
-    let (method, kind) = body.map_or_else(
-        || ("GET", String::new()),
-        |b| ("POST", format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len())),
-    );
+    let method = if body.is_some() { method } else { "GET" };
+    let kind = body
+        .map(|b| format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()))
+        .unwrap_or_default();
     format!(
         "{method} {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\n{token}{kind}Connection: close\r\n\r\n{}",
         endpoint.addr,
@@ -139,6 +162,10 @@ pub fn dechunk(mut body: &[u8]) -> Vec<u8> {
 /// # Errors
 /// When there is no answer, as text.
 pub fn ask(endpoint: &Endpoint, path: &str, body: Option<&str>, patience: Duration) -> Result<(u16, Vec<u8>), String> {
+    send(endpoint, "POST", path, body, patience)
+}
+
+fn send(endpoint: &Endpoint, method: &str, path: &str, body: Option<&str>, patience: Duration) -> Result<(u16, Vec<u8>), String> {
     let addr = endpoint
         .addr
         .to_socket_addrs()
@@ -148,7 +175,7 @@ pub fn ask(endpoint: &Endpoint, path: &str, body: Option<&str>, patience: Durati
     let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| e.to_string())?;
     stream.set_read_timeout(Some(patience)).map_err(|e| e.to_string())?;
     stream.set_write_timeout(Some(TIMEOUT)).map_err(|e| e.to_string())?;
-    stream.write_all(request(endpoint, path, body).as_bytes()).map_err(|e| e.to_string())?;
+    stream.write_all(request(endpoint, method, path, body).as_bytes()).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).map_err(|e| e.to_string())?;
     parse_response(&raw)
@@ -164,6 +191,31 @@ pub fn get_json(endpoint: &Endpoint, path: &str) -> Result<Value, String> {
         return Err(format!("HTTP {status}"));
     }
     serde_json::from_slice(&body).map_err(|e| e.to_string())
+}
+
+/// Every harness in the person's order. `prefs` changes that first:
+/// `{order?, hidden?}`.
+///
+/// # Errors
+/// As [`get_json`], with what the daemon says is wrong.
+pub fn harnesses(endpoint: &Endpoint, prefs: Option<&str>) -> Result<Vec<HarnessRow>, String> {
+    #[derive(Deserialize)]
+    struct Body {
+        harnesses: Vec<HarnessRow>,
+    }
+    let path = if prefs.is_some() {
+        "/api/flow/harnesses/prefs"
+    } else {
+        "/api/flow/harnesses"
+    };
+    let (status, body) = send(endpoint, "PUT", path, prefs, TIMEOUT)?;
+    if !(200..300).contains(&status) {
+        let said = serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| Some(v.get("error")?.as_str()?.to_string()));
+        return Err(said.unwrap_or_else(|| format!("HTTP {status}")));
+    }
+    serde_json::from_slice::<Body>(&body).map(|b| b.harnesses).map_err(|e| e.to_string())
 }
 
 /// Search the repo index.
@@ -192,15 +244,15 @@ mod tests {
             addr: "127.0.0.1:9".into(),
             token: Some("tok".into()),
         };
-        let r = request(&e, &repos_path("my repo", 20), None);
+        let r = request(&e, "POST", &repos_path("my repo", 20), None);
         assert!(r.starts_with("GET /api/flow/repos?q=my%20repo&limit=20 HTTP/1.1\r\n"), "{r}");
         assert!(r.contains("X-Smooth-Token: tok\r\n") && r.ends_with("\r\n\r\n"));
         let open = Endpoint {
             addr: "h:1".into(),
             token: None,
         };
-        assert!(!request(&open, "/x", None).contains("X-Smooth-Token"));
-        let post = request(&e, "/api/board/send", Some(r#"{"body":"é"}"#));
+        assert!(!request(&open, "POST", "/x", None).contains("X-Smooth-Token"));
+        let post = request(&e, "POST", "/api/board/send", Some(r#"{"body":"é"}"#));
         assert!(
             post.starts_with("POST /api/board/send HTTP/1.1\r\n") && post.contains("Content-Length: 13\r\n"),
             "bytes, not letters: {post}"

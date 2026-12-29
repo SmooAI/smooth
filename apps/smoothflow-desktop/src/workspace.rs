@@ -14,24 +14,27 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::menu::AppMenuBar;
 use gpui_kit::*;
 use smooth_flow_client::board::Place;
+use smooth_flow_client::gate::CenterTab;
 use smooth_flow_client::keymap::{Action, Keymap, Platform};
 use smooth_flow_client::pane::Divider;
 use smooth_flow_client::team::Team;
 
-use smoothflow_desktop::app_core::{draft_to, Confirmed, Core, Fetch, Shown};
+use smoothflow_desktop::app_core::{draft_to, Confirmed, Core, Fetch, PaneFrame, Shown};
 use smoothflow_desktop::board_store::START;
 use smoothflow_desktop::frames::Inbound;
 use smoothflow_desktop::keys;
 use smoothflow_desktop::layout::CellMetrics;
 use smoothflow_desktop::net::{Event, Outbox};
 use smoothflow_desktop::pages::{Page, Saved};
-use smoothflow_desktop::sheet::Effect;
+use smoothflow_desktop::sheet::{Effect, Focus};
 
+use crate::typing::Typing;
 use crate::ui;
 
-actions!(smoothflow, [SearchUp, SearchDown, Leave]);
+actions!(smoothflow, [SearchUp, SearchDown, Leave, FieldNext, FieldBack]);
 
 /// How long after the window lost the keyboard it is still read often.
 const LOOKED_AT: Duration = Duration::from_secs(600);
@@ -43,6 +46,15 @@ pub const BEGIN_DIR: &str = "begin:dir";
 pub const SEARCH: &str = "search";
 pub const RENAME: &str = "rename";
 pub const TEMPLATE: &str = "template";
+/// The comment on a diff that is being written.
+pub const DRAFT: &str = "draft";
+pub const FIND: &str = "find";
+/// What the New Session sheet's fields start with.
+pub const SHEET: &str = "sheet:";
+pub const SHEET_DIR: &str = "sheet:dir";
+pub const SHEET_PROMPT: &str = "sheet:prompt";
+/// The person's own shortcuts.
+pub const KEYS_FILE: &str = "~/.smooth/smoothflow/keybindings.toml";
 /// The folder a project's team starts in.
 pub const TEAM_DIR: &str = "team-dir";
 
@@ -90,6 +102,13 @@ pub struct Ui {
     asked_teams: HashSet<Option<String>>,
     /// What a dialog put in a field, until the field is drawn next.
     pub typed_elsewhere: HashMap<String, String>,
+    pub settings: crate::settings_view::Tab,
+    /// The New Session sheet's list.
+    pub kinds: ScrollHandle,
+    /// The line of the diff the draft is about.
+    pub draft_at: Option<String>,
+    /// The find bar was asked for: it gets the keyboard once it is there.
+    to_find: bool,
 }
 
 /// A part of the window that is drawn again only when something changed.
@@ -134,6 +153,13 @@ pub struct Workspace {
     pub(crate) diff_scroll: UniformListScrollHandle,
     /// The pane area's top-left in the window (sidebar and bars above it).
     pub(crate) pane_origin: (f32, f32),
+    /// The panes as they were laid out last.
+    pub(crate) frames: Vec<PaneFrame>,
+    pub(crate) typing: Typing,
+    pub(crate) started: Instant,
+    pub(crate) menus: Option<Entity<AppMenuBar>>,
+    /// The room the menus take at the top.
+    pub(crate) menu_height: f32,
     pub(crate) ui: Ui,
     parts: HashMap<What, Entity<Part>>,
     fields: HashMap<String, Kept>,
@@ -157,6 +183,8 @@ struct FocusOn {
     search: bool,
     rename: Option<Rename>,
     modal: bool,
+    sheet: Option<smoothflow_desktop::sheet::Focus>,
+    draft: Option<String>,
     shown: Shown,
     tab: usize,
 }
@@ -227,6 +255,7 @@ impl Workspace {
         if let Ok(text) = std::fs::read_to_string(&saved_at) {
             core.saved = Saved::read(&text);
         }
+        let menus = crate::menus::bar(cx);
         let ws = cx.entity().downgrade();
         let parts = [What::Sidebar, What::Page, What::Panel, What::Log]
             .map(|what| (what, cx.new(|_| Part { ws: ws.clone(), what })))
@@ -237,6 +266,11 @@ impl Workspace {
             measured_at: 0.0,
             diff_scroll: UniformListScrollHandle::new(),
             pane_origin: (0.0, 0.0),
+            frames: Vec::new(),
+            typing: Typing::default(),
+            started: Instant::now(),
+            menu_height: if menus.is_some() { crate::menus::BAR_HEIGHT } else { 0.0 },
+            menus,
             ui: Ui::default(),
             parts,
             fields: HashMap::new(),
@@ -332,6 +366,8 @@ impl Workspace {
             alt: k.modifiers.alt,
             shift: k.modifiers.shift,
             platform: k.modifiers.platform,
+            is_repeat: ev.is_held,
+            is_typed: ev.prefer_character_input,
         };
         if !self.focus.is_focused(window) {
             // A field has the keyboard: only chords are the window's.
@@ -345,15 +381,49 @@ impl Workspace {
             }
             return;
         }
+        if self.core.typing_to().is_some() {
+            // Windows has one key for copying and for stopping a program.
+            if cfg!(windows) && key.key == "c" && key.control && !key.shift && !key.alt && self.copy_selected(cx) {
+                self.core.select_none();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            // Text goes to the input method first, which gives it back as
+            // text. A held key would open the Mac's list of accents instead.
+            if key.is_text() && !(cfg!(target_os = "macos") && ev.is_held) {
+                return;
+            }
+        }
+        cx.stop_propagation();
         let fetches = self.core.key(key);
         self.fetch(fetches, cx);
         self.changed(cx);
+    }
+
+    /// A chord or a menu item. What is modal is answered first.
+    pub(crate) fn run(&mut self, action: Action, cx: &mut Context<Self>) {
+        if self.core.dialog.is_none() && self.core.sheet.is_none() {
+            self.act(action, cx);
+        }
+    }
+
+    /// A key a field of the New Session sheet leaves to it.
+    pub(crate) fn sheet_key(&mut self, key: &str, is_shift: bool, cx: &mut Context<Self>) {
+        let effects = self.core.sheet.as_mut().map(|s| s.key(key, is_shift)).unwrap_or_default();
+        self.run_effects(effects, cx);
     }
 
     /// Run a keymap action (also what the buttons call).
     pub(crate) fn act(&mut self, action: Action, cx: &mut Context<Self>) {
         let fetches = self.core.act(action);
         self.fetch(fetches, cx);
+        let is_find = matches!(action, Action::Find | Action::FindNext | Action::FindPrevious);
+        // Next and Previous open the bar where there is none.
+        if is_find && self.core.finding().is_some() && (action == Action::Find || !self.fields.contains_key(FIND)) {
+            self.ui.to_find = true;
+            self.follow_find(cx);
+        }
         self.changed(cx);
     }
 
@@ -363,16 +433,26 @@ impl Workspace {
             search: self.core.search.is_some(),
             rename: self.ui.renaming.clone(),
             modal: self.core.dialog.is_some() || self.core.sheet.is_some(),
+            sheet: self.core.sheet.as_ref().map(|s| s.focus),
+            draft: self.core.diff.draft.as_ref().map(|d| d.target.place()),
             shown: self.core.shown(),
             tab: self.core.surfaces.active,
         };
-        if self.focused_on.as_ref() == Some(&on) {
+        let to_find = std::mem::take(&mut self.ui.to_find);
+        if self.focused_on.as_ref() == Some(&on) && !to_find {
             return;
         }
         let was = self.focused_on.replace(on.clone());
         if was.as_ref().is_none_or(|w| w.shown != on.shown) {
             self.ui.asked_teams.clear();
             self.drop_fields("seat:");
+            if on.shown == Shown::Page(Page::Settings) {
+                self.core.read_harnesses();
+                self.run_queue(cx);
+            }
+        }
+        if let (Some(Focus::Kind), Some(s)) = (on.sheet, &self.core.sheet) {
+            self.ui.kinds.scroll_to_item(s.kind);
         }
         if on.search && !was.is_some_and(|w| w.search) {
             self.ui.found = ScrollHandle::new();
@@ -380,13 +460,21 @@ impl Workspace {
         }
         cx.defer_in(window, move |ws, window, cx| {
             let id = if on.modal {
-                None
+                match on.sheet {
+                    Some(Focus::Directory) => Some(SHEET_DIR),
+                    Some(Focus::Prompt) => Some(SHEET_PROMPT),
+                    _ => None,
+                }
             } else if on.search {
                 Some(SEARCH)
             } else if on.rename.is_some() {
                 Some(RENAME)
             } else if on.shown == Shown::Page(Page::New) {
                 Some(START)
+            } else if on.draft.is_some() && ws.core.center == CenterTab::Diff {
+                Some(DRAFT)
+            } else if to_find {
+                Some(FIND)
             } else {
                 None
             };
@@ -422,7 +510,7 @@ impl Workspace {
             self.rehint(id, hint, window, cx);
             return f;
         }
-        let sends = id != START;
+        let sends = id != START && id != DRAFT;
         let f = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(hint.to_string())
@@ -511,7 +599,16 @@ impl Workspace {
         match ev {
             InputEvent::Change => self.field_changed(id, window, cx),
             InputEvent::PressEnter { secondary, shift } => self.field_entered(id, *secondary, *shift, cx),
-            InputEvent::Focus | InputEvent::Blur => {}
+            InputEvent::Focus => {
+                if let Some(s) = &mut self.core.sheet {
+                    match id {
+                        SHEET_DIR => s.focus = Focus::Directory,
+                        SHEET_PROMPT => s.focus = Focus::Prompt,
+                        _ => {}
+                    }
+                }
+            }
+            InputEvent::Blur => {}
         }
         self.changed(cx);
     }
@@ -524,6 +621,17 @@ impl Workspace {
             BEGIN_REPO => self.core.form.repository = value,
             BEGIN_DIR => self.core.form.set_dir(&value),
             TEAM_DIR => self.set_folder(false, &value),
+            FIND => self.needle_typed(value, cx),
+            DRAFT => self.core.diff.write(&value),
+            SHEET_DIR => {
+                let effects = self.core.sheet.as_mut().map(|s| s.directory_typed(&value)).unwrap_or_default();
+                self.run_effects(effects, cx);
+            }
+            SHEET_PROMPT => {
+                if let Some(s) = &mut self.core.sheet {
+                    s.prompt = value;
+                }
+            }
             SEARCH => {
                 if let Some(s) = &mut self.core.search {
                     s.set_query(&value);
@@ -537,7 +645,10 @@ impl Workspace {
     fn field_entered(&mut self, id: &str, is_secondary: bool, is_shift: bool, cx: &mut Context<Self>) {
         let value = self.value(id, cx);
         match id {
-            START if !is_secondary => {}
+            START | DRAFT if !is_secondary => {}
+            DRAFT => self.core.diff.commit_draft(),
+            FIND => self.core.step_find(!is_shift),
+            SHEET_DIR | SHEET_PROMPT => self.sheet_key("enter", false, cx),
             START | BEGIN_NAME | BEGIN_REPO | BEGIN_DIR => self.core.begin(),
             SEARCH => self.choose_found(cx),
             RENAME => self.finish_rename(&value),
@@ -597,6 +708,10 @@ impl Workspace {
     }
 
     pub(crate) fn step_search(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.core.sheet.is_some() {
+            self.sheet_key(if by < 0 { "up" } else { "down" }, false, cx);
+            return;
+        }
         if let Some(s) = &mut self.core.search {
             s.step(by);
             self.ui.found.scroll_to_item(s.index);
@@ -605,9 +720,17 @@ impl Workspace {
     }
 
     /// Escape in a field that belongs to something that can be closed.
-    pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
-        self.core.search = None;
-        self.ui.renaming = None;
+    pub(crate) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.core.sheet.is_some() {
+            self.sheet_key("escape", false, cx);
+        } else if self.core.search.is_some() || self.ui.renaming.is_some() {
+            self.core.search = None;
+            self.ui.renaming = None;
+        } else if self.core.center == CenterTab::Diff && self.core.diff.draft.is_some() {
+            self.core.diff.draft = None;
+        } else {
+            self.stop_finding(window, cx);
+        }
         self.changed(cx);
     }
 
@@ -685,7 +808,7 @@ impl Workspace {
     }
 
     /// Ask the desktop for a folder.
-    pub(crate) fn pick_folder(&self, cx: &Context<Self>, then: impl FnOnce(&mut Self, String) + 'static) {
+    pub(crate) fn pick_folder(&self, cx: &Context<Self>, then: impl FnOnce(&mut Self, String, &mut Context<Self>) + 'static) {
         let asked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -698,7 +821,7 @@ impl Workspace {
                 match answer {
                     Ok(Ok(Some(paths))) => {
                         if let Some(p) = paths.first() {
-                            then(ws, p.to_string_lossy().into_owned());
+                            then(ws, p.to_string_lossy().into_owned(), cx);
                         }
                     }
                     Ok(Err(why)) => ws.core.store.tell(&format!("The desktop has no folder dialog: {why}"), true, Instant::now()),

@@ -2,6 +2,7 @@
 //! Markdown. The Mac app's `UI/Theme.swift` and `Board/BoardParts.swift`.
 
 use std::cell::Cell;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
@@ -17,7 +18,24 @@ use smooth_flow_client::story::is_web_link;
 use smoothflow_desktop::pages::without_pictures;
 use smoothflow_desktop::theme::{self, Ink};
 
-gpui_kit::assets::icon_assets!(MoreIcons, [House, GitBranch, GitPullRequest, Pencil, Link, Image, Sheet, X, Check, SquarePen]);
+gpui_kit::assets::icon_assets!(
+    MoreIcons,
+    [
+        House,
+        GitBranch,
+        GitPullRequest,
+        Pencil,
+        Link,
+        Image,
+        Sheet,
+        X,
+        Check,
+        SquarePen,
+        ChevronUp,
+        ChevronDown,
+        Settings
+    ]
+);
 
 /// The kit's icons and the few more this window shows.
 pub struct Icons;
@@ -50,8 +68,31 @@ pub fn c(i: Ink) -> Hsla {
     Hsla { a: i.alpha, ..solid(i.rgb) }
 }
 
-pub const fn mono_family() -> &'static str {
-    if cfg!(target_os = "macos") {
+static MONO: OnceLock<&'static str> = OnceLock::new();
+
+/// The Mac app's own font for code, which this one brings along too: the
+/// agents' programs draw with its symbols.
+pub fn load_fonts(cx: &App) {
+    macro_rules! face {
+        ($name:literal) => {
+            std::borrow::Cow::Borrowed(&include_bytes!(concat!("../../smoothflow/Resources/Fonts/JetBrainsMonoNerdFont-", $name, ".ttf"))[..])
+        };
+    }
+    const FAMILY: &str = "JetBrainsMono Nerd Font";
+    let faces = vec![face!("Regular"), face!("Bold"), face!("Italic"), face!("BoldItalic")];
+    match cx.text_system().add_fonts(faces) {
+        Ok(()) if cx.text_system().all_font_names().iter().any(|n| n == FAMILY) => {
+            let _ = MONO.set(FAMILY);
+        }
+        Ok(()) => eprintln!("smoothflow: {FAMILY} isn't there; using the system's font"),
+        Err(why) => eprintln!("smoothflow: could not load {FAMILY}: {why}"),
+    }
+}
+
+pub fn mono_family() -> &'static str {
+    if let Some(family) = MONO.get() {
+        family
+    } else if cfg!(target_os = "macos") {
         "Menlo"
     } else if cfg!(windows) {
         "Consolas"

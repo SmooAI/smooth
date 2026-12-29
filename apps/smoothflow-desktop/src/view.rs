@@ -4,6 +4,8 @@
 //! decides anything; it reads `Workspace` and calls back into it.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Copy, Paste, SelectAll};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 use smooth_flow_client::board::harness_title;
 use smooth_flow_client::board_tab::agent_of;
@@ -16,10 +18,11 @@ use smoothflow_desktop::app_core::{unix_now, PaneFrame};
 use smoothflow_desktop::layout::{CellMetrics, PANE_HEADER, PANE_PADDING};
 use smoothflow_desktop::pages;
 
+use crate::menus::Run;
 use crate::panel::PANEL_WIDTH;
-use crate::sidebar::{eid, with_chord, SIDEBAR_WIDTH};
+use crate::sidebar::{eid, menu_item, with_chord, SIDEBAR_WIDTH};
 use crate::ui::{self, *};
-use crate::workspace::{Leave, SearchDown, SearchUp, What, Workspace};
+use crate::workspace::{FieldBack, FieldNext, Leave, SearchDown, SearchUp, What, Workspace};
 
 const TAB_BAR_HEIGHT: f32 = 34.0;
 const APPROVAL_HEIGHT: f32 = 76.0;
@@ -49,6 +52,30 @@ fn placed(r: Rect) -> Div {
         .w(px(r.w as f32))
         .h(px(r.h as f32))
         .overflow_hidden()
+}
+
+/// Whether the window is the one that is used. Driven for tests, it stays in
+/// the back and counts as used.
+fn is_active(window: &Window) -> bool {
+    window.is_window_active() || cfg!(feature = "drive")
+}
+
+/// What a right click on a terminal offers.
+fn pane_menu(menu: PopupMenu, ws: &WeakEntity<Workspace>, has_selection: bool) -> PopupMenu {
+    let run = |label: &str, a: Action| menu_item(ws, label.to_string(), move |ws, _, cx| ws.act(a, cx));
+    let copy = menu_item(ws, "Copy", |ws, _, cx| {
+        ws.copy_selected(cx);
+    });
+    menu.item(copy.disabled(!has_selection))
+        .item(menu_item(ws, "Paste", |ws, _, cx| ws.paste_clipboard(cx)))
+        .item(menu_item(ws, "Select All", |ws, _, _| ws.select_all()))
+        .item(PopupMenuItem::separator())
+        .item(run("Find…", Action::Find))
+        .item(PopupMenuItem::separator())
+        .item(run("Split Right", Action::SplitRight))
+        .item(run("Split Down", Action::SplitDown))
+        .item(PopupMenuItem::separator())
+        .item(run("Close Pane", Action::ClosePane))
 }
 
 impl Workspace {
@@ -264,7 +291,7 @@ impl Workspace {
     }
 
     /// One pane: its header, then its session's terminal or a note.
-    fn pane(&self, f: &PaneFrame, is_focused: bool, is_window_focused: bool, m: CellMetrics, cx: &mut Context<Self>) -> Div {
+    fn pane(&mut self, f: &PaneFrame, is_focused: bool, m: CellMetrics, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = t();
         let pane = f.pane;
         let body = Rect {
@@ -302,7 +329,41 @@ impl Workspace {
             let note = text(CALLOUT, p.muted, note).max_w(px(360.0)).text_center();
             return el.child(div().flex_1().flex().items_center().justify_center().p(px(16.0)).child(note));
         };
-        el.child(self.screen(term, is_focused && is_window_focused, m))
+        let has_selection = term.selected().is_some_and(|s| !s.is_empty());
+        let has_keyboard = is_focused && self.focus.is_focused(window) && is_active(window);
+        let screen = self.screen(pane, term, has_keyboard, window, m);
+        let is_programs = self.tracks_mouse(pane) && !window.modifiers().shift;
+        let is_link = self.typing.link.as_ref().is_some_and(|(p, _)| *p == pane) && window.modifiers().secondary();
+        let mut screen = screen.id(("screen", pane));
+        for b in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+            screen = screen.on_mouse_down(b, cx.listener(move |ws, ev: &MouseDownEvent, window, cx| ws.mouse_down(pane, ev, window, cx)));
+        }
+        let screen = screen
+            .cursor(if is_link {
+                CursorStyle::PointingHand
+            } else if is_programs {
+                CursorStyle::Arrow
+            } else {
+                CursorStyle::IBeam
+            })
+            .on_mouse_move(cx.listener(move |ws, ev: &MouseMoveEvent, _, cx| ws.mouse_over(pane, ev, cx)))
+            .on_hover(cx.listener(|ws, is: &bool, _, cx| {
+                if !is {
+                    ws.mouse_left(cx);
+                }
+            }))
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(c(t().border_focused)))
+            .on_drop(cx.listener(move |ws, files: &ExternalPaths, window, cx| ws.drop_files(pane, files, window, cx)));
+        // A program that uses the mouse has menus of its own.
+        let el = if is_programs {
+            el.child(screen)
+        } else {
+            let ws = cx.weak_entity();
+            el.child(screen.context_menu(move |menu, _, _| pane_menu(menu, &ws, has_selection)))
+        };
+        let is_found = self.finding().is_some() && self.finding() == self.surfaces.session_of(pane);
+        let bar = if is_found { self.find_bar(f.rect.w as f32, window, cx) } else { None };
+        el.children(bar.map(|b| b.absolute().top(px(PANE_HEADER + 8.0)).right(px(12.0))))
     }
 
     /// The cell of a pane whose terminal is at `body` that is under `at`.
@@ -317,7 +378,7 @@ impl Workspace {
     }
 
     /// A terminal's text, its cursor, and how far back it is scrolled.
-    fn screen(&self, term: &smoothflow_desktop::terminal::TerminalModel, has_keyboard: bool, m: CellMetrics) -> Div {
+    fn screen(&self, pane: PaneId, term: &smoothflow_desktop::terminal::TerminalModel, has_keyboard: bool, window: &Window, m: CellMetrics) -> Div {
         let p = t();
         let screen = term.screen(has_keyboard);
         let family = mono_family();
@@ -376,7 +437,7 @@ impl Workspace {
         // Scrolled back: a quiet note of how far, top right, until typing
         // or Shift+End brings the screen back.
         let below = term.scrollbar().below();
-        if below > 0 {
+        if below > 0 && self.finding() != self.surfaces.session_of(pane) {
             let s = if below == 1 { "" } else { "s" };
             let note = pill(MICRO, p.muted, format!("↑ {below} line{s} back · Shift+End"));
             el = el.child(note.absolute().top(px(6.0)).right(px(10.0)));
@@ -394,6 +455,47 @@ impl Workspace {
                     .border_1()
                     .border_color(solid(p.terminal.cursor)),
             );
+        }
+        if has_keyboard && !self.typing.composing.is_empty() {
+            let (row, col) = term.cursor();
+            #[allow(clippy::cast_precision_loss, reason = "small grid indices")]
+            let (x, y) = (PANE_PADDING + col as f32 * m.width, PANE_PADDING + row as f32 * m.height);
+            el = el.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .h(px(m.height))
+                    .whitespace_nowrap()
+                    .font_family(family)
+                    .text_size(px(self.saved.font_size))
+                    .line_height(px(m.height))
+                    .bg(solid(p.terminal.background))
+                    .text_color(solid(p.terminal.foreground))
+                    .underline()
+                    .child(self.typing.composing.clone()),
+            );
+        }
+        if let Some((_, link)) = self.typing.link.as_ref().filter(|(on, _)| *on == pane) {
+            let is_ready = window.modifiers().secondary();
+            if is_ready {
+                #[allow(clippy::cast_precision_loss, reason = "small grid indices")]
+                let lines = link.cells.iter().map(|s| {
+                    div()
+                        .absolute()
+                        .left(px(PANE_PADDING + s.start as f32 * m.width))
+                        .top(px(PANE_PADDING + (s.row + 1) as f32 * m.height - 1.0))
+                        .w(px((s.end - s.start) as f32 * m.width))
+                        .h(px(1.0))
+                        .bg(solid(p.terminal.foreground))
+                });
+                el = el.children(lines);
+            }
+            let key = if cfg!(target_os = "macos") { "⌘-click opens" } else { "Ctrl+click opens" };
+            let said = format!("{key} {}", link.text);
+            let note = line(MICRO, p.muted, said).max_w(relative(0.8)).px(px(8.0)).py(px(3.0)).rounded(px(6.0));
+            let note = note.border_1().border_color(c(p.border_strong)).bg(c(p.panel_ground));
+            el = el.child(note.absolute().left(px(6.0)).bottom(px(6.0)));
         }
         el
     }
@@ -475,7 +577,7 @@ impl Workspace {
         .iter()
         .map(|(is, h)| if *is { *h } else { 0.0 })
         .sum::<f32>();
-        self.pane_origin.1 = top;
+        self.pane_origin.1 = self.menu_height + top;
         let mut area = div().relative().flex_1().overflow_hidden();
         if self.center == CenterTab::Diff {
             // The terminals stay attached at their size while the Diff is up.
@@ -489,10 +591,10 @@ impl Workspace {
             };
             // Lays the panes out and attaches/resizes their sessions to match.
             let frames = self.layout(bounds, m);
+            self.frames.clone_from(&frames);
             let focused = self.surfaces.focused_pane();
-            let has_keyboard = self.focus.is_focused(window) && window.is_window_active();
             for f in &frames {
-                area = area.child(self.pane(f, f.pane == focused, has_keyboard, m, cx));
+                area = area.child(self.pane(f, f.pane == focused, m, window, cx));
             }
             if frames.len() > 1 {
                 let all = self.surfaces.tab().root.dividers(bounds);
@@ -523,9 +625,9 @@ impl Render for Workspace {
         let left = if self.saved.sidebar_visible { SIDEBAR_WIDTH } else { 0.0 };
         let has_panel = self.page.is_none() && self.saved.panel_visible && self.subject().is_some();
         let right = if has_panel { PANEL_WIDTH } else { 0.0 };
-        self.pane_origin = (left, 0.0);
+        self.pane_origin = (left, self.menu_height);
         let width = (f32::from(viewport.width) - left - right).max(0.0);
-        let center = self.center((width, f32::from(viewport.height)), window, m, cx);
+        let center = self.center((width, f32::from(viewport.height) - self.menu_height), window, m, cx);
         let side = |w: f32| StyleRefinement::default().w(px(w)).h_full().flex_none();
         let sidebar = self.part(What::Sidebar).filter(|_| left > 0.0).map(|v| v.cached(side(left)));
         let panel = self.part(What::Panel).filter(|_| has_panel).map(|v| v.cached(side(right)));
@@ -534,9 +636,31 @@ impl Render for Workspace {
         // from field to field.
         let is_modal = self.sheet.is_some() || self.dialog.is_some();
         let takes_keys = self.focus.is_focused(window) && (is_modal || self.page.is_none());
+        let menus = self.menus.clone().map(|m| {
+            div()
+                .flex_none()
+                .h(px(self.menu_height))
+                .w_full()
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .bg(c(p.sidebar_ground))
+                .border_b_1()
+                .border_color(c(p.border))
+                .child(m)
+        });
+        let main = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .children(sidebar)
+            .child(center.children(self.notice_bar(cx)))
+            .children(panel);
         div()
             .relative()
             .flex()
+            .flex_col()
             .size_full()
             .bg(c(p.ground))
             .text_color(c(p.ink))
@@ -546,7 +670,7 @@ impl Render for Workspace {
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|ws, _: &SearchUp, _, cx| ws.step_search(-1, cx)))
             .on_action(cx.listener(|ws, _: &SearchDown, _, cx| ws.step_search(1, cx)))
-            .on_action(cx.listener(|ws, _: &Leave, _, cx| ws.leave(cx)))
+            .on_action(cx.listener(|ws, _: &Leave, window, cx| ws.leave(window, cx)))
             .on_mouse_move(cx.listener(Self::drag))
             .on_mouse_up(
                 MouseButton::Left,
@@ -556,12 +680,34 @@ impl Render for Workspace {
                     }
                 }),
             )
-            .children(sidebar)
-            .child(center.children(self.notice_bar(cx)))
-            .children(panel)
+            .on_action(cx.listener(|ws, _: &FieldNext, _, cx| ws.sheet_key("tab", false, cx)))
+            .on_action(cx.listener(|ws, _: &FieldBack, _, cx| ws.sheet_key("tab", true, cx)))
+            .on_action(cx.listener(|ws, run: &Run, _, cx| ws.run(run.0, cx)))
+            .on_action(cx.listener(|ws, _: &Copy, _, cx| {
+                if ws.typing_to().is_some() {
+                    ws.copy_selected(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|ws, _: &Paste, _, cx| ws.paste_clipboard(cx)))
+            .on_action(cx.listener(|ws, _: &SelectAll, _, cx| {
+                ws.select_all();
+                cx.notify();
+            }))
+            .on_modifiers_changed(cx.listener(|ws, _: &ModifiersChangedEvent, _, cx| {
+                // Links can be opened and programs give the mouse back while
+                // one is held.
+                if ws.page.is_none() {
+                    cx.notify();
+                }
+            }))
+            .children(menus)
+            .child(main)
+            .child(self.listener(cx))
             .children(self.search_view(window, cx))
             .children(self.rename_view(window, cx))
-            .children(self.sheet_view(cx))
+            .children(self.sheet_view(window, cx))
             .children(self.dialog_view(cx))
     }
 }

@@ -69,7 +69,7 @@ impl Workspace {
         let p = t();
         let Some(page) = self.page.clone() else { return div().into_any_element() };
         let base = column(0.0).size_full().bg(c(p.ground));
-        if self.store.board.is_none() {
+        if self.store.board.is_none() && page != Page::Settings {
             let why = self.store.problem.clone().unwrap_or_else(|| "Reading your projects…".into());
             return base
                 .items_center()
@@ -82,11 +82,13 @@ impl Workspace {
             Page::Home => (self.home_page(window, cx), None),
             Page::New => (self.start_page(window, cx), Some(self.start_bar(cx))),
             Page::Folder(root) => (self.folder_page(root, cx), None),
+            Page::Settings => (self.settings_page(cx), None),
         };
         let id = match &page {
             Page::Home => eid("page", "home"),
             Page::New => eid("page", "new"),
             Page::Folder(root) => eid("page", root),
+            Page::Settings => eid("page", "settings"),
         };
         let body = body.w_full().max_w(px(PAGE_MAX)).px(px(32.0)).py(px(28.0));
         base.child(

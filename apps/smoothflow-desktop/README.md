@@ -34,7 +34,7 @@ replays.
       page** has its documents and what happened there.
     - Agents are labelled in words, such as "Claude Code, Opus 5.6".
       Only web links from the board are ever opened.
-- **Light and dark** follow the system.
+- **Light and dark** follow the system, or what Settings says.
 - **Tabs and splits** (spec §5): a tab strip (shown with two or more tabs) and
   a pane tree per tab. Split right/down/left/up, directional focus, zoom,
   equalize, New Tab, New Shell Here, previous/next tab, and Close Pane /
@@ -81,17 +81,41 @@ replays.
   `tmux attach` client on the alternate screen, so there the wheel is arrow
   keys, as on the Mac. Faint text draws at
   half alpha and strikethrough as a line.
+- **Selecting and copying**: drag, double-click for a word, triple-click for a
+  line, Shift+click to extend. Ctrl+Shift+C copies and Ctrl+Shift+V pastes
+  (Command on a Mac); a right click has both, and Select All. While a program
+  tracks the mouse, hold Shift to select. Several lines are pasted as one paste
+  when the program asks for that (bracketed paste).
+- **Files and pictures** dropped on a terminal, and pictures pasted into it, go
+  in as a path, which is how coding agents take them. A picture is saved in the
+  system's temporary folder first, as PNG unless agents read its own format.
+  This works only when the daemon runs on this computer; otherwise the app says
+  so. A daemon in WSL gets `/mnt/c/…` paths.
+- **Links**: Ctrl+click (Command on a Mac) opens a web or mail address or a
+  file. What a terminal shows is not trusted: other kinds of address are
+  refused, and a program is shown in its folder, not started.
+- **Find** (Ctrl+Shift+F) looks through the screen and the history the pane
+  has, newest first. A session under tmux keeps its history in tmux, so there it
+  covers what is on the screen.
+- **Input methods** work in every field and in the terminals, where the text
+  being composed is shown at the cursor.
+- **Menus**: a menu bar in the window on Linux and Windows, the system's own on
+  a Mac. Every menu entry is an action of the keymap.
+- **Settings** (Ctrl+, or the gear): light or dark, the terminals' text size,
+  asking before a pane closes, the daemon's address, the harnesses' order and
+  which are offered (shared with every client), and the list of shortcuts.
 - **Approvals** (spec §7): when the focused session's attention is an
   approvable `permission` or `question` (it has a `request_id`), a bar shows
   the command or question with Allow and Deny (`flow.approve`).
 - **Keymap** (spec §9): the Linux/Windows table (Ctrl+Shift primary, Ctrl+Alt
   for fleet actions, Alt+1–9 to focus a session), overridable by name in
   `~/.smooth/smoothflow/keybindings.toml` (the same file and names as the Mac).
-  Problems and conflicts are printed at startup.
+  Settings lists all of them, with problems and conflicts. The file is read at
+  startup.
 
 The rules (pane trees, tabs and close scope, titles, picker rows,
 approvability, keymap) come from `crates/smooth-flow-client`. This app's own
-pure logic (layout math, the sheet, the text field, frames and HTTP) is
+pure logic (layout math, the sheet, pasting, links, find, frames and HTTP) is
 unit-tested. Everything the window does (engine events, New Session,
 attach/resize, keystrokes, close/kill) lives in the toolkit-free
 `app_core::Core` in the crate's library. The GPUI `Workspace` wraps it and
@@ -100,9 +124,10 @@ the views only draw.
 What the app keeps between runs (panel, sidebar, whose terminal is whose, the
 "Don't ask again" choice) is in `~/.smooth/smoothflow/desktop.json`.
 
-Not yet: Settings, menus, selection and copy, scrollback search, dropped files
-and pasted pictures, input methods in the New Session sheet, a bundled Nerd
-Font, the Pearls page, and the steer bar, inbox, PR and activity tabs of the
+The terminal font is the Mac app's JetBrainsMono Nerd Font, built in from
+`apps/smoothflow/Resources/Fonts` (OFL).
+
+Not yet: the Pearls page, and the steer bar, inbox, PR and activity tabs of the
 older Mac design.
 
 ## Build
@@ -161,9 +186,9 @@ bash. CI caches `.ghostty-vt/out` keyed on the lock and the script.
 With `--features drive` (development only, never in a release) the app reads
 lines from the file `$SMOOTHFLOW_DRIVE` and plays them in its own window:
 `click x y`, `rclick x y`, `drag x y x2 y2`, `scroll x y n`, `key secondary-k`,
-`type words`, `size w h`, and `shot /path.png`, which draws the window's own
+`type words`, `compose text`, `hold cmd`, `drop x y /file`, `size w h`, and `shot /path.png`, which draws the window's own
 frame into a file. It needs no screen recording permission and never touches
-the mouse, the keyboard or another window. `src/drive.rs` lists all of them.
+the mouse, the keyboard, the clipboard or another window. `src/drive.rs` lists all of them.
 
 `tests/fixtures/fake-th` stands in for `th board` with made-up projects: start a
 daemon of your own with a scratch `$HOME` and `SMOOTH_TH_BIN=<path to it>`.

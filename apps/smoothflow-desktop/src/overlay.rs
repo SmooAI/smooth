@@ -5,17 +5,18 @@ use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use smooth_flow_client::directory::abbreviate;
 
-use smoothflow_desktop::field::Field;
 use smoothflow_desktop::layout::PANE_HEADER;
 use smoothflow_desktop::sheet::{Effect, Focus};
 
 use crate::sidebar::eid;
 use crate::ui::{self, *};
-use crate::workspace::{Rename, Workspace, RENAME, SEARCH};
+use crate::workspace::{Rename, Workspace, RENAME, SEARCH, SHEET, SHEET_DIR, SHEET_PROMPT};
 
 const SEARCH_WIDTH: f32 = 560.0;
 const SEARCH_HEIGHT: f32 = 380.0;
 const ROW: f32 = 34.0;
+/// The sheet's kinds before they scroll.
+const KINDS_HEIGHT: f32 = 236.0;
 
 /// Darkens the window. Clicks don't reach what is below.
 fn scrim() -> Div {
@@ -72,7 +73,11 @@ impl Workspace {
                 ws.notice = None;
             }));
         // Below the tabs and the names of the terminals.
-        let top = if self.page.is_some() { 12.0 } else { self.pane_origin.1 + PANE_HEADER + 10.0 };
+        let top = if self.page.is_some() {
+            self.menu_height + 12.0
+        } else {
+            self.pane_origin.1 + PANE_HEADER + 10.0
+        };
         let ground = c(p.surface_elevated);
         let bar = row(10.0)
             .items_start()
@@ -158,7 +163,7 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         Some(
             scrim()
-                .on_mouse_down(MouseButton::Left, cx.listener(|ws, _: &MouseDownEvent, _, cx| ws.leave(cx)))
+                .on_mouse_down(MouseButton::Left, cx.listener(|ws, _: &MouseDownEvent, window, cx| ws.leave(window, cx)))
                 .child(window_card),
         )
     }
@@ -182,7 +187,7 @@ impl Workspace {
             let name = ws.value(RENAME, cx);
             ws.finish_rename(&name);
         }));
-        let cancel = medium(button("no-rename", "Cancel", Kind::Other, cx)).on_click(Self::on(cx, |ws, _, cx| ws.leave(cx)));
+        let cancel = medium(button("no-rename", "Cancel", Kind::Other, cx)).on_click(Self::on(cx, |ws, window, cx| ws.leave(window, cx)));
         let card = dialog(420.0)
             .key_context("Rename")
             .child(text(SECTION, p.ink, title))
@@ -192,10 +197,28 @@ impl Workspace {
         Some(scrim().items_center().child(card))
     }
 
-    pub(crate) fn sheet_view(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(crate) fn sheet_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let Some(s) = self.sheet.as_ref() else {
+            self.drop_fields(SHEET);
+            return None;
+        };
+        let inferred = s
+            .inferred
+            .as_ref()
+            .map(|i| abbreviate(&i.worktree, &self.home))
+            .filter(|w| !w.is_empty())
+            .unwrap_or_else(|| "Search your repos, or type ~/… or /…".into());
+        let picked = s.directory.clone();
+        let dir = self.line(SHEET_DIR, &inferred, "", window, cx);
+        self.set(SHEET_DIR, &picked, window, cx);
+        let prompt = self.line(SHEET_PROMPT, "Prompt (optional)", "", window, cx);
         let s = self.sheet.as_ref()?;
         let p = t();
         let mut kinds = column(2.0)
+            .id("sheet-kinds")
+            .max_h(px(KINDS_HEIGHT))
+            .overflow_y_scroll()
+            .track_scroll(&self.ui.kinds)
             .p(px(4.0))
             .rounded(px(8.0))
             .border_1()
@@ -207,8 +230,9 @@ impl Workspace {
                 (_, true) => p.amber,
                 _ => p.ink,
             };
-            let el = text(BODY, color, r.label.clone())
+            let el = line(BODY, color, r.label.clone())
                 .id(("kind", i))
+                .flex_none()
                 .px(px(8.0))
                 .py(px(3.0))
                 .rounded(px(6.0))
@@ -230,21 +254,14 @@ impl Workspace {
                 detail = detail.child(text(CAPTION, p.muted, format!("fix: {fix}")).font_family(mono_family()));
             }
         }
-        let inferred = s
-            .inferred
-            .as_ref()
-            .map(|i| abbreviate(&i.worktree, &self.home))
-            .filter(|w| !w.is_empty())
-            .unwrap_or_else(|| "search repos, or type ~/… or /…".into());
-        let to = |f: Focus| {
-            Self::on(cx, move |ws, _, _| {
-                if let Some(s) = &mut ws.sheet {
-                    s.focus = f;
-                }
-            })
-        };
-        let dir = typed_field("sheet-dir", &s.directory, s.focus == Focus::Directory, inferred).on_click(to(Focus::Directory));
-        let prompt = typed_field("sheet-prompt", &s.prompt, s.focus == Focus::Prompt, "Prompt (optional)".into()).on_click(to(Focus::Prompt));
+        let browse = medium(button("sheet-browse", "Browse…", Kind::Other, cx)).on_click(Self::on(cx, |ws, _, cx| {
+            ws.pick_folder(cx, |ws, dir, cx| {
+                let effects = ws.sheet.as_mut().map(|s| vec![s.pick(&dir)]).unwrap_or_default();
+                ws.run_effects(effects, cx);
+            });
+        }));
+        let dir = row(8.0).child(line_field(&dir, true, window, cx).flex_1()).child(browse.flex_none());
+        let prompt = line_field(&prompt, false, window, cx);
         let mut matches = column(0.0);
         if s.focus == Focus::Directory {
             for (i, r) in s.matches.iter().take(8).enumerate() {
@@ -296,6 +313,7 @@ impl Workspace {
             .child(cancel)
             .child(start);
         let card = dialog(560.0)
+            .key_context("NewSession")
             .child(text(SECTION, p.ink, "New session"))
             .child(column(4.0).child(text(LABEL, p.muted, "Kind")).child(kinds).child(detail))
             .child(column(4.0).child(text(LABEL, p.muted, "Directory")).child(dir).child(matches))
@@ -327,31 +345,5 @@ impl Workspace {
         let message = column(4.0).children(d.message.lines().map(|l| text(CALLOUT, p.muted, l.to_string())));
         let card = dialog(460.0).child(text(SECTION, p.ink, d.title.clone())).child(message).child(buttons);
         Some(scrim().items_center().child(card))
-    }
-}
-
-/// A field the sheet types into itself, with its caret.
-fn typed_field(id: &'static str, f: &Field, is_focused: bool, hint: String) -> Stateful<Div> {
-    let p = t();
-    let (before, after) = f.split();
-    let el = div()
-        .id(id)
-        .flex()
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(c(if is_focused { p.border_focused } else { p.border_strong }))
-        .bg(c(p.field_ground))
-        .typed(BODY, p.ink)
-        .font_family(mono_family());
-    let hint = f.text().is_empty().then(|| div().text_color(c(p.faint)).child(hint));
-    if is_focused {
-        el.child(before.to_string())
-            .child(div().w(px(1.5)).h(px(16.0)).bg(c(p.coral)))
-            .child(after.to_string())
-            .children(hint)
-    } else {
-        el.child(f.text().to_string()).children(hint)
     }
 }

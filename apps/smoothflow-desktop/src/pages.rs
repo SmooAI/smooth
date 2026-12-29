@@ -23,6 +23,7 @@ pub enum Page {
     Home,
     New,
     Folder(String),
+    Settings,
 }
 
 // ── the panel's tabs ────────────────────────────────────────────────────

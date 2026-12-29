@@ -10,7 +10,6 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 use smooth_flow_client::diff::{self as rules, Base, LineKind};
 
-use crate::field::{Edit, Field};
 use crate::frames;
 use crate::net::Outbox;
 
@@ -636,46 +635,11 @@ enum Pending {
     Review,
 }
 
-/// A comment being written: multi-line, Enter for a newline, Ctrl/⌘+Enter
-/// to add it. It grows to `DRAFT_LINES` lines, then scrolls with the caret.
+/// A comment being written. The window has the field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Draft {
-    pub field: Field,
+    pub text: String,
     pub target: Comment,
-    /// The first line shown.
-    top: usize,
-}
-
-/// The most lines a comment draft shows at once.
-pub const DRAFT_LINES: usize = 6;
-
-impl Draft {
-    fn new(target: Comment) -> Self {
-        Self {
-            field: Field::multiline(),
-            target,
-            top: 0,
-        }
-    }
-
-    /// The lines on screen: at most `DRAFT_LINES`, always holding the caret's.
-    #[must_use]
-    pub fn window(&self) -> std::ops::Range<usize> {
-        let lines = self.field.lines().count();
-        self.top..(self.top + DRAFT_LINES).min(lines)
-    }
-
-    /// Scroll just enough to keep the caret's line on screen.
-    fn follow(&mut self) {
-        let (line, _) = self.field.caret_line_col();
-        let lines = self.field.lines().count();
-        if line < self.top {
-            self.top = line;
-        } else if line >= self.top + DRAFT_LINES {
-            self.top = line + 1 - DRAFT_LINES;
-        }
-        self.top = self.top.min(lines.saturating_sub(DRAFT_LINES));
-    }
 }
 
 /// Columns ←/→ scroll the diff body by.
@@ -1353,13 +1317,20 @@ impl Viewer {
                 target.side = "old";
             }
         }
-        self.draft = Some(Draft::new(target));
+        self.draft = Some(Draft { text: String::new(), target });
+    }
+
+    /// The comment being written says this now.
+    pub fn write(&mut self, text: &str) {
+        if let Some(d) = &mut self.draft {
+            d.text = text.to_string();
+        }
     }
 
     /// Add the draft as a pending comment (a blank one is dropped).
     pub fn commit_draft(&mut self) {
         let Some(mut d) = self.draft.take() else { return };
-        let text = d.field.text().trim().to_string();
+        let text = d.text.trim().to_string();
         if text.is_empty() {
             return;
         }
@@ -1411,18 +1382,12 @@ impl Viewer {
     /// viewer's bare keys (`smooth_flow_client::diff::KEYS`), arrows, Enter
     /// (show/hide the file) and Esc (drop the selection).
     pub fn key(&mut self, key: &str, key_char: Option<&str>, shift: bool, command: bool) -> KeyOutcome {
-        if let Some(d) = &mut self.draft {
+        if self.draft.is_some() {
+            // Its field has the keyboard; what comes here is left over.
             match key {
                 "enter" if command => self.commit_draft(),
-                "enter" => {
-                    d.field.insert("\n");
-                    d.follow();
-                }
                 "escape" => self.draft = None,
-                _ => {
-                    let _: Edit = d.field.key(key, key_char, command);
-                    d.follow();
-                }
+                _ => {}
             }
             return KeyOutcome::Handled;
         }
@@ -1807,13 +1772,9 @@ mod tests {
         v.click(4, true, true);
         let d = v.draft.as_ref().expect("gutter click starts a comment");
         assert_eq!((d.target.range, d.target.side, d.target.place()), (Some((2, 2)), "new", "src/a.rs:2".into()));
-        for k in ["w", "h", "y"] {
-            v.key(k, Some(k), false, false);
-        }
+        v.write("why\n");
         v.key("enter", None, false, false);
         assert!(v.draft.is_some(), "Enter is a newline, not the end of the comment");
-        v.key("backspace", None, false, false);
-        v.key("space", None, false, false);
         v.key("enter", None, false, true);
         assert!(v.draft.is_none(), "Ctrl/⌘+Enter adds it");
         assert_eq!(v.comments()[0].text, "why");
@@ -1827,7 +1788,7 @@ mod tests {
         // A file-level comment.
         v.move_to(0, false);
         v.comment();
-        v.key("k", Some("k"), false, false);
+        v.write("k");
         v.key("enter", None, false, true);
         assert_eq!(v.comments()[1].range, None);
 
@@ -1852,33 +1813,20 @@ mod tests {
     }
 
     #[test]
-    fn a_comment_is_multi_line_and_its_box_scrolls_with_the_caret() {
+    fn a_comment_may_have_several_lines_and_a_blank_one_is_dropped() {
         let (mut v, mut rx) = shown(Base::Turn);
+        v.write("nobody writes");
+        assert!(v.draft.is_none());
         v.click(4, true, false);
-        for i in 0..8 {
-            let c = i.to_string();
-            v.key(&c, Some(&c), false, false);
-            if i < 7 {
-                v.key("enter", None, true, false);
-            }
-        }
-        let d = v.draft.as_ref().expect("still writing");
-        assert_eq!(d.field.lines().count(), 8, "Enter and Shift+Enter add lines");
-        assert_eq!(d.window(), 2..8, "the box shows the last DRAFT_LINES lines, the caret's included");
-        for _ in 0..7 {
-            v.key("up", None, false, false);
-        }
-        assert_eq!(v.draft.as_ref().map(Draft::window), Some(0..6), "↑ to the top scrolls back");
-        assert_eq!(v.cursor, Some(4), "arrows move the caret, not the diff cursor");
-        v.key("enter", None, false, true);
-        assert_eq!(v.comments()[0].text, "0\n1\n2\n3\n4\n5\n6\n7");
+        v.write("0\n1\n2");
+        v.key("up", None, false, false);
+        assert_eq!(v.cursor, Some(4), "arrows move in the comment, not in the diff");
+        v.commit_draft();
         v.submit_review();
-        assert_eq!(sent(&mut rx)[0]["comments"][0]["text"], "0\n1\n2\n3\n4\n5\n6\n7", "newlines reach the agent");
-        // A blank multi-line draft is dropped, like a blank line.
+        assert_eq!(sent(&mut rx)[0]["comments"][0]["text"], "0\n1\n2", "newlines reach the agent");
         v.click(4, true, false);
-        v.key("enter", None, false, false);
-        v.key("enter", None, false, false);
-        v.key("enter", None, false, true);
+        v.write("\n \n");
+        v.commit_draft();
         assert!(v.draft.is_none() && v.comments().len() == 1);
     }
 

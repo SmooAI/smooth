@@ -166,8 +166,19 @@ struct Daemon {
 }
 
 impl Daemon {
-    /// Boot with `extra` env on top of the isolation set.
+    /// Boot with `extra` env on top of the isolation set. The daemon looks for a
+    /// free port and binds it a moment later, so another one may be faster.
     fn boot(path: DaemonPath, extra: &[(&str, &str)]) -> Self {
+        for _ in 0..4 {
+            let mut d = Self::spawn(path, extra);
+            if d.wait_advertised() {
+                return d;
+            }
+        }
+        panic!("smooth-daemon lost its port to another program four times");
+    }
+
+    fn spawn(path: DaemonPath, extra: &[(&str, &str)]) -> Self {
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let root = tempfile::Builder::new().prefix("sfd-e2e-").tempdir().expect("tempdir");
         let home = root.path().join("home");
@@ -203,16 +214,14 @@ impl Daemon {
             .stderr(Stdio::from(err))
             .spawn()
             .expect("spawn smooth-daemon");
-        let mut d = Self {
+        Self {
             _root: root,
             home,
             ws,
             socket,
             child,
             log_path,
-        };
-        d.wait_advertised();
-        d
+        }
     }
 
     fn smooth_dir(&self) -> PathBuf {
@@ -225,13 +234,16 @@ impl Daemon {
 
     /// Wait for the daemon to listen and advertise itself the way the app
     /// discovers it: `~/.smooth/flow.addr` (a fresh HOME's flow daemon claims
-    /// it) and `~/.smooth/operator-token`.
-    fn wait_advertised(&mut self) {
+    /// it) and `~/.smooth/operator-token`. `false` when its port was taken.
+    fn wait_advertised(&mut self) -> bool {
         let start = Instant::now();
         let flow_addr = self.smooth_dir().join("flow.addr");
         let token = self.smooth_dir().join("operator-token");
         loop {
             if let Some(status) = self.child.try_wait().expect("try_wait") {
+                if self.log().contains("Address already in use") {
+                    return false;
+                }
                 panic!("smooth-daemon exited during boot ({status}):\n{}", self.log());
             }
             let listening = listening_addr(&self.log());
@@ -239,7 +251,7 @@ impl Daemon {
             let have_token = std::fs::read_to_string(&token).is_ok_and(|t| !t.trim().is_empty());
             if let (Some(addr), Some(adv), true) = (&listening, &advertised, have_token) {
                 assert_eq!(adv.trim(), addr, "flow.addr names the daemon's listening address");
-                return;
+                return true;
             }
             assert!(
                 start.elapsed() < BOOT_TIMEOUT,

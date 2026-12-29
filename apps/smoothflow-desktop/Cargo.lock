@@ -6423,6 +6423,7 @@ dependencies = [
  "dirs-next",
  "futures",
  "gpui-kit",
+ "image",
  "serde",
  "serde_json",
  "smooai-smooth-flow-client",

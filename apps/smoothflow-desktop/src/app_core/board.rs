@@ -114,16 +114,7 @@ pub fn unix_of(stamp: &str) -> Option<i64> {
 pub const fn is_built(action: Action) -> bool {
     !matches!(
         action,
-        Action::SteerFocused
-            | Action::SteerAll
-            | Action::RenameTab
-            | Action::Inbox
-            | Action::ViewPr
-            | Action::ViewActivity
-            | Action::Settings
-            | Action::Find
-            | Action::FindNext
-            | Action::FindPrevious
+        Action::SteerFocused | Action::SteerAll | Action::RenameTab | Action::Inbox | Action::ViewPr | Action::ViewActivity
     )
 }
 
@@ -979,7 +970,7 @@ mod tests {
             .into_iter()
             .filter_map(|f| match f {
                 Fetch::Board(a) => Some(a.question.path()),
-                Fetch::Sheet { .. } => None,
+                Fetch::Sheet { .. } | Fetch::Harnesses { .. } => None,
             })
             .collect()
     }
@@ -1188,7 +1179,7 @@ mod tests {
                         Question::Act { body, .. } => Some((a.question.path(), body.clone())),
                         _ => None,
                     },
-                    Fetch::Sheet { .. } => None,
+                    Fetch::Sheet { .. } | Fetch::Harnesses { .. } => None,
                 })
                 .collect()
         };

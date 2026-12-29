@@ -6,6 +6,7 @@
 //! ```text
 //! click 100 200        dclick 100 200      rclick 100 200    move 100 200
 //! drag 10 20 300 20    scroll 100 200 -5   key secondary-k   type some words
+//! hold cmd           drop 100 200 /a/file  compose text   picture /a.tiff (to paste)
 //! size 1000 700       shot /tmp/a.png   say done
 //! ```
 
@@ -90,6 +91,41 @@ fn play(line: &str, window: &mut Window, cx: &mut App) {
                 Ok(()) => println!("shot {rest}"),
                 Err(e) => eprintln!("drive: {rest}: {e:#}"),
             }
+        }
+        "hold" => {
+            let modifiers = Modifiers {
+                platform: words.contains(&"cmd"),
+                control: words.contains(&"ctrl"),
+                shift: words.contains(&"shift"),
+                ..Default::default()
+            };
+            window.dispatch_event(
+                PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                    modifiers,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        }
+        "compose" => {
+            let view = gpui_kit::component::Root::read(window, cx).view().clone();
+            if let Ok(ws) = view.downcast::<crate::workspace::Workspace>() {
+                ws.update(cx, |ws, cx| ws.replace_and_mark_text_in_range(None, rest, None, window, cx));
+            }
+        }
+        "picture" => {
+            if let Ok(bytes) = std::fs::read(rest) {
+                let item = ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Tiff, bytes));
+                crate::typing::clipboard::write(item, cx);
+            }
+        }
+        "drop" => {
+            let file = words.get(2).map(std::path::PathBuf::from).into_iter().collect();
+            let paths = ExternalPaths(file);
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position: at, paths }), cx);
+            window.draw(cx).clear(cx);
+            // As `Submit` does it, without bringing the window to the front.
+            up(at, MouseButton::Left, 1, window, cx);
         }
         "say" => println!("{rest}"),
         other => eprintln!("drive: {other}?"),

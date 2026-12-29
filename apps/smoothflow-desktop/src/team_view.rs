@@ -84,7 +84,7 @@ impl Workspace {
         }
         let choose = medium(button(eid("choose", id), "Choose…", Kind::Other, cx)).flex_none();
         let line = line.child(choose.on_click(Self::on(cx, move |ws, _, cx| {
-            ws.pick_folder(cx, move |ws, dir| {
+            ws.pick_folder(cx, move |ws, dir, _| {
                 // The field follows when it is drawn next.
                 ws.set_folder(is_start, &dir);
                 ws.ui.typed_elsewhere.insert(id.to_string(), dir);

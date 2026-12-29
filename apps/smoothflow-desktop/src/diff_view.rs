@@ -11,8 +11,8 @@ use smooth_flow_client::diff::{Base, LineKind};
 use smoothflow_desktop::diff::{palette, styled, Line, Row, BASES};
 use smoothflow_desktop::theme::Ink;
 
-use crate::ui::{button, c, enabled, mono_family, small, solid, t, text, Kind, CALLOUT};
-use crate::workspace::Workspace;
+use crate::ui::{button, c, column, enabled, mono_family, small, solid, t, text, text_field, Kind, CALLOUT, CAPTION};
+use crate::workspace::{Workspace, DRAFT};
 
 /// Every row of the diff body is this tall (the list is uniform).
 pub const ROW_HEIGHT: f32 = 20.0;
@@ -126,7 +126,7 @@ impl Workspace {
     }
 
     /// The whole Diff tab for the focused session.
-    pub(crate) fn diff_panel(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn diff_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.measure_diff_columns();
         if let Some((row, top)) = self.diff.take_scroll() {
             self.diff_scroll
@@ -183,58 +183,23 @@ impl Workspace {
         }
         middle = middle.child(div().flex().flex_col().flex_1().h_full().overflow_hidden().child(body));
         panel = panel.child(middle);
-        if let Some(d) = &self.diff.draft {
-            let window = d.window();
-            let total = d.field.lines().count();
-            let (caret_line, caret_col) = d.field.caret_line_col();
-            let more = if window.len() < total {
-                format!(" · lines {}–{} of {total}", window.start + 1, window.end)
-            } else {
-                String::new()
-            };
-            let mut editor = div()
-                .flex()
-                .flex_col()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .border_1()
-                .border_color(ink(t().border_focused))
-                .font_family(mono_family())
-                .text_sm();
-            for (i, line) in d.field.lines().enumerate().skip(window.start).take(window.len()) {
-                let mut row = div()
-                    .flex()
-                    .h(px(self.saved.font_size + 6.0))
-                    .items_center()
-                    .whitespace_nowrap()
-                    .overflow_hidden();
-                if i == caret_line {
-                    let at = line.char_indices().nth(caret_col).map_or(line.len(), |(b, _)| b);
-                    let (before, after) = line.split_at(at);
-                    row = row
-                        .child(before.to_string())
-                        .child(div().flex_none().w(px(1.5)).h(px(self.saved.font_size + 2.0)).bg(ink(t().coral)))
-                        .child(after.to_string());
-                } else {
-                    row = row.child(if line.is_empty() { " ".to_string() } else { line.to_string() });
-                }
-                editor = editor.child(row);
-            }
+        let place = self.diff.draft.as_ref().map(|d| d.target.place());
+        if self.ui.draft_at != place {
+            self.drop_fields(DRAFT);
+            self.ui.draft_at.clone_from(&place);
+        }
+        if let Some(place) = place {
+            let field = self.area(DRAFT, "What should change here?", (2, 8), window, cx);
+            let about = format!("Comment on {place} · {SUBMIT_CHORD} adds it · Esc cancels · all comments go to the agent together, as one review");
             panel = panel.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .bg(ink(t().surface))
+                column(6.0)
+                    .key_context("Draft")
+                    .p(px(10.0))
+                    .bg(c(t().surface))
                     .border_t_1()
-                    .border_color(ink(t().border_focused))
-                    .child(div().text_xs().text_color(ink(t().muted)).child(format!(
-                        "Comment on {} — {SUBMIT_CHORD} adds it · Enter for a new line · Esc cancels · comments go to the agent together, as one review{more}",
-                        d.target.place()
-                    )))
-                    .child(editor),
+                    .border_color(c(t().border_strong))
+                    .child(text(CAPTION, t().muted, about))
+                    .child(text_field(&field, None, window, cx)),
             );
         }
         panel

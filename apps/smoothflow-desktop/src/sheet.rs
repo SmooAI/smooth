@@ -1,4 +1,5 @@
-//! The New Session sheet's state and keyboard (spec §6), toolkit-free.
+//! The New Session sheet's state and keyboard (spec §6), toolkit-free. Its two
+//! fields are the window's; what is typed in them comes in as text.
 //!
 //! The view draws it and runs the [`Effect`]s it asks for (HTTP searches,
 //! the `flow.new` frame). Rules — picker rows, path expansion, arrow
@@ -7,7 +8,6 @@
 use smooth_flow_client::directory;
 use smooth_flow_client::harness::{self, Harness, PickerRow};
 
-use crate::field::{Edit, Field};
 use crate::frames::NewSession;
 use crate::http::{Inferred, Repo, RepoList};
 
@@ -37,8 +37,8 @@ pub struct Sheet {
     pub rows: Vec<PickerRow>,
     pub kind: usize,
     pub focus: Focus,
-    pub directory: Field,
-    pub prompt: Field,
+    pub directory: String,
+    pub prompt: String,
     pub matches: Vec<Repo>,
     pub highlighted: usize,
     pub scanning: bool,
@@ -59,15 +59,15 @@ impl Sheet {
     /// repos.
     #[must_use]
     pub fn open(harnesses: &[Harness], home: &str, seed_cwd: Option<&str>) -> (Self, Vec<Effect>) {
-        let rows = harness::picker(harnesses, true);
+        let rows = rows(harnesses);
         let default = harness::default_kind(&rows);
         let kind = rows.iter().position(|r| Some(&r.kind) == default.as_ref()).unwrap_or(0);
         let mut s = Self {
             rows,
             kind,
             focus: Focus::Kind,
-            directory: Field::default(),
-            prompt: Field::default(),
+            directory: String::new(),
+            prompt: String::new(),
             matches: Vec::new(),
             highlighted: 0,
             scanning: false,
@@ -86,7 +86,7 @@ impl Sheet {
     /// `flow.harnesses` replaced the list: keep the selection by kind.
     pub fn set_harnesses(&mut self, harnesses: &[Harness]) {
         let current = self.selected().map(|r| r.kind.clone());
-        self.rows = harness::picker(harnesses, true);
+        self.rows = rows(harnesses);
         self.kind = current
             .and_then(|k| self.rows.iter().position(|r| r.kind == k))
             .or_else(|| {
@@ -120,7 +120,7 @@ impl Sheet {
     fn search(&mut self) -> Effect {
         self.search_gen += 1;
         Effect::Search {
-            query: self.directory.text().trim().to_string(),
+            query: self.directory.trim().to_string(),
             generation: self.search_gen,
         }
     }
@@ -156,7 +156,7 @@ impl Sheet {
     /// branch and title follow (spec §6).
     pub fn pick(&mut self, path: &str) -> Effect {
         self.chosen = Some(path.to_string());
-        self.directory.set(&directory::abbreviate(path, &self.home));
+        self.directory = directory::abbreviate(path, &self.home);
         self.matches.clear();
         self.inferred = None;
         self.infer(Some(path.to_string()))
@@ -167,7 +167,7 @@ impl Sheet {
     pub fn effective_directory(&self) -> Option<String> {
         self.chosen
             .clone()
-            .or_else(|| directory::expanded_path(self.directory.text(), &self.home))
+            .or_else(|| directory::expanded_path(&self.directory, &self.home))
             .or_else(|| self.inferred.as_ref().map(|i| i.worktree.clone()).filter(|w| !w.is_empty()))
     }
 
@@ -178,14 +178,14 @@ impl Sheet {
         let dir = self.effective_directory();
         // The inferred pearl and project describe the directory they were
         // inferred for; after a different path is typed, leave them to the engine.
-        let from_inference = self.chosen.is_none() && directory::expanded_path(self.directory.text(), &self.home).is_none();
+        let from_inference = self.chosen.is_none() && directory::expanded_path(&self.directory, &self.home).is_none();
         let inferred = self.inferred.as_ref().filter(|_| from_inference || self.inferred_for == dir);
         Some(NewSession {
             kind: row.kind.clone(),
             worktree: dir,
             project: inferred.map(|i| i.project.clone()).filter(|p| !p.is_empty()),
             pearl_id: inferred.and_then(|i| i.pearl_id.clone()),
-            prompt: Some(self.prompt.text().to_string()).filter(|p| !p.trim().is_empty()),
+            prompt: Some(self.prompt.clone()).filter(|p| !p.trim().is_empty()),
             title: None,
             cwd_of: None,
         })
@@ -204,84 +204,55 @@ impl Sheet {
         };
     }
 
-    /// A keystroke while the sheet is up (GPUI key name, typed text,
-    /// Ctrl/Super held, Shift held).
-    pub fn key(&mut self, key: &str, key_char: Option<&str>, command: bool, shift: bool) -> Vec<Effect> {
-        if key == "tab" {
-            self.cycle_focus(shift);
+    /// The folder field says something else: search for it, unless it is a path.
+    pub fn directory_typed(&mut self, said: &str) -> Vec<Effect> {
+        if self.directory == said {
             return Vec::new();
         }
-        match self.focus {
-            Focus::Kind => match key {
-                "up" | "left" => {
-                    self.kind = directory::moved(self.kind, -1, self.rows.len());
-                    Vec::new()
-                }
-                "down" | "right" => {
-                    self.kind = directory::moved(self.kind, 1, self.rows.len());
-                    Vec::new()
-                }
-                "enter" => self.start(),
-                "escape" => vec![Effect::Cancel],
-                _ => Vec::new(),
-            },
-            Focus::Directory => self.directory_key(key, key_char, command),
-            Focus::Prompt => match self.prompt.key(key, key_char, command) {
-                Edit::Ignored if key == "enter" => self.start(),
-                Edit::Ignored if key == "escape" => vec![Effect::Cancel],
-                _ => Vec::new(),
-            },
+        self.directory = said.to_string();
+        self.chosen = None;
+        self.highlighted = 0;
+        if directory::expanded_path(said, &self.home).is_some() {
+            self.matches.clear();
+            Vec::new()
+        } else {
+            vec![self.search()]
         }
     }
 
-    fn directory_key(&mut self, key: &str, key_char: Option<&str>, command: bool) -> Vec<Effect> {
-        match key {
-            "up" => {
-                self.highlighted = directory::moved(self.highlighted, -1, self.matches.len());
-                return Vec::new();
-            }
-            "down" => {
-                self.highlighted = directory::moved(self.highlighted, 1, self.matches.len());
-                return Vec::new();
-            }
-            "escape" => {
+    /// A key the fields leave: Return starts, Escape cancels, the arrows choose
+    /// a kind or a folder and Tab goes on.
+    pub fn key(&mut self, key: &str, shift: bool) -> Vec<Effect> {
+        let by = match key {
+            "up" | "left" => -1,
+            "down" | "right" => 1,
+            _ => 0,
+        };
+        match (key, self.focus) {
+            ("tab", _) => self.cycle_focus(shift),
+            ("escape", Focus::Directory) if !self.directory.is_empty() || self.chosen.is_some() => {
                 // Esc clears the field; on an empty field it cancels.
-                if self.directory.text().is_empty() && self.chosen.is_none() {
-                    return vec![Effect::Cancel];
-                }
-                self.directory.set("");
+                self.directory.clear();
                 self.chosen = None;
                 self.highlighted = 0;
                 return vec![self.search(), self.infer(None)];
             }
-            "enter" => {
+            ("escape", _) => return vec![Effect::Cancel],
+            ("enter", Focus::Directory) if self.chosen.is_none() => {
                 // A typed path is used as-is; otherwise Return picks the
                 // highlighted match; with nothing to pick, it starts.
-                if self.chosen.is_none() {
-                    if let Some(p) = directory::expanded_path(self.directory.text(), &self.home) {
-                        return vec![self.pick(&p)];
-                    }
-                    if let Some(r) = self.matches.get(self.highlighted).map(|r| r.path.clone()) {
-                        return vec![self.pick(&r)];
-                    }
-                }
-                return self.start();
+                let typed = directory::expanded_path(&self.directory, &self.home);
+                return match typed.or_else(|| Some(self.matches.get(self.highlighted)?.path.clone())) {
+                    Some(path) => vec![self.pick(&path)],
+                    None => self.start(),
+                };
             }
-            _ => {}
+            ("enter", _) => return self.start(),
+            (_, Focus::Kind) => self.kind = directory::moved(self.kind, by, self.rows.len()),
+            (_, Focus::Directory) => self.highlighted = directory::moved(self.highlighted, by, self.matches.len()),
+            (_, Focus::Prompt) => {}
         }
-        match self.directory.key(key, key_char, command) {
-            Edit::Changed => {
-                self.chosen = None;
-                self.highlighted = 0;
-                if directory::expanded_path(self.directory.text(), &self.home).is_some() {
-                    self.matches.clear();
-                    Vec::new()
-                } else {
-                    vec![self.search()]
-                }
-            }
-            Edit::Moved | Edit::Ignored => Vec::new(),
-        }
+        Vec::new()
     }
 
     /// The inferred-context line (spec §6): the title, then pearl · Jira ·
@@ -307,6 +278,13 @@ impl Sheet {
         };
         Some((i.title.clone(), facts.join(" · "), note))
     }
+}
+
+/// What can be started, in the person's order; what isn't installed after it.
+fn rows(harnesses: &[Harness]) -> Vec<PickerRow> {
+    let mut all = harness::picker(harnesses, true);
+    all.sort_by_key(|r| !r.enabled);
+    all
 }
 
 #[cfg(test)]
@@ -348,10 +326,11 @@ mod tests {
             ]
         );
         let mut s = s;
-        s.key("up", None, false, false);
-        assert_eq!(s.selected().map(|r| r.kind.as_str()), Some("codex"));
+        s.key("down", false);
+        s.key("down", false);
+        assert_eq!(s.selected().map(|r| r.kind.as_str()), Some("codex"), "what isn't installed comes last");
         assert!(!s.can_start(), "a missing harness can't start");
-        assert!(s.key("enter", None, false, false).is_empty());
+        assert!(s.key("enter", false).is_empty());
         s.set_harnesses(&[Harness::new("claude")]);
         assert_eq!(
             s.selected().map(|r| r.kind.as_str()),
@@ -363,9 +342,9 @@ mod tests {
     #[test]
     fn typing_searches_arrows_move_return_picks_and_reinfers() {
         let (mut s, _) = Sheet::open(&harnesses(), "/home/me", None);
-        s.key("tab", None, false, false);
+        s.key("tab", false);
         assert_eq!(s.focus, Focus::Directory);
-        let fx = s.key("s", Some("s"), false, false);
+        let fx = s.directory_typed("s");
         assert_eq!(
             fx,
             vec![Effect::Search {
@@ -389,10 +368,10 @@ mod tests {
                 indexed: true,
             }),
         );
-        s.key("down", None, false, false);
-        s.key("down", None, false, false);
+        s.key("down", false);
+        s.key("down", false);
         assert_eq!(s.highlighted, 1, "clamped");
-        let fx = s.key("enter", None, false, false);
+        let fx = s.key("enter", false);
         assert_eq!(
             fx,
             vec![Effect::Infer {
@@ -400,9 +379,9 @@ mod tests {
                 generation: 2
             }]
         );
-        assert_eq!(s.directory.text(), "/w/b");
+        assert_eq!(s.directory, "/w/b");
         s.inferred_loaded(2, Ok(inferred("/w/b", Some("th-1"))));
-        let Some(Effect::Start(n)) = s.key("enter", None, false, false).pop() else {
+        let Some(Effect::Start(n)) = s.key("enter", false).pop() else {
             panic!("starts")
         };
         assert_eq!(
@@ -416,9 +395,8 @@ mod tests {
         let (mut s, _) = Sheet::open(&harnesses(), "/home/me", None);
         s.inferred_loaded(1, Ok(inferred("/home/me", None)));
         s.focus = Focus::Directory;
-        for c in ["~", "/", "d"] {
-            s.key(c, Some(c), false, false);
-        }
+        assert!(s.directory_typed("~/d").is_empty(), "a path isn't searched for");
+        assert!(s.directory_typed("~/d").is_empty());
         assert!(s.matches.is_empty());
         assert_eq!(s.effective_directory().as_deref(), Some("/home/me/d"));
         let n = s.new_session().unwrap_or_default();
@@ -428,15 +406,15 @@ mod tests {
             "the other directory's project isn't guessed"
         );
         assert_eq!(
-            s.key("enter", None, false, false),
+            s.key("enter", false),
             vec![Effect::Infer {
                 cwd: Some("/home/me/d".into()),
                 generation: 2
             }]
         );
-        assert_eq!(s.key("escape", None, false, false).len(), 2, "clears: search again, infer the default again");
-        assert_eq!(s.directory.text(), "");
-        assert_eq!(s.key("escape", None, false, false), vec![Effect::Cancel]);
+        assert_eq!(s.key("escape", false).len(), 2, "clears: search again, infer the default again");
+        assert_eq!(s.directory, "");
+        assert_eq!(s.key("escape", false), vec![Effect::Cancel]);
     }
 
     #[test]
@@ -444,10 +422,8 @@ mod tests {
         let (mut s, _) = Sheet::open(&harnesses(), "/home/me", Some("/w/x"));
         s.inferred_loaded(1, Ok(inferred("/w/x", Some("th-9"))));
         s.focus = Focus::Prompt;
-        for c in ["h", "i"] {
-            s.key(c, Some(c), false, false);
-        }
-        let Some(Effect::Start(n)) = s.key("enter", None, false, false).pop() else {
+        s.prompt = "hi".into();
+        let Some(Effect::Start(n)) = s.key("enter", false).pop() else {
             panic!("starts")
         };
         assert_eq!(

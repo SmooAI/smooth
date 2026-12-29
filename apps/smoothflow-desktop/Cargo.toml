@@ -36,6 +36,8 @@ futures = "0.3"
 url = "2"
 dirs-next = "2"
 urlencoding = "2"
+# A pasted picture that agents can't read becomes a PNG.
+image = { version = "0.25", default-features = false, features = ["png", "tiff", "bmp", "ico", "pnm"] }
 
 # Terminal state comes from libghostty-vt (th-872ea8): build.rs links the
 # static library ../../scripts/ghostty-vt/build-ghostty-vt.sh builds and compiles the C bridge

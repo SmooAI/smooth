@@ -107,7 +107,7 @@ impl Workspace {
             .border_r_1()
             .border_color(c(p.border))
             .child(div().id("sidebar-list").flex_1().min_h_0().overflow_y_scroll().child(list))
-            .child(self.foot())
+            .child(self.foot(cx))
             .into_any_element()
     }
 
@@ -302,7 +302,7 @@ impl Workspace {
             .dropdown_menu(move |menu, _, _| {
                 menu.item(menu_item(&ws, "New Shell", |ws, _, cx| ws.act(Action::NewShell, cx)))
                     .item(menu_item(&ws, "New Shell in Folder…", |ws, _, cx| {
-                        ws.pick_folder(cx, |ws, dir| ws.open_shell(&dir));
+                        ws.pick_folder(cx, |ws, dir, _| ws.open_shell(&dir));
                     }))
                     .item(menu_item(&ws, "New Session…", |ws, _, cx| ws.act(Action::NewSession, cx)))
             });
@@ -397,7 +397,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn foot(&self) -> Div {
+    fn foot(&self, cx: &Context<Self>) -> Div {
         let p = t();
         let (dot, said) = match &self.connection {
             Connection::Connected if self.machine.is_empty() => (p.online, "daemon connected".to_string()),
@@ -406,17 +406,34 @@ impl Workspace {
             Connection::Offline(why) => (p.danger, format!("disconnected · {why}")),
         };
         let agents = self.store.board.as_ref().map_or(&[][..], |b| &b.agents);
-        column(3.0)
-            .px(px(16.0))
-            .py(px(10.0))
-            .border_t_1()
-            .border_color(c(p.border))
+        let gear = div()
+            .id("side-settings")
+            .size(px(26.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(c(p.hover)))
+            .child(ui::icon(IconName::Settings, 14.0, p.muted));
+        let gear = hint(gear, with_chord("Settings", &self.chord_hint(Action::Settings)));
+        let state = column(3.0)
+            .flex_1()
             .child(
                 row(7.0)
                     .child(div().size(px(7.0)).flex_none().rounded_full().bg(c(dot)))
                     .child(line(MICRO, p.muted, said)),
             )
-            .child(line(MICRO, p.faint, pages::running(fleet::counts(&self.ordered()), agents)))
+            .child(line(MICRO, p.faint, pages::running(fleet::counts(&self.ordered()), agents)));
+        row(6.0)
+            .pl(px(16.0))
+            .pr(px(10.0))
+            .py(px(10.0))
+            .border_t_1()
+            .border_color(c(p.border))
+            .child(state)
+            .child(gear.on_click(Self::on(cx, |ws, _, cx| ws.act(Action::Settings, cx))))
     }
 
     /// The name of what is being renamed, and what is typed at first.
