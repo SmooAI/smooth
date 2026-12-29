@@ -3,12 +3,17 @@ package ai.smoo.smoothflow.app
 import ai.smoo.smoothflow.app.flow.FlowConnection
 import ai.smoo.smoothflow.app.flow.obj
 import ai.smoo.smoothflow.app.flow.str
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
@@ -104,6 +109,54 @@ class MockBoardUiTest : MockTest() {
         tap("home.terminal.max")
         waitForTag("session.terminal.screen")
         until("the terminal to say something", 20_000) { says("session.terminal.screen", "Watching max") }
+    }
+
+    /** An agent's terminal goes by the same frames, also for one that runs in a window of its own. */
+    @Test
+    fun anAgentsTerminalOpensAndTakesKeysAndWords() {
+        scrollToTag("home.agent.ivy")
+        tap("home.agent.ivy")
+        MockObserver(mockUrl).use { mac ->
+            assertTrue(mac.isOpen)
+            fun arrived(text: String) = mac.waitFor(10_000) { it.str("id") == "agent:ivy" && it.str("data_b64") == java.util.Base64.getEncoder().encodeToString(text.toByteArray()) }
+            tap("agent.tab.terminal")
+            waitForTag("session.terminal.screen")
+            until("the terminal to say something", 20_000) { says("session.terminal.screen", "Watching ivy") }
+            until("its text to be drawn") { isDrawn("session.terminal.screen") }
+            node("session.terminal.key.ctrlC").performScrollTo()
+            tap("session.terminal.key.ctrlC")
+            assertTrue("the key never arrived: ${mac.summary()}", arrived("\u0003"))
+
+            type("session.terminal.writer", "the plan")
+            tap("session.terminal.writer.send")
+            assertTrue("what was written never arrived: ${mac.summary()}", arrived("the plan"))
+            assertTrue("nor did Return", arrived("\r"))
+            until("the line to be empty") { !says("session.terminal.writer", "the plan") }
+
+            // Ctrl is for the terminal: ^R, not an r in the text.
+            node("session.terminal.key.ctrl").performScrollTo()
+            tap("session.terminal.key.ctrl")
+            type("session.terminal.writer", "r")
+            assertTrue("Ctrl and a letter never arrived: ${mac.summary()}", arrived("\u0012"))
+            assertFalse(says("session.terminal.writer", "r") && node("session.terminal.writer").fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text == "r")
+
+            node("session.terminal.writes").performScrollTo()
+            tap("session.terminal.writes")
+            gone("session.terminal.writer")
+            tap("session.terminal.writes")
+            waitForTag("session.terminal.writer")
+            tap("agent.tab.chat")
+            waitForTag("agent.composer.field")
+        }
+    }
+
+    /** Text in the terminal's memory is not yet text on the screen. */
+    private fun isDrawn(tag: String): Boolean {
+        val p = node(tag).captureToImage().toPixelMap()
+        val ground = p[p.width - 1, p.height - 1]
+        var inked = 0
+        for (y in 0 until p.height step 2) for (x in 0 until p.width step 2) if (kotlin.math.abs(p[x, y].luminance() - ground.luminance()) > 0.3f) inked++
+        return inked > 50
     }
 
     /** An agent on no pearl still has the steps and the files it wrote. */
