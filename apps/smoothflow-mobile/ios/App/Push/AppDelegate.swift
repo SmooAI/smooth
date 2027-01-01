@@ -1,11 +1,16 @@
 import UIKit
 import UserNotifications
 
-/// Notifications: shown while the app is open too, and a tap opens the session.
+/// Notifications: shown while the app is open too, and a tap opens what they are about.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         return true
+    }
+
+    /// Where Apple reaches this phone. The Mac needs it, see `FlowClient.registerForPush`.
+    func application(_: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        FlowEnvironment.current?.pushToken = token.map { String(format: "%02x", $0) }.joined()
     }
 
     // UIApplicationDelegate makes this class @MainActor while the notification
@@ -26,7 +31,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) {
         let link = response.notification.request.content.userInfo["deepLink"] as? String
         completionHandler()
-        guard let link, let url = URL(string: link), let id = FlowDeepLink.sessionId(from: url) else { return }
-        Task { @MainActor in FlowEnvironment.current?.pendingSessionId = id }
+        guard let link, let url = URL(string: link) else { return }
+        Task { @MainActor in FlowEnvironment.current?.open(notification: url) }
     }
 }

@@ -129,6 +129,24 @@ With `App/Screen/AgentViews.swift` you follow an agent that uses the Mac's apps
 `ScreenDecoder` puts each picture where it belongs on the display, which can be behind what
 you look at by then; `ScreenWindow` (shared with the Mac) decides what that is.
 
+### Notifications
+
+The Mac tells the iPhone that something waits, also while SmoothFlow is closed there (SMOODEV-4340, `crates/smooth-daemon/src/flow_push.rs`). It talks to Apple itself, with no server of ours in between.
+
+| Lock screen               | When                                                                                                                    | A tap opens          |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| "Approval needed"         | An agent wants to use an app of the Mac, or to sign in with a login of the vault (once this phone is connected to that) | the question         |
+| "An agent has a question" | A session or an agent of the board has stopped on a question                                                            | the session, or Home |
+
+- **Nothing else is said.** Apple and the lock screen see one of these two sentences and, for a session, its random id. Nothing can be answered from the notification: that takes the question itself, and its face check.
+- **Only when you aren't at the Mac.** It counts as away after 20 seconds without mouse or keys. A question on the Mac's screen that nobody answers for a minute is sent anyway.
+- **One sound per question**, and at most one a minute for stuck agents. What agents were stuck on before the daemon started isn't sent, nor that an agent has finished its turn.
+- **The phone says where it can be reached** on every connection, over the sealed socket (`flow.board`, ask `push`). The Mac keeps that in `~/.smooth/push/phones.json`, sends only to phones that are paired right now, and drops an address Apple no longer knows.
+- **It takes a key from Apple**: `~/.smooth/push/AuthKey_<id>.p8`, made in the developer account for `ai.smoo.smoothflow`, production only. It is never part of the app or this repository, because whoever has it can write to every SmoothFlow. A Mac without one sends nothing.
+- A build from Xcode can't get any: Apple gives it another kind of address.
+
+To check the key of a Mac without sending anything to a phone: `cargo test -p smooai-smooth-daemon apple_takes_our_key -- --ignored`.
+
 ### A folder's page
 
 What a folder is and where things stand there, without anybody writing it down
@@ -210,4 +228,4 @@ Once, before the first upload:
 
 ## Not there yet
 
-- Notifications while the app is closed. Alerts the app raises itself work.
+- Notifications for Macs without an Apple key, see [Notifications](#notifications). That needs a small server of ours in between.

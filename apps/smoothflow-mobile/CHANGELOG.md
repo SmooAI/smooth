@@ -1,5 +1,12 @@
 # SmoothFlow for iPhone
 
+## 0.28.0
+
+- "Approval needed" on your lock screen, also while SmoothFlow is closed: when an agent wants to use an app on your Mac or sign in with one of your logins. A tap opens the question.
+- "An agent has a question" when one is stuck and you aren't at your Mac.
+- Your Mac sends them straight to Apple. They never say which agent, app or site.
+- Needs SmoothFlow 0.2.31 on the Mac.
+
 ## 0.27.0
 
 - Watch an agent use your Mac's apps. Home says who uses which app, and a tap shows the agent's own window, even when others cover it on the Mac.

@@ -439,6 +439,12 @@ final class ComputerTests: XCTestCase {
         use.takeOver()
         await until("the question") { use.question != nil && use.work != nil }
         XCTAssertEqual(use.nowInNames as NSDictionary, ["held": true, "question": ["agent": "ivy", "app": "Mail"], "work": ["agent": "ivy", "app": "Notes"]])
+        let told = await Task.detached { () -> (idle: Double?, signIn: Bool) in
+            let now = try? use.handle("now", agent: "phone", [:]) as? [String: Any]
+            return (now?["idle"] as? Double, now?["signIn"] != nil)
+        }.value
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(told.idle), 0)
+        XCTAssertFalse(told.signIn)
         for m in ["answer", "stop", "takeOver", "takeover", "handBack", "handback", "stopAgents"] {
             XCTAssertThrowsError(try use.handle(m, agent: "ivy", ["app": "nothing like it"]), m)
         }

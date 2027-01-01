@@ -79,6 +79,10 @@ final class FlowEnvironment {
     var settings: FlowSettings
     /// A deep-linked session (`smoothflow://session/<id>`) waiting to be shown.
     var pendingSessionId: String?
+    /// A question about the Mac's apps waits: go to where the agent is.
+    var pendingMac = false
+    /// Where Apple reaches this phone, once it said so.
+    var pushToken: String?
     /// A pairing link (`smoothflow://pair?…`, from the Camera app) waiting for the Pair screen.
     var pendingPairingLink: PairingLink?
     /// The code from the vault's window on the Mac (`smoothflow://approvals?…`).
@@ -97,11 +101,18 @@ final class FlowEnvironment {
         // Dev/screenshot hook: `SIMCTL_CHILD_SMOOTHFLOW_OPEN_SESSION=<id> xcrun simctl launch …`
         // opens straight into a session, the same path a push tap takes.
         pendingSessionId = ProcessInfo.processInfo.environment["SMOOTHFLOW_OPEN_SESSION"]
+        // A UI test's tap on a notification, which it can't get from Apple.
+        if let tapped = ProcessInfo.processInfo.environment["SMOOTHFLOW_TAPPED"].flatMap(URL.init(string:)) { open(notification: tapped) }
         Self.current = self
     }
 
     func persist() { store.save(settings) }
 
+    /// A tapped notification. A sign-in needs nothing here: its question comes up by itself.
+    func open(notification url: URL) {
+        if let id = FlowDeepLink.sessionId(from: url) { pendingSessionId = id }
+        if url.scheme == "smoothflow", url.host == "mac" { pendingMac = true }
+    }
 }
 
 /// `smoothflow://session/<id>` — from a push tap or any link.
