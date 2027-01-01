@@ -33,6 +33,8 @@ final class BoardUITests: FlowUITestCase {
 
         element("board.agent.bob").click()
         XCTAssertTrue(waitUntil { self.shows(["bob"]) }, "bob alone: \(headers)")
+        // The tab of the test before this one is remembered.
+        element("panel.tab.Chat").click()
         XCTAssertTrue(waitUntil { self.says("Where should the keys be cached?") }, "bob's question beside it; tree: \(dump())")
         element("talk.option.0").click()
         XCTAssertTrue(waitUntil { self.says("Done.") }, "it goes on once answered; tree: \(dump())")
