@@ -102,7 +102,7 @@ final class BoardUITests: FlowUITestCase {
     func testAMessageGoesToTheLeader() {
         element("board.project.th-login1").click()
         // The panel opens on the tab that was looked at last.
-        element("panel.tab.Chat").click()
+        element("panel.tab.Messages").click()
         let box = app.textFields["composer.text"].firstMatch
         XCTAssertTrue(box.waitForExistence(timeout: 10), dump())
         box.click()
