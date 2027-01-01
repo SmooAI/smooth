@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// One agent: status, project link, chat with Markdown, task, docs, pending question card,
-/// its terminal, and a composer.
+/// One agent: the conversation with it, its terminal, what was sent to it with
+/// `th msg`, its task and docs, and a composer.
 struct AgentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let board: BoardStore
@@ -17,15 +17,16 @@ struct AgentView: View {
     @State private var sending = false
     @State private var refusal: String?
     @State private var showNavTitle = false
+    @FocusState private var isWriting: Bool
 
     enum Tab: String, CaseIterable, Identifiable {
         case chat = "Chat"
         case terminal = "Terminal"
+        /// Only what was sent with `th msg`, not the whole conversation.
+        case messages = "Messages"
         case tasks = "Task"
         case docs = "Docs"
         var id: String { rawValue }
-        /// Only what was sent with `th msg`, not the whole conversation.
-        var title: String { self == .chat ? "Messages" : rawValue }
     }
 
     private var agent: Agent? { board.board?.known(agentName) }
@@ -36,6 +37,7 @@ struct AgentView: View {
             switch tab {
             case .chat: true
             case .terminal: client != nil && agent?.canBeShown == true
+            case .messages: talk?.lines.isEmpty == false
             case .tasks: job?.card != nil || own?.tasks.isEmpty == false
             case .docs: !docs.isEmpty
             }
@@ -60,6 +62,7 @@ struct AgentView: View {
 
     private var own: Story? { ownKey.flatMap { board.stories[$0] } }
     private var talk: Story? { story ?? own }
+    private var talking: Talking { board.talking(with: agentName) }
     private var docs: [Story.Doc] { Story.docs(of: story, and: own) }
 
     private var draftKey: String { "agent:\(agentName)" }
@@ -78,22 +81,36 @@ struct AgentView: View {
         VStack(spacing: 0) {
             if tab == .terminal, let client {
                 // It scrolls by itself, and needs the height.
-                HStack(spacing: FlowTheme.Space.sm) {
-                    if let agent { StateIndicator(kind: FlowTheme.indicator(for: agent)) }
-                    Text(agentName).font(FlowTheme.TextStyle.sectionTitle).foregroundStyle(FlowTheme.ink)
-                    Spacer()
-                }
-                .padding(.horizontal, FlowTheme.Space.lg)
-                .padding(.bottom, FlowTheme.Space.xs)
                 tabBar
                 FlowHairline()
                 TerminalTab(client: client, sessionId: "agent:\(agentName)")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if tab == .chat {
+                if tabs.count > 1 { tabBar }
+                FlowHairline()
+                TalkView(talking: talking, openTerminal: tabs.contains(.terminal) ? { tab = .terminal } : nil)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let refusal = talking.refusal {
+                    FlowInlineError(message: refusal) { talking.refusal = nil }
+                        .padding(.horizontal, FlowTheme.Space.lg)
+                        .padding(.vertical, FlowTheme.Space.xs)
+                } else if let note = talking.note {
+                    Text(note)
+                        .font(FlowTheme.TextStyle.caption)
+                        .foregroundStyle(FlowTheme.muted)
+                        .padding(.horizontal, FlowTheme.Space.lg)
+                        .padding(.vertical, FlowTheme.Space.xs)
+                }
+                foot
             } else {
                 page
             }
         }
         .background(FlowTheme.ground.ignoresSafeArea())
+        .onChange(of: isAskedElsewhere) { _, isAsked in
+            // The question needs the height more than an empty field.
+            if isAsked, tab == .chat, trimmedDraft.isEmpty { isWriting = false }
+        }
         .onChange(of: tabs) { _, left in
             if !left.contains(tab) { tab = .chat }
         }
@@ -101,9 +118,12 @@ struct AgentView: View {
             if startsInTerminal, !hasStarted, tabs.contains(.terminal) { tab = .terminal }
             hasStarted = true
         }
-        .navigationTitle(showNavTitle && tab != .terminal ? agentName : "")
+        .navigationTitle(hasOwnHeader && !showNavTitle ? "" : agentName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if !hasOwnHeader {
+                ToolbarItem(placement: .principal) { compactHeader }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 if let onBigSmooth {
                     BigSmoothCompactDot(action: onBigSmooth)
@@ -118,6 +138,25 @@ struct AgentView: View {
             guard let ownKey else { return }
             await board.follow(ownKey)
         }
+    }
+
+    /// The others have the height to say more about it.
+    private var hasOwnHeader: Bool { tab != .chat && tab != .terminal }
+
+    private var compactHeader: some View {
+        VStack(spacing: 1) {
+            HStack(spacing: FlowTheme.Space.xs) {
+                if let agent { StateIndicator(kind: FlowTheme.indicator(for: agent)) }
+                Text(agentName).font(FlowTheme.TextStyle.sectionTitle).foregroundStyle(FlowTheme.ink)
+            }
+            if let agent {
+                Text("\(agent.runsOn) · \(agent.doing)")
+                    .font(FlowTheme.TextStyle.micro)
+                    .foregroundStyle(agent.needsYou ? FlowTheme.amber : FlowTheme.muted)
+            }
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
     }
 
     private var page: some View {
@@ -146,11 +185,17 @@ struct AgentView: View {
                     }
                 }
                 .onChange(of: talk?.lines.count ?? 0) { _, _ in
-                    guard tab == .chat else { return }
+                    guard tab == .messages else { return }
                     withAnimation(FlowTheme.transition(reduceMotion: reduceMotion)) { proxy.scrollTo("bottom") }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            foot
+        }
+    }
+
+    private var foot: some View {
+        VStack(spacing: 0) {
             FlowHairline()
             if let agent, !agent.isLive { resume(agent) } else { composer }
         }
@@ -215,13 +260,13 @@ struct AgentView: View {
     // MARK: - Tabs
 
     private var tabBar: some View {
-        HStack(spacing: FlowTheme.Space.xs) {
+        ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: FlowTheme.Space.xxs) {
             ForEach(tabs) { item in
                 let selected = tab == item
                 Button {
                     withAnimation(FlowTheme.transition(reduceMotion: reduceMotion)) { tab = item }
                 } label: {
-                    Text(item.title)
+                    Text(item.rawValue)
                         .font(FlowTheme.TextStyle.label)
                         .foregroundStyle(selected ? FlowTheme.ink : FlowTheme.muted)
                         .padding(.horizontal, FlowTheme.Space.md)
@@ -233,9 +278,9 @@ struct AgentView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("agent.tab.\(item.rawValue.lowercased())")
             }
-            Spacer()
         }
-        .padding(.horizontal, FlowTheme.Space.lg)
+        .padding(.horizontal, FlowTheme.Space.lg) }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .padding(.bottom, FlowTheme.Space.sm)
     }
 
@@ -244,8 +289,8 @@ struct AgentView: View {
     @ViewBuilder
     private var tabContent: some View {
         switch tab {
-        case .chat, .terminal:
-            chatTab
+        case .chat, .terminal, .messages:
+            messagesTab
         case .tasks:
             taskTab
         case .docs:
@@ -253,7 +298,7 @@ struct AgentView: View {
         }
     }
 
-    private var chatTab: some View {
+    private var messagesTab: some View {
         LazyVStack(alignment: .leading, spacing: FlowTheme.Space.md) {
             if let talk {
                 if talk.lines.isEmpty && agent?.needsYou != true {
@@ -364,7 +409,7 @@ struct AgentView: View {
     private var writingLine: some View {
         HStack(alignment: .bottom, spacing: FlowTheme.Space.sm) {
             AttachButton(files: files, id: "agent.composer.attach")
-            TextField("Message \(agentName)…", text: draft, axis: .vertical)
+            TextField(prompt, text: draft, axis: .vertical)
                 .lineLimit(1 ... 4)
                 .font(FlowTheme.TextStyle.callout)
                 .foregroundStyle(FlowTheme.ink)
@@ -373,10 +418,24 @@ struct AgentView: View {
                 .background(FlowTheme.fieldGround, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous).strokeBorder(FlowTheme.borderStrong, lineWidth: 1))
                 .submitLabel(.send)
+                .focused($isWriting)
                 .onSubmit(sendMessage)
                 .accessibilityIdentifier("agent.composer.field")
 
-            Button(action: sendMessage) {
+            if canStop {
+                Button { Task { await talking.stop() } } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(FlowTheme.ink)
+                        .frame(width: FlowTheme.touchTarget, height: FlowTheme.touchTarget)
+                        .background(FlowTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.md, style: .continuous).strokeBorder(FlowTheme.borderStrong, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(talking.isBusy)
+                .accessibilityLabel("Stop \(agentName)")
+                .accessibilityIdentifier("agent.composer.stop")
+            } else { Button(action: sendMessage) {
                 Image(systemName: "arrow.up")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(canSend ? .white : FlowTheme.faint)
@@ -386,20 +445,44 @@ struct AgentView: View {
             .buttonStyle(.plain)
             .disabled(!canSend)
             .accessibilityLabel("Send message")
-            .accessibilityIdentifier("agent.composer.send")
+            .accessibilityIdentifier("agent.composer.send") }
         }
         .padding(.horizontal, FlowTheme.Space.lg)
         .padding(.vertical, FlowTheme.Space.sm + 2)
     }
 
     private var canSend: Bool {
-        files.canGo(with: trimmedDraft) && !sending && agent != nil
+        files.canGo(with: trimmedDraft) && !sending && agent != nil && !(tab == .chat && isAskedElsewhere)
+    }
+
+    /// Its question can't be answered with words.
+    private var isAskedElsewhere: Bool { talking.question?.takesWords == false }
+
+    /// Something half-written is there to be sent; it reads that when it gets to it.
+    private var canStop: Bool {
+        tab == .chat && talking.isWorking && talking.conversation?.canType == true && talking.question == nil && trimmedDraft.isEmpty && files.items.isEmpty
+    }
+
+    private var prompt: String {
+        guard tab == .chat, let question = talking.question else { return "Message \(agentName)…" }
+        return question.takesWords ? "Or write your own answer…" : "Answer above first"
     }
 
     private func sendMessage() {
         guard canSend, let agent else { return }
         let text = files.message(trimmedDraft)
         sending = true
+        if tab == .chat {
+            FlowHaptics.answer()
+            Task {
+                if await talking.say(text) {
+                    board.drafts[draftKey] = ""
+                    files.clear()
+                }
+                sending = false
+            }
+            return
+        }
         refusal = nil
         if agent.needsYou { FlowHaptics.answer() }
         Task {

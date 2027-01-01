@@ -13,6 +13,11 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 
+// The phone's mock says the same.
+import { Talks } from '../../smoothflow-mobile/mock/board/talk.mjs';
+
+const talks = new Talks();
+
 const PORT = Number(process.argv[2] || process.env.PORT || 8790);
 const now = () => new Date().toISOString();
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
@@ -645,12 +650,19 @@ const server = http.createServer((req, res) => {
     if (url.pathname === '/api/board/card') return json(200, story(url.searchParams.get('id')));
     if (url.pathname === '/api/board/folder') return json(200, folderPage);
     if (url.pathname === '/api/board/graph') return json(200, graph);
+    if (url.pathname === '/api/board/talk') {
+        const q = Object.fromEntries(url.searchParams);
+        for (const at of ['before', 'after']) if (at in q) q[at] = Number(q[at]);
+        return json(...talks.answer('talk', q));
+    }
     if (url.pathname === '/api/board/teams') return json(200, teams);
-    if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/board\/(rename|resume|send|start|begin|team|template)$/))) {
+    if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/board\/(rename|resume|send|start|begin|team|template|say|stop|answer)$/))) {
         let raw = '';
         req.on('data', (chunk) => (raw += chunk));
         req.on('end', () => {
             const b = JSON.parse(raw);
+            const said = talks.answer(m[1], b);
+            if (said) return json(...said);
             if (m[1] === 'rename') projectTitle = `SMOODEV-1: ${b.name}`;
             if (m[1] === 'send')
                 messages.push({ id: `m${messages.length + 1}`, peer: b.to, is_mine: true, body: b.body, at: 'now', time: new Date().toISOString() });

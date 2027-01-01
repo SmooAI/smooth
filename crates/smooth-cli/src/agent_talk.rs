@@ -505,7 +505,7 @@ fn items(harness: &str, lines: &Lines) -> Vec<(u64, Item)> {
                 Said::Text(by, text) => {
                     // Whatever is said next, what came before it is over.
                     if by != By::Agent {
-                        for (i, s) in open.drain(..) {
+                        for (i, s) in std::mem::take(&mut open) {
                             out[i].1.steps[s].is_running = false;
                         }
                     }
@@ -1254,7 +1254,7 @@ mod tests {
         assert!(work.steps[0].is_running);
 
         // Again and again while it runs, as the same item.
-        assert_eq!(look(first.to).items, [work.clone()]);
+        assert_eq!(look(first.to).items, std::slice::from_ref(&work));
         add(&log, &[back("a", "ok", false), calls("b", "Bash", &json!({"command": "make test"}))]);
         let second = look(first.to);
         assert_eq!(second.items.len(), 1);

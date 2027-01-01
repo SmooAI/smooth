@@ -33,7 +33,9 @@ final class BoardUITests: FlowUITestCase {
 
         element("board.agent.bob").click()
         XCTAssertTrue(waitUntil { self.shows(["bob"]) }, "bob alone: \(headers)")
-        XCTAssertTrue(waitUntil { self.says("Redis or memory?") }, "bob's question beside it; tree: \(dump())")
+        XCTAssertTrue(waitUntil { self.says("Where should the keys be cached?") }, "bob's question beside it; tree: \(dump())")
+        element("talk.option.0").click()
+        XCTAssertTrue(waitUntil { self.says("Done.") }, "it goes on once answered; tree: \(dump())")
 
         element("board.project.th-login1").click()
         XCTAssertTrue(waitUntil { self.shows(["ada", "bob", "eve"]) }, "back to everybody: \(headers)")

@@ -283,6 +283,11 @@ struct Composer: View {
     var start = "What should it do?"
     /// The leader chosen for this project, offered first.
     var own: String?
+    var hint: String?
+    /// Nothing can be sent now; `hint` says why.
+    var isHeld = false
+    /// Stops what the agent is doing. Nil when there is nothing to stop.
+    var stop: (() -> Void)?
     var send: ((_ to: String, _ said: String) async -> Bool)?
     var begin: ((_ said: String, _ on: String?) async -> Bool)?
     @State private var to = ""
@@ -293,7 +298,7 @@ struct Composer: View {
         let target = crew.first { $0.name == to } ?? crew.first
         let draft = actions.store.draft(draftId)
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
-            WritingField(hint: target.map { "Message \($0.name)" } ?? start, text: draft, lines: 2 ... 8) { go(target, draft) }
+            WritingField(hint: hint ?? target.map { "Message \($0.name)" } ?? start, text: draft, lines: 2 ... 8) { go(target, draft) }
                 .accessibilityIdentifier("composer.text")
             HStack(spacing: Theme.Space.sm) {
                 if crew.count > 1 {
@@ -322,9 +327,15 @@ struct Composer: View {
                     }
                 }
                 Spacer()
-                PrimaryButton(title: target == nil ? (isBusy ? "Starting…" : "Start an agent") : isBusy ? "Sending…" : "Send",
-                              isEnabled: !isBusy && !draft.wrappedValue.trimmed.isEmpty) { go(target, draft) }
-                    .accessibilityIdentifier("composer.send")
+                if let stop, !isBusy, draft.wrappedValue.trimmed.isEmpty {
+                    Button("Stop", systemImage: "stop.fill", action: stop)
+                        .buttonStyle(PresenceSecondaryButtonStyle())
+                        .accessibilityIdentifier("composer.stop")
+                } else {
+                    PrimaryButton(title: target == nil ? (isBusy ? "Starting…" : "Start an agent") : isBusy ? "Sending…" : "Send",
+                                  isEnabled: !isBusy && !isHeld && !draft.wrappedValue.trimmed.isEmpty) { go(target, draft) }
+                        .accessibilityIdentifier("composer.send")
+                }
             }
             .controlSize(.small)
         }
@@ -332,7 +343,7 @@ struct Composer: View {
 
     private func go(_ target: Agent?, _ draft: Binding<String>) {
         let said = draft.wrappedValue.trimmed
-        guard !said.isEmpty, !isBusy else { return }
+        guard !said.isEmpty, !isBusy, !isHeld else { return }
         isBusy = true
         Task {
             let picked = on.isEmpty && own == nil ? actions.store.board?.harnesses.first : on.isEmpty ? nil : on

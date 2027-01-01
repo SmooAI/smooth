@@ -809,8 +809,8 @@ final class SmoothFlowUITests: XCTestCase {
         element("agent.composer.field").typeText("Look at this")
         element("agent.composer.send").tap()
         XCTAssertTrue(waitUntil(timeout: 10) { !self.element("attached.item").exists }, "it went with the message")
-        let said = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'phone-files' AND label CONTAINS 'Look at this'"))
-        XCTAssertTrue(waitUntil(timeout: 15) { said.firstMatch.exists }, "the agent reads where it is")
+        XCTAssertTrue(app.staticTexts["Look at this"].waitForExistence(timeout: 15))
+        XCTAssertTrue(element("talk.file").label.hasPrefix("Photo"), "by its name, not by where it is")
         shoot("attach-sent")
         element("agent.tab.terminal").tap()
         // The connection is lost halfway, and the photo gets there all the same.
@@ -861,6 +861,70 @@ final class SmoothFlowUITests: XCTestCase {
         let screen = waitFor("session.terminal.screen")
         XCTAssertTrue(waitUntil(timeout: 20) { screen.label.contains("Watching max") }, "nothing arrived: \(screen.label)")
         shoot("agent-resumed")
+    }
+
+    /// SMOODEV-4341: what was said, what it did, a word back, a question, and stop.
+    func testAnAgentIsTalkedToWithoutItsTerminal() throws {
+        scrollTo("home.project.th-login1").tap()
+        waitFor("project.crew.ada", timeout: 15).tap()
+        let working = waitFor("talk.working", timeout: 15)
+        XCTAssertTrue(waitUntil(timeout: 5) { working.isHittable }, "it opens at the end")
+        shoot("talk")
+        app.swipeDown()
+        // What comes now doesn't take the page away from somebody who reads further up.
+        XCTAssertTrue(waitFor("talk.end", timeout: 5).isHittable)
+        shoot("talk-table")
+        let first = app.staticTexts["Earlier question 11"]
+        for _ in 1 ... 4 where !first.isHittable { app.swipeDown() }
+        waitFor("talk.earlier", timeout: 5).tap()
+        XCTAssertTrue(app.staticTexts["Earlier question 7"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntil(timeout: 5) { first.isHittable }, "what was on the screen stays there")
+        shoot("talk-earlier")
+        waitFor("talk.end", timeout: 5).tap()
+        let work = app.descendants(matching: .any).matching(identifier: "talk.work")
+        work.element(boundBy: work.count - 1).tap()
+        let steps = app.descendants(matching: .any).matching(identifier: "talk.step")
+        XCTAssertTrue(waitUntil(timeout: 5) { steps.count == 2 }, "\(steps.count) steps")
+        shoot("talk-steps")
+        steps.element(boundBy: 1).tap()
+        XCTAssertTrue(app.staticTexts["The file changed since it was read"].waitForExistence(timeout: 10))
+        shoot("talk-step")
+        waitFor("talk.step.done").tap()
+
+        waitFor("agent.composer.stop", timeout: 5).tap()
+        XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 10))
+        let field = waitFor("agent.composer.field")
+        field.tap()
+        field.typeText("Please run the tests")
+        shoot("talk-writing")
+        waitFor("agent.composer.send").tap()
+        let yes = waitFor("talk.option.0", timeout: 15)
+        XCTAssertFalse(element("agent.composer.send").isEnabled, "this one takes no words")
+        XCTAssertTrue(waitUntil(timeout: 5) { self.element("talk.option.2").isHittable }, "the question is in sight, above the keyboard")
+        shoot("talk-question")
+        yes.tap()
+        XCTAssertTrue(app.staticTexts["You chose Yes. Done."].waitForExistence(timeout: 15))
+        _ = waitFor("talk.copy", timeout: 5)
+        shoot("talk-answered")
+        XCTAssertFalse(element("talk.option.0").exists)
+    }
+
+    func testAQuestionTakesTheWordsOfThePersonOrOpensTheTerminal() throws {
+        scrollTo("board.ask.open.bob").tap()
+        XCTAssertTrue(waitFor("talk.option.0", timeout: 15).label.contains("Shared by every server"))
+        XCTAssertFalse(element("talk.end").exists)
+        XCTAssertFalse(element("talk.option.2").exists, "that one is the composer")
+        shoot("talk-own-words")
+        let field = waitFor("agent.composer.field")
+        field.tap()
+        field.typeText("In the keychain")
+        waitFor("agent.composer.send").tap()
+        XCTAssertTrue(app.staticTexts["Answered: In the keychain"].waitForExistence(timeout: 15))
+        app.navigationBars.buttons.firstMatch.tap()
+        scrollTo("home.project.th-login1").tap()
+        waitFor("project.crew.eve", timeout: 15).tap()
+        waitFor("talk.terminal", timeout: 15).tap()
+        _ = waitFor("session.terminal.screen")
     }
 
     /// An agent on no pearl still has the steps and the files it wrote.

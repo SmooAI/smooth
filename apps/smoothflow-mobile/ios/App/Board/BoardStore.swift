@@ -25,6 +25,8 @@ final class BoardStore {
     var drafts: [String: String] = [:]
     /// Photos and files that go along with them.
     @ObservationIgnored private var attached: [String: PhoneFiles] = [:]
+    /// What was said with each agent, by its name.
+    @ObservationIgnored private var conversations: [String: Talking] = [:]
     @ObservationIgnored private let ask: Ask
     /// Answers can overtake each other; an old one must not undo a new one.
     @ObservationIgnored private var turn = 0
@@ -40,7 +42,23 @@ final class BoardStore {
         board = nil
         stories = [:]
         folders = [:]
+        conversations = [:]
         problem = nil
+    }
+
+    func talking(with agent: String) -> Talking {
+        if let known = conversations[agent] { return known }
+        let ask = ask
+        let new = Talking(agent: agent) { what, with in
+            try await ask(what, with.mapValues { field in
+                switch field {
+                case let .text(s): .string(s)
+                case let .number(n): .number(Double(n))
+                }
+            }.json)
+        } words: { Self.refusal($0)?.text }
+        conversations[agent] = new
+        return new
     }
 
     func files(for draft: String) -> PhoneFiles {

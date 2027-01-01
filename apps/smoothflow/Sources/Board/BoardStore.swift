@@ -15,6 +15,8 @@ final class BoardStore: ObservableObject {
     var address: () -> DaemonAddress.Endpoint? = { nil }
     private var isVisible: @MainActor () -> Bool = { true }
     private var polling: Task<Void, Never>?
+    /// What was said with each agent, by its name.
+    private var conversations: [String: Talking] = [:]
 
     /// Asks often while the window can be seen, and now and then when it can't:
     /// the Dock badge should still count who waits.
@@ -109,6 +111,19 @@ final class BoardStore: ObservableObject {
         } catch {
             return .failure(Self.refusal(error))
         }
+    }
+
+    func talking(with agent: String) -> Talking {
+        if let known = conversations[agent] { return known }
+        let new = Talking(agent: agent) { [weak self] in self?.isVisible() ?? false } ask: { [weak self] what, with in
+            guard let self else { throw CancellationError() }
+            guard what == "talk" else { return try await ask(what, body: JSONSerialization.data(withJSONObject: with.mapValues(\.json))) }
+            return try await ask(what, with.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: "\($0.value.json)") })
+        } words: { error in
+            error is Refusal || error is DecodingError ? Self.refusal(error).text : nil
+        }
+        conversations[agent] = new
+        return new
     }
 
     // MARK: doing something
@@ -211,5 +226,14 @@ final class Stories {
 
     func failed(_ said: String) {
         if problem != said { problem = said }
+    }
+}
+
+private extension Talking.Field {
+    var json: Any {
+        switch self {
+        case let .text(s): s
+        case let .number(n): n
+        }
     }
 }
