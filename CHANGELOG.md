@@ -1,5 +1,13 @@
 # @smooai/smooth
 
+## 0.116.4
+
+### Patch Changes
+
+- 564cc53: In a phone's terminal the key that puts the keyboard away is always in sight. The Chat tab of an agent or project is called Messages: it only ever showed those
+- f69e3c6: SmoothFlow for iPhone is built with Xcode 27, which Apple requires from April 2027
+- 2e91111: Watch an agent use your Mac's apps from your Android phone, too: see its window, answer its question, stop it or take over and hand back.
+
 ## 0.116.3
 
 ### Patch Changes
