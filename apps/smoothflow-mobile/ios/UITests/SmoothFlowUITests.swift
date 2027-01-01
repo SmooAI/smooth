@@ -782,6 +782,15 @@ final class SmoothFlowUITests: XCTestCase {
             guard frame["id"] as? String == "agent:ivy", let b64 = frame["data_b64"] as? String, let data = Data(base64Encoded: b64) else { return false }
             return String(decoding: data, as: UTF8.self).contains("The")
         }, "Return sent it uncorrected")
+        // The key that puts the keyboard away is in sight without scrolling the others.
+        let keyboard = waitFor("session.terminal.key.keyboard", timeout: 5)
+        XCTAssertEqual(keyboard.label, "Hide keyboard")
+        XCTAssertTrue(app.frame.contains(keyboard.frame), "out of sight at \(keyboard.frame)")
+        shoot("terminal-keyboard-up")
+        keyboard.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !self.app.keyboards.firstMatch.exists }, "the keyboard stayed")
+        XCTAssertTrue(waitUntil(timeout: 5) { keyboard.label == "Show keyboard" }, keyboard.label)
+        shoot("terminal-keyboard-away")
         waitFor("session.terminal.writes", timeout: 5).tap()
         XCTAssertTrue(waitUntil(timeout: 5) { !line.exists })
         waitFor("session.terminal.writes", timeout: 5).tap()

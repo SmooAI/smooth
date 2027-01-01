@@ -154,7 +154,7 @@ class MockFlowUiTest : MockTest() {
             // An agent is written to on the line below; its switch puts the keys into the terminal itself.
             node("session.terminal.writes").performScrollTo().performClick()
             // Keyboard up = the terminal canvas takes focus (and opens its text-input session).
-            node("session.terminal.key.keyboard").performScrollTo().performClick()
+            node("session.terminal.key.keyboard").performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(screen and isFocused(), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             // Text input: the same sink the soft keyboard's commitText feeds.
             compose.onNode(screen, useUnmergedTree = true).performTextInput("zq")
