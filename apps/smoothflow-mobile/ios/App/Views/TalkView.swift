@@ -12,6 +12,11 @@ struct TalkView: View {
     @State private var step: Conversation.Step?
     @State private var isAtEnd = true
 
+    private struct Look: Equatable {
+        var isAtEnd: Bool
+        var height: CGFloat
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -50,7 +55,10 @@ struct TalkView: View {
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.top, for: .alignment)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY >= $0.contentSize.height - 60 } action: { _, now in isAtEnd = now }
+            .onScrollGeometryChange(for: Look.self) { Look(isAtEnd: $0.visibleRect.maxY >= $0.contentSize.height - 60, height: $0.contentSize.height) } action: { old, now in
+                // On iOS 27 the anchor alone loses the end when something long arrives.
+                if isAtEnd, !now.isAtEnd, now.height > old.height { proxy.scrollTo("end", anchor: .bottom) } else { isAtEnd = now.isAtEnd }
+            }
             .onChange(of: talking.sent.count) { old, new in
                 if new > old { proxy.scrollTo("end", anchor: .bottom) }
             }

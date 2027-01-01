@@ -151,7 +151,7 @@ private struct StaysAtEnd: ViewModifier {
                 .defaultScrollAnchor(.top, for: .alignment)
                 .onScrollGeometryChange(for: Look.self) { Look(isAtEnd: $0.visibleRect.maxY >= $0.contentSize.height - 60, height: $0.contentSize.height) } action: { old, now in
                     // The anchor alone loses the end when something long arrives.
-                    if old.isAtEnd, !now.isAtEnd, now.height > old.height { go() } else { isAtEnd = now.isAtEnd }
+                    if isAtEnd, !now.isAtEnd, now.height > old.height { go() } else { isAtEnd = now.isAtEnd }
                 }
         } else {
             // Nothing tells where it is scrolled to, so it follows, as messages do.
