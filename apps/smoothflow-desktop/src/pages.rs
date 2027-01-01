@@ -54,8 +54,11 @@ impl OpenPearl {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PanelTab {
+    /// The whole conversation with an agent.
     #[default]
     Chat,
+    /// Only what was sent with `th msg`; a project has no conversation.
+    Messages,
     Tasks,
     Task,
     Team,
@@ -67,7 +70,8 @@ impl PanelTab {
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
-            Self::Chat => "Messages",
+            Self::Chat => "Chat",
+            Self::Messages => "Messages",
             Self::Tasks => "Tasks",
             Self::Task => "Task",
             Self::Team => "Team",
@@ -94,8 +98,10 @@ pub fn choose(picked: PanelTab, mut all: Vec<PanelTab>, is_reading: bool) -> (Ve
     if all.contains(&wanted) {
         return (all, wanted);
     }
-    if !is_reading {
-        return (all, PanelTab::Chat);
+    // A project has no conversation, however long it is read.
+    if !is_reading || wanted == PanelTab::Chat {
+        let first = all.first().copied().unwrap_or_default();
+        return (all, first);
     }
     all.push(wanted);
     (all, wanted)
@@ -109,7 +115,7 @@ fn listed(tabs: &[(PanelTab, bool)]) -> Vec<PanelTab> {
 #[must_use]
 pub fn project_tabs(card: &Card, story: Option<&Story>) -> Vec<PanelTab> {
     listed(&[
-        (PanelTab::Chat, true),
+        (PanelTab::Messages, true),
         (PanelTab::Tasks, story.map_or(card.total, |s| s.tasks.len()) > 0),
         (PanelTab::Team, true),
         (PanelTab::Docs, story.is_some_and(|s| !s.docs.is_empty())),
@@ -154,6 +160,7 @@ pub fn agent_tabs(job: &Job, leads: Option<&Card>, stories: AgentStories<'_>) ->
     );
     listed(&[
         (PanelTab::Chat, true),
+        (PanelTab::Messages, stories.own.is_some_and(|s| !s.lines.is_empty())),
         (task, has_task),
         (PanelTab::Docs, !Story::docs_of(stories.work, stories.own).is_empty()),
         (PanelTab::Changes, stories.changes().is_some_and(|s| !s.changes.is_empty())),
@@ -628,12 +635,18 @@ mod tests {
 
     #[test]
     fn a_picked_tab_stays_while_it_is_read_and_a_task_follows_to_tasks() {
-        use PanelTab::{Chat, Docs, Task, Tasks, Team};
+        use PanelTab::{Chat, Docs, Messages, Task, Tasks, Team};
         assert_eq!(choose(Docs, vec![Chat, Team], false), (vec![Chat, Team], Chat));
         assert_eq!(choose(Docs, vec![Chat], true), (vec![Chat, Docs], Docs), "not known to be empty yet");
         assert_eq!(choose(Tasks, vec![Chat, Task], false).1, Task);
         assert_eq!(choose(Task, vec![Chat, Tasks], false).1, Tasks);
         assert_eq!(choose(Task, vec![Chat, Docs], false).1, Chat);
+        assert_eq!(
+            choose(Chat, vec![Messages, Team], true),
+            (vec![Messages, Team], Messages),
+            "a project has no conversation"
+        );
+        assert_eq!(choose(Messages, vec![Chat], false).1, Chat);
         assert_eq!(Docs.title(), "Docs");
     }
 
@@ -643,12 +656,12 @@ mod tests {
         let card = Card { total: 2, ..Card::default() };
         assert_eq!(
             project_tabs(&card, None),
-            [PanelTab::Chat, PanelTab::Tasks, PanelTab::Team],
+            [PanelTab::Messages, PanelTab::Tasks, PanelTab::Team],
             "the board knows of tasks"
         );
         assert_eq!(
             project_tabs(&card, Some(&story)),
-            [PanelTab::Chat, PanelTab::Tasks, PanelTab::Team, PanelTab::Docs]
+            [PanelTab::Messages, PanelTab::Tasks, PanelTab::Team, PanelTab::Docs]
         );
         let job = Job::default();
         let own = AgentStories {

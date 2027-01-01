@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -27,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 
-/** One agent: how it is, what it is on, Chat, Terminal, Task and Docs, and a line to write to it. */
+/** One agent: the conversation with it, its terminal, what was sent to it with `th msg`, its task and docs, and a line to write to it. */
 @Composable
 fun AgentScreen(graph: FlowGraph, name: String, terminal: Boolean, onOpen: (HomeRoute) -> Unit, onBack: () -> Unit) {
     val state by graph.board.state.collectAsStateWithLifecycle()
@@ -44,8 +45,10 @@ fun AgentScreen(graph: FlowGraph, name: String, terminal: Boolean, onOpen: (Home
     val tasks = story?.tasks.orEmpty() + own?.tasks.orEmpty()
 
     val tabs = buildList {
-        add(PageTab("chat", "Messages"))
+        add(PageTab("chat", "Chat"))
         if (agent?.canBeShown == true) add(PageTab("terminal", "Terminal"))
+        // Only what was sent with `th msg`, not the whole conversation.
+        if (talk?.lines?.isNotEmpty() == true) add(PageTab("messages", "Messages"))
         if (job?.card != null || own?.tasks?.isNotEmpty() == true) add(PageTab("task", "Task"))
         if (docs.isNotEmpty()) add(PageTab("docs", "Docs"))
     }
@@ -58,14 +61,35 @@ fun AgentScreen(graph: FlowGraph, name: String, terminal: Boolean, onOpen: (Home
     val draftKey = "agent:$name"
     val text = graph.board.drafts[draftKey].orEmpty()
     val files = graph.board.files(draftKey)
+    val talking = graph.board.talking(name)
+    val question = talking.question
+    /** Its question can't be answered with words. */
+    val isAskedElsewhere = tab == "chat" && question?.takesWords == false
+    val canSend = files.canGo(text) && !sending && agent != null && !isAskedElsewhere
+    /** Something half-written is there to be sent; it reads that when it gets to it. */
+    val canStop = tab == "chat" && talking.isWorking && talking.conversation?.canType == true && question == null && text.isBlank() && files.items.isEmpty()
+    val focus = LocalFocusManager.current
 
     WhileSeen(storyKey) { storyKey?.let { graph.board.follow(it) } }
     WhileSeen(ownKey) { ownKey?.let { graph.board.follow(it) } }
-    ScrollToEnd(list, talk?.lines?.size ?: 0, tab == "chat")
+    ScrollToEnd(list, talk?.lines?.size ?: 0, tab == "messages")
+    // The question needs the height more than an empty field.
+    LaunchedEffect(isAskedElsewhere) { if (isAskedElsewhere && text.isBlank()) focus.clearFocus() }
 
     fun send() {
-        if (agent == null || sending || !files.canGo(text)) return
+        if (agent == null || !canSend) return
         sending = true
+        if (tab == "chat") {
+            haptics.answered()
+            graph.doing.launch {
+                if (talking.say(files.message(text))) {
+                    graph.board.drafts.remove(draftKey)
+                    files.clear()
+                }
+                sending = false
+            }
+            return
+        }
         refusal = null
         if (agent.needsYou) haptics.answered()
         graph.doing.launch {
@@ -81,13 +105,42 @@ fun AgentScreen(graph: FlowGraph, name: String, terminal: Boolean, onOpen: (Home
         }
     }
 
+    /** Resume, or the line to write to it. */
+    val foot = @Composable {
+        Hairline()
+        if (agent != null && !agent.isLive) {
+            // Nobody reads a message now, so in its place is the way to get it back.
+            Box(Modifier.background(Flow.panelGround).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                ResumeButton(graph, agent, { refusal = it }, Modifier.fillMaxWidth(), main = true) { picked = "terminal" }
+            }
+        } else {
+            val hint = if (tab != "chat" || question == null) "Message $name…" else if (question.takesWords) "Or write your own answer…" else "Answer above first"
+            Composer(
+                text, { graph.board.drafts[draftKey] = it }, hint, "agent.composer", canSend, files, label = "Send message",
+                onStop = if (canStop) ({ graph.doing.launch { talking.stop() } }) else null, stopLabel = "Stop $name",
+                onSend = ::send,
+            )
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(Flow.ground).safeDrawingPadding()) {
-        if (tab == "terminal") {
-            // It scrolls by itself, and needs the height.
-            TopBar(name, onBack) { agent?.let { StateIndicator(Indicator.of(it), Modifier.padding(end = 16.dp)) } }
-            TabRow("agent.tab", tabs, tab) { picked = it }
+        if (tab == "terminal" || tab == "chat") {
+            // These scroll by themselves, and need the height.
+            TopBar(name, onBack, under = agent?.let { "${it.runsOn} · ${it.doing}" }, underColor = if (agent?.needsYou == true) Flow.amber else Flow.muted) {
+                agent?.let { StateIndicator(Indicator.of(it), Modifier.padding(end = 16.dp)) }
+            }
+            if (tabs.size > 1) TabRow("agent.tab", tabs, tab) { picked = it }
             Hairline()
-            Box(Modifier.weight(1f)) { TerminalTab(graph, "agent:$name") }
+            if (tab == "terminal") {
+                Box(Modifier.weight(1f)) { TerminalTab(graph, "agent:$name") }
+                return@Column
+            }
+            TalkPage(talking, graph.doing, Modifier.weight(1f).fillMaxWidth(), if (tabs.any { it.id == "terminal" }) ({ picked = "terminal" }) else null)
+            val why = refusal ?: talking.refusal
+            val beside = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            if (why != null) InlineError(why, beside) { refusal = null; talking.refusal = null }
+            else talking.note?.let { Text(it, beside, style = Type.caption, color = Flow.muted) }
+            foot()
             return@Column
         }
         TopBar(if (list.isPastHeading()) name else "", onBack)
@@ -117,7 +170,7 @@ fun AgentScreen(graph: FlowGraph, name: String, terminal: Boolean, onOpen: (Home
                 Hairline(Modifier.padding(bottom = 16.dp))
             }
             when (tab) {
-                "chat" -> {
+                "messages" -> {
                     when {
                         talk != null && talk.lines.isNotEmpty() -> storyLines(talk.lines)
                         talk != null && agent?.needsYou != true -> item("empty") { Note("No messages yet.", Modifier.onPage()) }
@@ -146,15 +199,7 @@ fun AgentScreen(graph: FlowGraph, name: String, terminal: Boolean, onOpen: (Home
                 "docs" -> items(docs) { DocCard(it, Modifier.onPage()) }
             }
         }
-        Hairline()
-        if (agent != null && !agent.isLive) {
-            // Nobody reads a message now, so in its place is the way to get it back.
-            Box(Modifier.background(Flow.panelGround).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                ResumeButton(graph, agent, { refusal = it }, Modifier.fillMaxWidth(), main = true) { picked = "terminal" }
-            }
-        } else {
-            Composer(text, { graph.board.drafts[draftKey] = it }, "Message $name…", "agent.composer", files.canGo(text) && !sending && agent != null, files, label = "Send message", onSend = ::send)
-        }
+        foot()
     }
 }
 

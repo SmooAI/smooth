@@ -29,9 +29,9 @@ replays.
     - The **overview** is where the app opens: questions that wait for you, with
       a field to answer each, then projects in progress, agents to resume and
       what was finished.
-    - An **agent's page** is its terminal with a panel beside it: what was said
-      and done, its task, and documents. A **project's page** shows
-      everybody's terminals at once, with Chat, Tasks, Team, Docs and Changes.
+    - An **agent's page** is its terminal with a panel beside it: Chat to
+      read and answer it without the terminal, its messages, task and documents. A **project's page** shows
+      everybody's terminals at once, with Messages, Tasks, Team, Docs and Changes.
       Team changes who works on it and on which model.
     - **Start** takes what you want in a sentence, a folder and a team or
       template, and opens the agent it started. **Resume** opens a closed agent

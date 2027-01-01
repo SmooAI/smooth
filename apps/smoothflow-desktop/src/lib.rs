@@ -26,6 +26,7 @@ pub mod pages;
 pub mod paste;
 pub mod pearls;
 pub mod sheet;
+pub mod talking;
 pub mod terminal;
 pub mod theme;
 pub mod updates;

@@ -1,5 +1,5 @@
-//! The panel beside the terminals: the chat with an agent or a project, its
-//! tasks, team, documents and changes. The Mac's `Board/BoardPanel.swift` and
+//! The panel beside the terminals: what was said with an agent or about a
+//! project, its tasks, team, documents and changes. The Mac's `Board/BoardPanel.swift` and
 //! the parts of `Board/BoardParts.swift` a conversation is made of.
 
 use std::rc::Rc;
@@ -176,7 +176,7 @@ impl Workspace {
             .child(self.folder_link(project.repo.clone(), &project.root, cx))
             .child(text(CAPTION, p.muted, pages::project_line(project)));
         let body = match shown {
-            PanelTab::Chat => {
+            PanelTab::Chat | PanelTab::Messages => {
                 let own = story.as_ref().and_then(|s| s.team.as_ref()).map(|team| team.lead.runs_on());
                 self.chat(&place, &project.crew, own.as_deref(), "Tell a new leader how to go on", window, cx)
             }
@@ -202,8 +202,7 @@ impl Workspace {
             work: work.as_ref(),
             has_work: job.about().is_some(),
         };
-        let all = pages::agent_tabs(job, leads.as_ref().map(|pr| &pr.card), stories);
-        let (all, shown) = pages::choose(self.saved.panel_tab, all, stories.is_reading());
+        let (all, shown) = self.agent_tabs(&who.name).unwrap_or_default();
 
         let mut about = row(4.0).child(text(
             CAPTION,
@@ -239,7 +238,7 @@ impl Workspace {
             head = head.child(self.folder_link(name, &root, cx));
         }
         let body = match (shown, &leads) {
-            (PanelTab::Chat, _) => self.chat(&place, std::slice::from_ref(who), None, "", window, cx),
+            (PanelTab::Chat | PanelTab::Messages, _) => self.chat(&place, std::slice::from_ref(who), None, "", window, cx),
             (PanelTab::Tasks, Some(project)) => self.tasks_page(project, work.as_ref(), window, cx),
             (PanelTab::Task | PanelTab::Tasks | PanelTab::Team, _) => task_page(job, work.as_ref(), own.as_ref().map_or(&[], |s| &s.tasks)),
             (PanelTab::Docs, _) => {
@@ -261,6 +260,7 @@ impl Workspace {
         let foot = div().flex_none().p(px(12.0));
         let foot = match crew.first() {
             Some(who) if is_agent && !who.is_live => foot.child(self.main_resume(&who.name, cx)),
+            Some(who) if is_agent && self.talks_with().is_some() => foot.child(self.talk_composer(who, window, cx)),
             _ => foot.child(self.composer(&draft_to(place), crew, own, start, window, cx)),
         };
         column(0.0).flex_1().min_h_0().children(log).child(divider()).child(foot).into_any_element()
@@ -278,6 +278,9 @@ impl Workspace {
     /// The conversation: a part of its own, so that typing below it leaves it.
     pub(crate) fn log_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(place) = self.subject() else { return div().into_any_element() };
+        if let Some(agent) = self.talks_with() {
+            return self.talk_view(&agent, cx);
+        }
         let story = self.story(&place, 0);
         let asks: Vec<Job> = self
             .store

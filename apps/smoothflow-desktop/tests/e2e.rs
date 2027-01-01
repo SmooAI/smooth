@@ -1005,6 +1005,26 @@ fn the_board_answers_opens_resumes_and_starts() {
         c.shown() == Shown::Agent("Ash".into()) && c.terminals.get("agent:Ash").is_some_and(|t| t.line_text(0).starts_with("Ash"))
     });
 
+    // Its conversation, and what one types there.
+    let talk = |c: &Core| c.store.talks.get("Ash").cloned().unwrap_or_default();
+    let last = |c: &Core| {
+        let t = talk(c);
+        t.conversation.and_then(|t| t.items.last().map(|i| i.text.clone())).unwrap_or_default()
+    };
+    app.wait_board(&d, "what was said with it", |c| last(c) == "They are in `src/prices.rs`.");
+    let ash = Place::Agent("Ash".into());
+    app.core.say(&ash, Some("Ash"), None, "please run \"$(it)\"");
+    app.wait_board(&d, "its question", |c| talk(c).question().is_some() && talk(c).sent().count() == 0);
+    assert!(talk(&app.core).is_held(), "this one takes no words");
+    app.core.choose_option("Ash", "q-run", 1);
+    app.wait_board(&d, "what it does then", |c| last(c) == "I will do that.");
+    let calls = kept();
+    let typed = calls["calls"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["args"][0] == "say"))
+        .expect("a call");
+    assert_eq!(typed["args"], serde_json::json!(["say", "--", "Ash", "please run \"$(it)\""]));
+
     app.core.show_new(Some(&shop.to_string_lossy()));
     app.core.form.said = "Sell socks".into();
     app.core.begin();

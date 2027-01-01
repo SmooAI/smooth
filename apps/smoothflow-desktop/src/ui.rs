@@ -37,9 +37,12 @@ gpui_kit::assets::icon_assets!(
         CircleArrowUp,
         MessageSquare,
         List,
+        Circle,
         CircleDot,
         ArrowRight,
-        Orbit
+        Orbit,
+        Paperclip,
+        CircleAlert
     ]
 );
 
@@ -451,4 +454,40 @@ pub fn prose(id: impl Into<ElementId>, said: &str, ty: Type, color: Ink) -> Div 
         .font_weight(ty.1)
         .text_color(c(color))
         .child(view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AssetSource as _, Icons};
+
+    /// One that isn't in the list above is an empty space, and nothing says so.
+    #[test]
+    fn every_icon_used_is_brought_along() {
+        let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let (mut seen, mut missing) = (0, Vec::new());
+        for file in std::fs::read_dir(src)
+            .expect("src")
+            .filter_map(|f| f.ok().map(|f| f.path()))
+            .filter(|f| f.is_file())
+        {
+            let code = std::fs::read_to_string(&file).expect("code");
+            for after in code.split("IconName::").skip(1) {
+                let name: String = after.chars().take_while(char::is_ascii_alphanumeric).collect();
+                if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    continue;
+                }
+                let kebab: String = name
+                    .chars()
+                    .enumerate()
+                    .flat_map(|(i, c)| (i > 0 && c.is_ascii_uppercase()).then_some('-').into_iter().chain([c.to_ascii_lowercase()]))
+                    .collect();
+                if !matches!(Icons.load(&format!("icons/{kebab}.svg")), Ok(Some(_))) {
+                    missing.push(name);
+                }
+                seen += 1;
+            }
+        }
+        assert!(missing.is_empty(), "{missing:?}");
+        assert!(seen > 20, "{seen}");
+    }
 }

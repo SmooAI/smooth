@@ -97,6 +97,8 @@ pub struct Ui {
     pub drag: Option<Divider>,
     /// The chat on screen: whose, its scroll position, and how long it was.
     pub log: Option<(Place, ScrollHandle, usize)>,
+    /// The conversation on screen.
+    pub talk: Option<crate::talk_view::TalkLog>,
     pub found: ScrollHandle,
     /// The repos whose models and templates were asked for since the page
     /// changed.
