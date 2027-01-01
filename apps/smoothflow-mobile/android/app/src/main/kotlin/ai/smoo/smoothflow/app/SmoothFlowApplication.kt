@@ -13,6 +13,7 @@ import ai.smoo.smoothflow.app.guard.ChipKey
 import ai.smoo.smoothflow.app.guard.FaceKey
 import ai.smoo.smoothflow.app.guard.GuardProblem
 import ai.smoo.smoothflow.app.guard.PhoneApproval
+import ai.smoo.smoothflow.app.screen.MacAgents
 import ai.smoo.smoothflow.app.screen.MacScreen
 import ai.smoo.smoothflow.app.store.FlowSettings
 import ai.smoo.smoothflow.app.store.FlowSettingsRepository
@@ -59,13 +60,19 @@ class FlowGraph(app: Application) {
     /** Sign-ins on the Mac that this phone may approve. */
     val approvals = Approvals({ face }, secure.text("approvals")) { client.askBoard("vault", it) }
 
+    /** Agents that use the Mac's apps. */
+    val macAgents = MacAgents { client.askBoard("agents", JsonObject(emptyMap())) }
+
     /** The Mac's screen, while it is looked at. */
     var watched by mutableStateOf<MacScreen?>(null)
         private set
 
-    fun watch() {
+    fun watch(atAgent: Boolean = false) {
         watched?.close()
-        watched = screen().also(MacScreen::open)
+        watched = screen().apply {
+            goesToAgent = atAgent
+            open()
+        }
     }
 
     fun unwatch() {

@@ -54,6 +54,9 @@ data class ScreenWindow private constructor(
     /** There at once. */
     fun jump(to: Spot) = at(to.x, to.y)
 
+    /** All of a part of the display, as large as it goes. */
+    fun show(r: Area) = copy(zoom = min(max(min(view.width / max(r.width, 1.0), view.height / max(r.height, 1.0)), whole), MOST)).at(r.x + r.width / 2, r.y + r.height / 2)
+
     /** One frame of the way there, the same speed at any frame rate. */
     fun glide(to: Spot, seconds: Double): ScreenWindow {
         val k = 1 - exp(-12 * min(max(seconds, 0.0), 0.1))

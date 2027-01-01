@@ -29,6 +29,7 @@ data class Extent(val width: Double, val height: Double) {
 data class Area(val x: Double, val y: Double, val width: Double, val height: Double) {
     val right get() = x + width
     val bottom get() = y + height
+    val middle get() = Spot(x + width / 2, y + height / 2)
 
     operator fun contains(p: Spot) = p.x >= x && p.x < right && p.y >= y && p.y < bottom
 }
@@ -42,6 +43,15 @@ object ScreenTalk {
     data class Look(val display: Long, val rect: Area, /** The picture it wants for that, in pixels. */ val width: Int, val height: Int)
 
     enum class Button { LEFT, MIDDLE, RIGHT }
+
+    enum class Answer {
+        /** For an hour. */
+        ONCE,
+
+        /** Until SmoothFlow quits. */
+        ALWAYS,
+        NO,
+    }
 
     sealed interface FromPhone {
         data class See(val look: Look) : FromPhone
@@ -62,6 +72,18 @@ object ScreenTalk {
 
         /** Written like "cmd+shift+s", "return" or "down". */
         data class Key(val name: String) : FromPhone
+
+        /**
+         * Tell me about agents. Said now and then: it shows that this phone is still there. Only to a
+         * Mac with [Display.tellsAgents], as the ones below.
+         */
+        data object Agents : FromPhone
+
+        /** Counts only while that very question shows. */
+        data class Answer(val question: String, val with: ScreenTalk.Answer) : FromPhone
+        data object StopAgents : FromPhone
+        data object TakeOver : FromPhone
+        data object HandBack : FromPhone
     }
 
     data class Display(
@@ -74,12 +96,17 @@ object ScreenTalk {
         val origin: Spot? = null,
         /** Whether the Mac may be used, not only seen. null from a Mac that can't yet. */
         val takesInput: Boolean? = null,
+        /** Whether the Mac knows about agents here. Both sides give up on a word they don't know. */
+        val tellsAgents: Boolean? = null,
     ) {
         val place get() = Area(origin?.x ?: 0.0, origin?.y ?: 0.0, size.width, size.height)
     }
 
     /** Stands for all displays together, arranged as they are on the Mac. */
     const val EVERYTHING = 0L
+
+    /** Stands for the window an agent uses. It is only to look at. */
+    const val AGENT_WINDOW = 0xFFFFFFFFL
 
     /** The nearest place the pointer can be: displays of different sizes leave corners without one. */
     fun kept(p: Spot, on: Long, all: List<Display>): Spot {
@@ -94,6 +121,21 @@ object ScreenTalk {
     data class Displays(val all: List<Display>) : FromMac
     data class Pointer(val display: Long, val at: Spot) : FromMac
     data class Ended(val why: String) : FromMac
+
+    /** Agents that use the Mac: all of it, each time something changes. */
+    data class Agents(
+        val work: Work? = null,
+        val question: Question? = null,
+        /** Somebody took over, and agents wait. */
+        val isHeld: Boolean = false,
+        /** The agent's window, to be looked at like a display. */
+        val window: Display? = null,
+    ) : FromMac {
+        data class Work(val agent: String, val app: String)
+
+        /** [isSensitive]: this app may not be allowed for good. */
+        data class Question(val id: String, val agent: String, val app: String, val isSensitive: Boolean)
+    }
 
     class Picture(
         val number: Long,
@@ -127,6 +169,11 @@ object ScreenTalk {
             is FromPhone.Scroll -> "scroll" to first(pair(m.by.width, m.by.height))
             is FromPhone.Type -> "type" to first(JsonPrimitive(m.text))
             is FromPhone.Key -> "key" to first(JsonPrimitive(m.name))
+            FromPhone.Agents -> "agents" to JsonObject(emptyMap())
+            is FromPhone.Answer -> "answer" to JsonObject(mapOf("question" to JsonPrimitive(m.question), "with" to JsonPrimitive(m.with.name.lowercase())))
+            FromPhone.StopAgents -> "stopAgents" to JsonObject(emptyMap())
+            FromPhone.TakeOver -> "takeOver" to JsonObject(emptyMap())
+            FromPhone.HandBack -> "handBack" to JsonObject(emptyMap())
         }
         return JsonObject(mapOf(said)).toString().toByteArray()
     }
@@ -155,8 +202,16 @@ object ScreenTalk {
         m.obj("pointer")?.let { return Pointer(it.need("display").long, spot(it.getValue("at"))) }
         m.obj("ended")?.let { return Ended(it.str("_0") ?: throw GuardProblem(UPDATE)) }
         if (m.obj("asking") != null) return Asking
+        m.obj("agents")?.let { return agents(it.obj("_0") ?: throw GuardProblem(UPDATE)) }
         throw GuardProblem(UPDATE)
     }
+
+    private fun agents(a: JsonObject) = Agents(
+        a.obj("work")?.let { Agents.Work(it.need("agent").content, it.need("app").content) },
+        a.obj("question")?.let { Agents.Question(it.need("id").content, it.need("agent").content, it.need("app").content, it.flag("isSensitive")) },
+        a.flag("isHeld"),
+        a.obj("window")?.let(::display),
+    )
 
     private fun display(d: JsonObject) = Display(
         d.need("id").long,
@@ -165,9 +220,11 @@ object ScreenTalk {
         d.need("scale").double,
         d["origin"]?.takeIf { it is JsonArray }?.let(::spot),
         (d["takesInput"] as? JsonPrimitive)?.booleanOrNull,
+        (d["tellsAgents"] as? JsonPrimitive)?.booleanOrNull,
     )
 
     private fun JsonObject.need(key: String) = this[key]?.jsonPrimitive ?: throw GuardProblem(UPDATE)
+    private fun JsonObject.flag(key: String) = need(key).booleanOrNull ?: throw GuardProblem(UPDATE)
     private fun JsonObject.getValue(key: String) = this[key] ?: throw GuardProblem(UPDATE)
     private fun spot(e: JsonElement): Spot = e.jsonArray.let { a ->
         if (a.size != 2) throw GuardProblem(UPDATE)
