@@ -290,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
         time.sleep(PRE)
         self._event(None, chunk({"role": "assistant", "content": ""}))
         if kind in ("tool", "question"):
-            call = {"index": 0, "id": "call_" + uuid.uuid4().hex[:8], "type": "function", "function": {"name": tool, "arguments": json.dumps(tool_call(kind, tool))}}
+            call = {"index": 0, "id": "call_" + uuid.uuid4().hex[:8], "type": "function", "function": {"name": tool, "arguments": json.dumps({"command": CMD, "description": "make a marker directory"} if kind == "tool" else tool_call(kind, tool))}}
             self._event(None, chunk({"tool_calls": [call]}))
             self._event(None, chunk({}, "tool_calls"))
         else:

@@ -470,7 +470,7 @@ fn named(model: &Value) -> Option<String> {
 }
 
 /// Text of a message whose content is a string or a list of typed parts.
-fn text_of(content: &Value) -> String {
+pub fn text_of(content: &Value) -> String {
     match content {
         Value::String(s) => s.trim().to_string(),
         Value::Array(parts) => parts
@@ -634,6 +634,18 @@ fn codex(home: &Path, id: &str) -> Option<Session> {
     Some(s)
 }
 
+/// What a message of `OpenCode` says. Since 2.6 its parts have a table of their own,
+/// and the message itself has none.
+pub fn with_opencode_parts(db: &Connection, message: &str, mut data: Value) -> Value {
+    if data["content"].as_array().is_some_and(Vec::is_empty) {
+        let parts = db
+            .prepare("SELECT data FROM session_part WHERE message_id = ?1 ORDER BY ordinal")
+            .and_then(|mut q| q.query_map([message], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>());
+        data["content"] = parts.unwrap_or_default().iter().filter_map(|p| serde_json::from_str::<Value>(p).ok()).collect();
+    }
+    data
+}
+
 fn opencode(home: &Path, id: &str) -> Option<Session> {
     let db = open_db(&home.join(".local/share/opencode/opencode.db"))?;
     // `session_v2` is OpenCode 2's table; OpenCode 1 kept titles in `session`.
@@ -646,17 +658,32 @@ fn opencode(home: &Path, id: &str) -> Option<Session> {
         .filter(|t| !t.starts_with("New session"))
         .unwrap_or_default();
     let mut s = Session { title, ..Session::default() };
-    let Ok(mut q) =
-        db.prepare("SELECT type, time_updated, data FROM session_message WHERE session_id = ?1 AND type IN ('user','assistant') ORDER BY seq DESC LIMIT 20")
-    else {
+    let Ok(mut q) = db.prepare(
+        "SELECT type, time_updated, data, id FROM session_message WHERE session_id = ?1 AND type IN ('user','assistant','idle') ORDER BY seq DESC LIMIT 20",
+    ) else {
         return Some(s);
     };
-    let rows: Vec<(String, i64, String)> = q
-        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    let rows: Vec<(String, i64, String, String)> = q
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default();
-    for (who, at, data) in rows.into_iter().rev() {
+    for (who, at, data, message) in rows.into_iter().rev() {
         let Ok(d) = serde_json::from_str::<Value>(&data) else { continue };
+        let d = with_opencode_parts(&db, &message, d);
+        let is_open = match who.as_str() {
+            "user" => true,
+            "assistant" => d["error"].is_null() && (d["time"]["completed"].is_null() || d["finish"] == "tool-calls"),
+            // The end of a turn, in newer ones.
+            _ => false,
+        };
+        let age = (Utc::now() - DateTime::from_timestamp_millis(at).unwrap_or_default())
+            .to_std()
+            .unwrap_or_default();
+        s.is_open = is_open && age < OPEN_TURN;
+        s.is_working = is_mid_turn(age, is_open);
+        if who == "idle" {
+            continue;
+        }
         if who == "assistant" {
             s.model = named(&d["model"]["id"]).or(s.model);
         }
@@ -678,7 +705,7 @@ fn antigravity_log(home: &Path, id: &str) -> PathBuf {
 }
 
 /// The prompt is followed by the time, settings and the like.
-fn antigravity_request(content: &str) -> &str {
+pub fn antigravity_request(content: &str) -> &str {
     content
         .split_once("<USER_REQUEST>")
         .and_then(|(_, rest)| rest.split_once("</USER_REQUEST>"))
@@ -749,6 +776,12 @@ pub fn log_of(dirs: &Dirs, harness: &str, id: &str) -> Option<PathBuf> {
         "opencode" => None,
         _ => claude_transcript(&dirs.home, id),
     }
+}
+
+/// Whether a turn of this session is running, by what its log says.
+pub fn is_mid_turn_of(dirs: &Dirs, harness: &str, id: &str) -> bool {
+    let (_, s) = read_session(dirs, harness, &[id.to_string()]);
+    s.is_open
 }
 
 /// `None` when there is no log. Not for OpenCode, whose sessions any number of
@@ -1154,14 +1187,42 @@ mod tests {
         let db = Connection::open(dir.join("opencode.db")).unwrap();
         db.execute_batch(
             r#"CREATE TABLE session_v2 (id TEXT, title TEXT);
-               CREATE TABLE session_message (session_id TEXT, type TEXT, seq INTEGER, time_updated INTEGER, data TEXT);
+               CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_updated INTEGER, data TEXT);
                INSERT INTO session_v2 VALUES ('o1', 'Tidy docs'), ('o2', NULL);
-               INSERT INTO session_message VALUES ('o1', 'user', 1, 1, '{"text":"tidy"}'), ('o1', 'assistant', 2, 1798055920415, '{"model":{"providerID":"openai","id":"gpt-5.6-sol"},"content":[{"type":"text","text":"Tidied"}]}');"#,
+               INSERT INTO session_message VALUES ('m1', 'o1', 'user', 1, 1, '{"text":"tidy"}'), ('m2', 'o1', 'assistant', 2, 1798055920415, '{"model":{"providerID":"openai","id":"gpt-5.6-sol"},"content":[{"type":"text","text":"Tidied"}]}');"#,
         )
         .unwrap();
         let s = opencode(&d.home, "o1").unwrap();
         assert_eq!((s.title.as_str(), s.last_words()), ("Tidy docs", "Tidied"));
         assert_eq!(s.model.as_deref(), Some("gpt-5.6-sol"));
+        // Newer ones keep what was said beside the message.
+        db.execute_batch(
+            r#"CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, data TEXT);
+               INSERT INTO session_message VALUES ('m3', 'o1', 'assistant', 3, 1798055920415, '{"content":[]}');
+               INSERT INTO session_part VALUES ('m3', 1, '{"type":"text","text":"and swept"}'), ('m3', 0, '{"type":"text","text":"Dusted"}');"#,
+        )
+        .unwrap();
+        let last = opencode(&d.home, "o1").unwrap().last_words().to_string();
+        assert!(last.starts_with("Dusted") && last.ends_with("and swept"), "{last}");
+        assert!(!opencode(&d.home, "o1").unwrap().is_open, "years ago");
+        let now = Utc::now().timestamp_millis();
+        for (n, kind, data, is_open) in [
+            (4, "user", r#"{"text":"more"}"#, true),
+            (5, "assistant", r#"{"content":[],"time":{"created":1}}"#, true),
+            (6, "assistant", r#"{"content":[],"time":{"completed":1},"finish":"tool-calls"}"#, true),
+            (7, "assistant", r#"{"content":[],"time":{"completed":1},"finish":"stop"}"#, false),
+            (8, "user", r#"{"text":"again"}"#, true),
+            (9, "assistant", r#"{"content":[],"time":{"created":1},"error":{"type":"aborted"}}"#, false),
+            (10, "user", r#"{"text":"again"}"#, true),
+            (11, "idle", "{}", false),
+        ] {
+            db.execute(
+                "INSERT INTO session_message VALUES ('x', 'o1', ?1, ?2, ?3, ?4)",
+                rusqlite::params![kind, n, now, data],
+            )
+            .unwrap();
+            assert_eq!(is_mid_turn_of(&d, "opencode", "o1"), is_open, "{n}");
+        }
         let new = opencode(&d.home, "o2").unwrap();
         assert_eq!((new.title.as_str(), new.model), ("", None));
     }

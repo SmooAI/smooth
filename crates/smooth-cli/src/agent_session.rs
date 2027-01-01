@@ -867,7 +867,7 @@ enum Running {
 
 /// The harness session of an agent. One that has been running since before th
 /// noted sessions with the mail gets it noted now, for everything else that asks.
-fn session_of(store: &MailStore, dirs: &Dirs, agent: &MailAgent) -> Result<Option<String>> {
+pub fn session_of(store: &MailStore, dirs: &Dirs, agent: &MailAgent) -> Result<Option<String>> {
     if let Some(known) = store.session_of(&agent.name)? {
         return Ok(Some(known).filter(|s| is_safe_id(s)));
     }

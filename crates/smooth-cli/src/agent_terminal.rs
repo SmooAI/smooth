@@ -134,6 +134,19 @@ pub fn type_text(name: &str, text: &str) {
     }
 }
 
+/// Several lines at once, taken as one piece by a program that knows pasting.
+pub fn paste(name: &str, text: &str) {
+    if is_ours(name) {
+        ours::paste(name, text);
+        return;
+    }
+    let buffer = format!("th-{}", uuid::Uuid::new_v4().simple());
+    let set = tmux().args(["set-buffer", "-b", &buffer, "--", text]).output();
+    if set.is_ok_and(|o| o.status.success()) {
+        let _ = tmux().args(["paste-buffer", "-p", "-d", "-b", &buffer, "-t", &format!("={name}:")]).output();
+    }
+}
+
 /// `key` is a tmux key name: Enter, Down.
 pub fn press(name: &str, key: &str) {
     if is_ours(name) {
@@ -266,6 +279,7 @@ mod ours {
         None
     }
     pub const fn type_text(_: &str, _: &str) {}
+    pub const fn paste(_: &str, _: &str) {}
     pub const fn press(_: &str, _: &str) {}
 }
 

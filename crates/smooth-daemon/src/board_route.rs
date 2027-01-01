@@ -208,6 +208,10 @@ pub fn board_router(state: BoardState) -> Router {
         .route("/api/board/create", post(create))
         .route("/api/board/rename", post(rename))
         .route("/api/board/resume", post(resume))
+        .route("/api/board/talk", get(talk))
+        .route("/api/board/say", post(say))
+        .route("/api/board/stop", post(stop))
+        .route("/api/board/answer", post(choose))
         .route("/api/board/teams", get(teams))
         .route("/api/board/team", post(team))
         .route("/api/board/template", post(template))
@@ -243,6 +247,11 @@ pub async fn answer(st: BoardState, what: &str, with: Value) -> (StatusCode, Val
             "create" => create(st, Json(read(with)?)).await,
             "rename" => rename(st, Json(read(with)?)).await,
             "resume" => resume(st, Json(read(with)?)).await,
+            // No more than an agent's terminal gives, which is on this line too.
+            "talk" => talk(st, Query(read(with)?)).await,
+            "say" => say(st, Json(read(with)?)).await,
+            "stop" => stop(st, Json(read(with)?)).await,
+            "answer" => choose(st, Json(read(with)?)).await,
             "team" => team(st, Json(read(with)?)).await,
             "template" => template(st, Json(read(with)?)).await,
             "vault" => vault(&st.guard, with).await,
@@ -524,6 +533,57 @@ async fn resume(State(st): State<BoardState>, Json(b): Json<ResumeBody>) -> Resu
     let done = st.run(None, &["resume", "--", &b.agent]).await?;
     *st.overview.lock().await = None;
     Ok(Json(done))
+}
+
+/// An agent's conversation, a page at a time: the end, what came before a place,
+/// what came after one, or all of a single step (SMOODEV-4341).
+#[derive(Deserialize)]
+struct TalkQuery {
+    agent: String,
+    #[serde(default)]
+    before: Option<u64>,
+    #[serde(default)]
+    after: Option<u64>,
+    #[serde(default)]
+    step: Option<String>,
+}
+
+async fn talk(State(st): State<BoardState>, Query(q): Query<TalkQuery>) -> Result<Json<Value>, Failure> {
+    let flags = [
+        q.before.map(|n| format!("--before={n}")),
+        q.after.map(|n| format!("--after={n}")),
+        q.step.map(|s| format!("--step={s}")),
+    ];
+    let mut args = vec!["talk"];
+    args.extend(flags.iter().flatten().map(String::as_str));
+    args.extend(["--", &q.agent]);
+    st.run(None, &args).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct SayBody {
+    agent: String,
+    text: String,
+}
+
+async fn say(State(st): State<BoardState>, Json(b): Json<SayBody>) -> Result<Json<Value>, Failure> {
+    st.run(None, &["say", "--", &b.agent, &b.text]).await.map(Json)
+}
+
+async fn stop(State(st): State<BoardState>, Json(b): Json<ResumeBody>) -> Result<Json<Value>, Failure> {
+    st.run(None, &["stop", "--", &b.agent]).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct ChooseBody {
+    agent: String,
+    question: String,
+    /// From 0.
+    option: usize,
+}
+
+async fn choose(State(st): State<BoardState>, Json(b): Json<ChooseBody>) -> Result<Json<Value>, Failure> {
+    st.run(None, &["answer", "--", &b.agent, &b.question, &b.option.to_string()]).await.map(Json)
 }
 
 #[derive(Deserialize)]
@@ -852,6 +912,9 @@ mod tests {
             ("begin", json!({ "said": "x", "clone": "a/b" }), "begin --clone=a/b -- x"),
             ("rename", json!({ "root": root, "id": "th-1", "name": "-x y" }), "rename -- th-1 -x y"),
             ("resume", json!({ "agent": "-ada" }), "resume -- -ada"),
+            ("say", json!({ "agent": "ada", "text": "-x y" }), "say -- ada -x y"),
+            ("stop", json!({ "agent": "-ada" }), "stop -- -ada"),
+            ("answer", json!({ "agent": "ada", "question": "ab12", "option": 1 }), "answer -- ada ab12 1"),
             ("team", json!({ "root": root, "id": "th-1", "team": team }), "team -- th-1 {lead:1}"),
             ("template", json!({ "root": root, "name": "Mine", "team": team }), "template -- Mine {lead:1}"),
             ("template", json!({ "root": root, "name": "Mine" }), "template -- Mine"),
@@ -900,6 +963,28 @@ mod tests {
             assert_eq!((status, said["args"].as_str()), (StatusCode::OK, Some(want)), "{said}");
             let (status, _) = answer(state(root), what, json!({ "root": "/etc", "path": "/etc/passwd" })).await;
             assert_eq!(status, StatusCode::NOT_FOUND);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_conversation_comes_a_page_at_a_time() {
+        for (with, want) in [
+            (json!({ "agent": "-ada" }), "talk -- -ada"),
+            (json!({ "agent": "ada", "before": 12 }), "talk --before=12 -- ada"),
+            (json!({ "agent": "ada", "after": 0 }), "talk --after=0 -- ada"),
+            (json!({ "agent": "ada", "step": "12.0" }), "talk --step=12.0 -- ada"),
+        ] {
+            let (status, said) = answer(state("/r"), "talk", with).await;
+            assert_eq!((status, said["args"].as_str()), (StatusCode::OK, Some(want)), "{said}");
+        }
+        let (status, said) = ask(app("/r"), "GET", "/api/board/talk?agent=ada&after=7", "tok", json!({})).await;
+        assert_eq!((status, said["args"].as_str()), (StatusCode::OK, Some("talk --after=7 -- ada")));
+        for (what, with) in [
+            ("talk", json!({ "agent": "ada", "after": -1 })),
+            ("say", json!({ "agent": "ada" })),
+            ("answer", json!({ "agent": "ada", "question": "x", "option": -1 })),
+        ] {
+            assert_eq!(answer(state("/r"), what, with).await.0, StatusCode::BAD_REQUEST, "{what}");
         }
     }
 
