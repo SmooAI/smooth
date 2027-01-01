@@ -19,8 +19,8 @@ concurrency:
 jobs:
     testflight:
         if: github.ref == 'refs/heads/main'
-        # App Store Connect takes only builds made with the iOS 26 SDK or newer.
-        runs-on: macos-26
+        # From April 2027 App Store Connect takes only builds made with the iOS 27 SDK or newer.
+        runs-on: xcode-27
         timeout-minutes: 60
         env:
             ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

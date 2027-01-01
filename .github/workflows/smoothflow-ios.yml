@@ -25,7 +25,8 @@ concurrency:
 
 jobs:
     build:
-        runs-on: macos-latest
+        # Same as smoothflow-ios-release.yml, so that what is tested is what is sent.
+        runs-on: xcode-27
         timeout-minutes: 60
         defaults:
             run:
@@ -53,10 +54,10 @@ jobs:
             - name: GhosttyKit (pinned prebuilt)
               run: ios/scripts/ensure-ghosttykit.sh
 
-            # Whichever iPhone this image has: names change with every Xcode.
+            # Whichever iPhone Pro this image has: names change with every Xcode.
             - name: Start a simulator
               run: |
-                  udid=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+                  udid=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | test("^iPhone.*Pro$"))] | last | .udid')
                   xcrun simctl bootstatus "$udid" -b
                   echo "UDID=$udid" >> "$GITHUB_ENV"
                   # The first look at the photos stops a new simulator for half a minute, sockets
@@ -76,9 +77,9 @@ jobs:
                       -resultBundlePath build/SmoothFlow.xcresult -retry-tests-on-failure -test-iterations 2 \
                       CODE_SIGNING_ALLOWED=NO | xcbeautify
 
-            # Failure screenshots live in the result bundle.
+            # Screenshots live in the result bundle.
             - name: Upload test results
-              if: failure()
+              if: always()
               uses: actions/upload-artifact@v4
               with:
                   name: smoothflow-ios-xcresult
