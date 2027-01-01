@@ -38,6 +38,10 @@ page is composed, so what has to outlast opening another page belongs there.
   added. Until a real phone has shown otherwise, don't count on the second.
 - **The Mac's screen** is decoded by `MediaCodec`. `Hevc.inOrder` tells the decoder that pictures come
   in order, or some phones hold several back.
+- **Agents that use the Mac** ([on the iPhone](SmoothFlow-iOS.md#agents-that-use-the-mac)): the same row
+  on Home (`MacAgents`), strip and question (`AgentViews.kt`). On a phone that can't open the Mac's
+  screen, before Android 12, the row only says what goes on. With the filter on "Needs you", Home
+  doesn't call itself empty while an agent asks.
 - **Files that were opened or attached** are copies in the app's cache, wiped later. HTML files open
   without scripts and without the network, laid out as wide as the phone.
 - **The QR code** is read by Google's code scanner, so the app needs no camera permission. A phone
@@ -110,6 +114,8 @@ Seen only on an emulator, or not at all. Each needs a real phone:
       gone, and the app has to say so. The emulator kept it.
 - [ ] A real Mac over Tailscale: pairing, terminals, the Mac's screen, a sign-in, each with SmoothFlow on
       that Mac and not the mock. The connection drops and comes back.
+- [ ] An agent that uses an app on a real Mac: its window, a question answered from the phone, Take over,
+      Hand back, Stop, and the stop after the phone was gone for ten minutes.
 - [ ] The key is in StrongBox on a phone that has it, and a phone without it works too.
 - [ ] A sign-in approved with a real finger. The UI tests use a pretend key there.
 - [ ] Attaching: Take Photo, Files and Paste Picture. The tests cover only Photos.

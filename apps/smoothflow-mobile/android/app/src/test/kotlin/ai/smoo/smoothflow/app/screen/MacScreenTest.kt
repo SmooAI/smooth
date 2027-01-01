@@ -44,6 +44,7 @@ private class PretendMac : WebSocket.Factory {
     /** Somebody in between would like to skip the question. */
     var skipsAsking = false
     var refuses: String? = null
+    var displays = """{"displays":{"_0":[{"id":1,"name":"One","size":[100,100],"scale":2}]}}"""
     val lines = CopyOnWriteArrayList<Line>()
 
     override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket = Line(listener).also(lines::add)
@@ -65,7 +66,7 @@ private class PretendMac : WebSocket.Factory {
 
         fun say(json: String) = raw(aead(keys!!.second).encrypt(nonce(sent++), byteArrayOf(0) + json.toByteArray(), ByteArray(0)))
         fun raw(b: ByteArray) = listener.onMessage(this, b.toByteString())
-        fun displays() = say("""{"displays":{"_0":[{"id":1,"name":"One","size":[100,100],"scale":2}]}}""")
+        fun displays() = say(displays)
 
         override fun send(bytes: ByteString): Boolean {
             if (isClosed) return false
@@ -485,6 +486,202 @@ class MacScreenTest {
     }
 
     // The keyboard
+
+    // Agents
+
+    private val window = ScreenTalk.Display(ScreenTalk.AGENT_WINDOW, "Notes", Extent(800.0, 600.0), 2.0, Spot(2700.0, 100.0), false)
+    private val ivy = ScreenTalk.Agents.Work("ivy", "Notes")
+    private fun work(isHeld: Boolean = false, at: ScreenTalk.Display? = window) = ScreenTalk.Agents(ivy, isHeld = isHeld, window = at)
+
+    /** A Mac with two displays that tells about agents, and what this phone said to it. */
+    private fun telling(takesInput: Boolean = true): Pair<MacScreen, MutableList<ScreenTalk.FromPhone>> {
+        val said = ArrayList<ScreenTalk.FromPhone>()
+        val s = screen()
+        s.onSay = { if (it !is ScreenTalk.FromPhone.See) said += it }
+        s.resized(Extent(400.0, 800.0))
+        s.began(
+            listOf(ScreenTalk.Display(ScreenTalk.EVERYTHING, "All displays", Extent(4480.0, 1440.0), 2.0, Spot(0.0, 0.0)), one.copy(id = 5, origin = Spot(0.0, 0.0)), two.copy(id = 6, origin = Spot(2560.0, 0.0)))
+                .map { it.copy(takesInput = takesInput, tellsAgents = true) },
+        )
+        return s to said
+    }
+
+    private fun assertSeesAllOfTheWindow(s: MacScreen) {
+        val r = s.window!!.rect
+        assertTrue("$r", r.x <= 140 && r.right >= 940 && r.y <= 100 && r.bottom >= 700)
+    }
+
+    @Test
+    fun `only a Mac that tells is asked about agents`() {
+        val (old, before) = usable()
+        for (i in 0 until 100) old.frame(i.toDouble())
+        assertFalse("an older Mac gives up on it", ScreenTalk.FromPhone.Agents in before)
+        assertNull(old.agents)
+        val (s, said) = telling()
+        assertEquals(listOf(ScreenTalk.FromPhone.Agents), said)
+        // Now and then, so that the Mac knows this phone is still there.
+        for (i in 0 until 60) s.frame(100.0 + i)
+        assertEquals(3, said.count { it == ScreenTalk.FromPhone.Agents })
+    }
+
+    @Test
+    fun `watching shows all of the window and clicks nothing`() {
+        val (s, said) = telling()
+        s.moved(0, Spot(100.0, 100.0))
+        s.heard(work())
+        assertFalse("not by itself", s.isWatching)
+        s.watch(true)
+        assertTrue(s.isWatching)
+        assertEquals(0.5, s.window!!.zoom, 0.0)
+        assertNull(s.pointer)
+        s.moved(5, Spot(1.0, 1.0))
+        assertTrue("the Mac's pointer has no part in it", s.isWatching)
+        s.click()
+        s.type("a")
+        s.key("return")
+        assertEquals(listOf(ScreenTalk.FromPhone.Agents), said)
+        // It grows on the Mac: still all of it. Closer up it stays as close.
+        s.heard(work(at = window.copy(size = Extent(1600.0, 1200.0))))
+        assertEquals(0.25, s.window!!.zoom, 0.0)
+        s.window = s.window!!.pinch(1.0, Spot(0.0, 0.0))
+        s.heard(work())
+        assertEquals(1.0, s.window!!.zoom, 0.0)
+        s.watch(false)
+        assertEquals(ScreenTalk.EVERYTHING, s.display!!.id)
+    }
+
+    @Test
+    fun `the window gone it is the screen again`() {
+        val (s, _) = telling()
+        s.heard(work())
+        s.watch(true)
+        s.heard(ScreenTalk.Agents())
+        assertEquals(ScreenTalk.EVERYTHING, s.display!!.id)
+        assertTrue(s.window != null)
+    }
+
+    @Test
+    fun `taking over goes to the window on its display and back`() {
+        val (s, said) = telling()
+        s.heard(work())
+        s.watch(true)
+        s.takeOver()
+        assertTrue("until the Mac says that agents wait", s.isWatching)
+        s.heard(work(isHeld = true))
+        assertEquals(6L, s.display!!.id)
+        assertTrue(s.isUsable)
+        s.frame(10.0)
+        assertSpot(Spot(540.0, 400.0), s.pointer)
+        assertSeesAllOfTheWindow(s)
+        assertEquals(listOf(ScreenTalk.FromPhone.TakeOver, ScreenTalk.FromPhone.Point(6, Spot(540.0, 400.0))), said.takeLast(2))
+        // It stays where the person goes from there.
+        s.choose(s.displays[1])
+        s.heard(work(isHeld = true))
+        assertEquals(5L, s.display!!.id)
+        s.handBack()
+        s.heard(work(isHeld = true))
+        assertEquals("the Mac hasn't heard it yet", 5L, s.display!!.id)
+        s.heard(work())
+        assertTrue(s.isWatching)
+        assertEquals(ScreenTalk.FromPhone.HandBack, said.last())
+        s.stopAgents()
+        assertEquals(ScreenTalk.FromPhone.StopAgents, said.last())
+    }
+
+    /** The Mac drops what is clicked while it thinks the phone looks at the window. */
+    @Test
+    fun `the Mac hears where it looks before the pointer`() {
+        val (s, _) = telling()
+        val said = ArrayList<ScreenTalk.FromPhone>()
+        s.onSay = said::add
+        s.heard(work())
+        s.watch(true)
+        s.frame(10.0)
+        s.takeOver()
+        s.heard(work(isHeld = true))
+        said.clear()
+        s.frame(10.01)
+        assertEquals("$said", 6L, (said.first() as ScreenTalk.FromPhone.See).look.display)
+        assertTrue("$said", ScreenTalk.FromPhone.Point(6, Spot(540.0, 400.0)) in said)
+    }
+
+    @Test
+    fun `taken over at the Mac, a phone elsewhere stays there`() {
+        val (s, _) = telling()
+        s.choose(s.displays[1])
+        s.heard(work())
+        s.heard(work(isHeld = true))
+        assertEquals(5L, s.display!!.id)
+    }
+
+    @Test
+    fun `from Home it goes to the agent`() {
+        val (s, _) = telling()
+        s.goesToAgent = true
+        s.heard(ScreenTalk.Agents(question = ScreenTalk.Agents.Question("q", "ivy", "Notes", false)))
+        assertFalse(s.isWatching)
+        s.heard(work())
+        assertTrue(s.isWatching)
+        s.watch(false)
+        s.heard(work())
+        assertFalse("once", s.isWatching)
+    }
+
+    @Test
+    fun `a Mac that is only seen shows what was taken over`() {
+        val (s, said) = telling(takesInput = false)
+        s.heard(work())
+        s.takeOver()
+        s.heard(work(isHeld = true))
+        assertEquals(6L, s.display!!.id)
+        s.frame(10.0)
+        assertSeesAllOfTheWindow(s)
+        assertEquals(listOf(ScreenTalk.FromPhone.Agents, ScreenTalk.FromPhone.TakeOver), said)
+    }
+
+    @Test
+    fun `an answer names its question`() {
+        val (s, said) = telling()
+        val q = ScreenTalk.Agents.Question("q-1", "ivy", "Mail", true)
+        s.answer(q, ScreenTalk.Answer.ALWAYS)
+        assertEquals("not offered for such an app", listOf(ScreenTalk.FromPhone.Agents), said)
+        s.answer(q, ScreenTalk.Answer.ONCE)
+        assertEquals(ScreenTalk.FromPhone.Answer("q-1", ScreenTalk.Answer.ONCE), said.last())
+        s.answer(q.copy(isSensitive = false), ScreenTalk.Answer.ALWAYS)
+        assertEquals(ScreenTalk.FromPhone.Answer("q-1", ScreenTalk.Answer.ALWAYS), said.last())
+    }
+
+    /** Over the sealed line, from another app and back. */
+    @Test
+    fun `coming back it goes to the agent again`() = runBlocking {
+        val shown = """{"displays":{"_0":[{"id":1,"name":"One","size":[100,100],"scale":2,"origin":[0,0],"takesInput":true,"tellsAgents":true}]}}"""
+        val at = """{"agents":{"_0":{"isHeld":false,"work":{"agent":"ivy","app":"Notes"},"window":{"id":4294967295,"name":"Notes","size":[80,60],"scale":2,"origin":[10,10],"takesInput":false}}}}"""
+        mac.displays = shown
+        val s = screen()
+        go(s)
+        s.reaches("it compares") { it is MacScreen.State.Compare }
+        mac.lines[0].allow()
+        s.reaches("it is live") { it == MacScreen.State.Live }
+        mac.lines[0].hears("""{"agents":{}}""")
+        mac.lines[0].say(at)
+        s.reaches("it knows of ivy") { s.agents?.work == ivy }
+        withContext(main) {
+            s.watch(true)
+            s.left()
+        }
+        assertTrue(s.state is MacScreen.State.Over)
+        withContext(main) { s.back() }
+        s.reaches("it is live again") { it == MacScreen.State.Live }
+        assertNull("nothing is left from before", s.agents)
+        mac.lines[1].hears("""{"agents":{}}""")
+        mac.lines[1].say(at)
+        s.reaches("it watches again") { s.isWatching }
+        withContext(main) { s.close() }
+    }
+
+    private suspend fun PretendMac.Line.hears(what: String) {
+        withTimeoutOrNull(5000) { while (what !in heard) delay(5) } ?: error("it heard $heard")
+    }
 
     @Test
     fun `a shortcut is one, once`() {

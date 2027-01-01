@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import java.security.interfaces.ECPublicKey
+import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -35,6 +37,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -289,6 +292,112 @@ class MacScreenUiTest : MockTest() {
         waitForTag("screen.keyboard")
         back()
         waitForTag("sessions.list")
+    }
+
+    /** The display it looks at now. */
+    private fun display() = looks().lastOrNull()?.get("display")?.jsonPrimitive?.long
+
+    private fun says(tag: String, words: String) = until("$tag to say $words", 10_000) { has(tag) && has(hasText(words, substring = true)) }
+
+    /** From Home to the agent's window, then over to the person and back (SMOODEV-4339). */
+    @Test
+    fun anAgentIsWatchedTakenOverHandedBackAndStopped() {
+        val agentWindow = ScreenTalk.AGENT_WINDOW
+        val window = """{"id":$agentWindow,"name":"Notes","size":[1200,800],"scale":2,"origin":[2100,150],"takesInput":false}"""
+        fun asks(agent: String, app: String, isSensitive: Boolean) =
+            ask(""","agents":{"question":{"id":"${UUID.randomUUID().toString().uppercase()}","agent":"$agent","app":"$app","isSensitive":$isSensitive}}""")
+
+        waitForTag("sessions.list")
+        assertFalse(has("home.agent"))
+        asks("ivy", "Notes", false)
+        says("home.agent", "ivy wants to use Notes on your Mac")
+        Thread.sleep(500)
+        snap("agent-home-asks")
+        tap("home.agent")
+        until("digits or the picture") { has("screen.digits") || has("screen.canvas") }
+        if (has("screen.digits")) ask(""","allow":true""")
+        says("screen.question", "ivy wants to use Notes")
+        assertTrue(has("screen.question.always"))
+        Thread.sleep(1500)
+        snap("agent-question")
+        tap("screen.question.once")
+        says("screen.agent", "ivy is using Notes")
+        assertFalse(has("screen.question"))
+
+        // It came for the agent, so it goes to its window once there is one.
+        ask(""","agents":{"window":$window}""")
+        until("the agent's window", 5_000) { display() == agentWindow }
+        waitForTag("screen.agent.whole")
+        assertFalse("only to look at", has("screen.keyboard"))
+        until("its picture") { isShown() }
+        snap("agent-watch")
+        tap("screen.help")
+        waitForText("Reading size there, and back.")
+        Thread.sleep(600)
+        snap("agent-help")
+        back()
+        gone("screen.helpsheet")
+        tap("screen.agent.whole")
+        until("the whole screen", 5_000) { display() == ScreenTalk.EVERYTHING }
+        tap("screen.agent.watch")
+        until("the window again", 5_000) { display() == agentWindow }
+
+        // Left for another app and back.
+        scenario.moveToState(Lifecycle.State.CREATED)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        if (!has("screen.agent.whole")) until("it is there again") { has("screen.agent.whole") }
+        until("and at the window") { display() == agentWindow }
+
+        tap("screen.agent.takeOver")
+        says("screen.agent", "You have taken over. ivy waits.")
+        until("the display the window is on", 5_000) { display() == 2L }
+        until("the pointer in the middle of the window", 5_000) { pointer() == listOf(780.0, 550.0) }
+        waitForTag("screen.keyboard")
+        Thread.sleep(1500)
+        snap("agent-taken-over")
+        tap("screen.hide")
+        waitForTag("screen.show")
+        assertTrue("whoever holds it can always give it back", has("screen.agent.handBack"))
+        tap("screen.show")
+        tap("screen.agent.handBack")
+        says("screen.agent", "ivy is using Notes")
+        until("the window after the hand back", 5_000) { display() == agentWindow }
+
+        asks("bob", "Mail", true)
+        says("screen.question", "bob wants to use Mail")
+        assertFalse("not for good", has("screen.question.always"))
+        snap("agent-question-sensitive")
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        try {
+            automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90)
+            until("it turns") { node("screen.canvas").fetchSemanticsNode().size.run { width > height } }
+            Thread.sleep(1500)
+            snap("agent-question-landscape")
+            tap("screen.question.no")
+            gone("screen.question")
+            waitForTag("screen.agent")
+            Thread.sleep(500)
+            snap("agent-watch-landscape")
+        } finally {
+            automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0)
+            automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+        }
+
+        until("it turns back") { node("screen.canvas").fetchSemanticsNode().size.run { width < height } }
+        back()
+        says("home.agent", "ivy is using Notes on your Mac")
+        Thread.sleep(500)
+        snap("agent-home-works")
+        tap("home.agent")
+        until("its window from Home") { display() == agentWindow }
+        tap("screen.agent.stop")
+        gone("screen.agent")
+        until("the whole screen after Stop", 5_000) { display() == ScreenTalk.EVERYTHING }
+        ask()
+        assertEquals(listOf("answer", "takeOver", "handBack", "answer", "stopAgents"), told["said"]?.jsonArray?.map { it.jsonObject.keys.first() })
+        tap("screen.close")
+        waitForTag("sessions.list")
+        gone("home.agent")
     }
 
     @Test
