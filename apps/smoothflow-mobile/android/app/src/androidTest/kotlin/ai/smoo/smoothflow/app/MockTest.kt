@@ -92,7 +92,7 @@ abstract class MockTest {
             compose.waitUntil(what, timeoutMs, done)
         } catch (e: ComposeTimeoutException) {
             val st = graph.store.value
-            Log.e(TAG, "timeout waiting for $what; ${st.connection} " + st.sessions.values.joinToString { "${it.id}/${it.title}/${it.state}/${it.detail}/${it.attention?.reason}" })
+            Log.e(TAG, "timeout waiting for $what; ${st.connection} " + st.sessions.values.joinToString { "${it.id}/${it.title}/${it.state}/${it.detail}/${it.attention?.reason}" } + "; ${st.diffNotices} ${st.lastError}")
             runCatching { compose.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).printToString(40).chunked(3500).forEach { Log.e(TAG, it) } }
             runCatching { snap("failure-${what.filter(Char::isLetterOrDigit).take(40)}") }
             throw e
@@ -133,8 +133,8 @@ abstract class MockTest {
     protected fun scrollToTag(tag: String, session: String? = null, list: String = "sessions.list") {
         session?.let { until("session $it") { graph.store.value.sessions.containsKey(it) } }
         waitForTag(list)
-        scrollTo(hasTestTag(tag), tag, list)
-        waitForTag(tag, 5_000)
+        // Again until it is there: what the Mac answers meanwhile comes in above it and moves it away.
+        until("$tag in $list") { runCatching { node(list).performScrollToNode(hasTestTag(tag)) }.isSuccess && has(tag) }
     }
 
     /** What the app knows is in the list a moment later, and only then can it be scrolled to. */
