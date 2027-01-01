@@ -1,5 +1,10 @@
 # SmoothFlow for iPhone
 
+## 0.28.1
+
+- In a terminal, the key that puts the keyboard away is always there, at the right end of the keys. It used to be the last one, and out of sight.
+- The Chat tab of an agent or project is called Messages now: it shows what was sent to and from it, not its whole conversation.
+
 ## 0.28.0
 
 - "Approval needed" on your lock screen, also while SmoothFlow is closed: when an agent wants to use an app on your Mac or sign in with one of your logins. A tap opens the question.

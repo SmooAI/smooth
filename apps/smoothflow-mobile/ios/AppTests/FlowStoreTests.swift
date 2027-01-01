@@ -42,7 +42,9 @@ final class FlowStoreTests: XCTestCase {
     // MARK: - Sections (th-741245, Client Spec §4)
 
     private func p(_ id: String, _ state: FlowState, project: String?, kind: String = "claude", updated: TimeInterval) -> FlowSession {
-        FlowSession(id: id, kind: kind, title: id, project: project, state: state, updatedAt: Date(timeIntervalSinceNow: updated - 1000))
+        // Projects are ordered by steps of ten minutes, and a step must not end among these.
+        let step = (Date().timeIntervalSince1970 / 600).rounded(.down) * 600 - 600
+        return FlowSession(id: id, kind: kind, title: id, project: project, state: state, updatedAt: Date(timeIntervalSince1970: step + updated))
     }
 
     private func fleet() -> [FlowSession] {

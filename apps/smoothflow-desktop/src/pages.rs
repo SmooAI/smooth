@@ -67,7 +67,7 @@ impl PanelTab {
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
-            Self::Chat => "Chat",
+            Self::Chat => "Messages",
             Self::Tasks => "Tasks",
             Self::Task => "Task",
             Self::Team => "Team",
