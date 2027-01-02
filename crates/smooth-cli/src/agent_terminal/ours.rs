@@ -159,6 +159,13 @@ pub fn type_text(name: &str, text: &str) {
     }
 }
 
+pub fn paste(name: &str, text: &str) {
+    if let Some(c) = quietly(name) {
+        let _ = c.paste(text);
+        let _ = c.ping();
+    }
+}
+
 pub fn press(name: &str, key: &str) {
     if let Some(c) = quietly(name) {
         let _ = c.key(key, 1);

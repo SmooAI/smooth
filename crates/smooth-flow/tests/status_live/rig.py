@@ -157,6 +157,8 @@ def prepare_home(home, harness, wiring, mock_port, bin_dir):
             "$schema": "https://opencode.ai/config.json",
             "model": "mock/mock-model",
             "small_model": "mock/mock-model",
+            # Without it, it may start on a hosted model of its own.
+            "enabled_providers": ["mock"],
             "autoupdate": False,
             "share": "disabled",
             "permission": {"bash": "ask", "edit": "ask"},

@@ -28,6 +28,10 @@ final class SmoothFlowUITests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["SMOOTHFLOW_MOCK_URL"] = url
         app.launchEnvironment["SMOOTHFLOW_UI_TEST"] = "1"
+        // Xcode asks for every log line of the app on its output as well, XCTest's own among
+        // them: over a million a run. On a busy machine the app then waits for somebody to
+        // read them until the test times out.
+        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
         app.launch()
     }
 
@@ -43,12 +47,15 @@ final class SmoothFlowUITests: XCTestCase {
 
     // MARK: - helpers
 
+    // What has to happen gets 30 s everywhere: GitHub's machine stands still for 20 s now and
+    // then, and a wait that succeeds costs nothing. Shorter ones are there on purpose.
+
     /// Any element carrying `identifier`, whatever its type (SwiftUI decides).
     private func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
-    private func waitFor(_ identifier: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    private func waitFor(_ identifier: String, timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let el = element(identifier)
         XCTAssertTrue(el.waitForExistence(timeout: timeout), "no element `\(identifier)` within \(timeout)s", file: file, line: line)
         return el
@@ -65,11 +72,11 @@ final class SmoothFlowUITests: XCTestCase {
             list.swipeUp(velocity: .slow)
             swipes += 1
         }
-        XCTAssertTrue(el.waitForExistence(timeout: 5) && el.isHittable, "no on-screen `\(identifier)` after \(swipes) swipes", file: file, line: line)
+        XCTAssertTrue(el.waitForExistence(timeout: 30) && el.isHittable, "no on-screen `\(identifier)` after \(swipes) swipes", file: file, line: line)
         return el
     }
 
-    private func waitForText(containing text: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
+    private func waitForText(containing text: String, timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line) {
         let q = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
         XCTAssertTrue(q.waitForExistence(timeout: timeout), "no text containing `\(text)` within \(timeout)s", file: file, line: line)
     }
@@ -85,11 +92,13 @@ final class SmoothFlowUITests: XCTestCase {
         XCTAssertEqual(element("pair.ask.host").label, "studio.ts.net.other.invalid")
         XCTAssertFalse(element("pair.message").exists)
         element("pair.ask.no").tap()
-        XCTAssertTrue(element("pair.ask").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(element("pair.ask").waitForNonExistence(timeout: 30))
         // Still with the Mac it had.
         _ = waitFor("sessions.list")
         XCTAssertFalse(element("connect.pair").exists)
 
+        // Nor does it wait for iOS to say whether notifications are allowed.
+        app.launchEnvironment["SMOOTHFLOW_SLOW_NOTIFICATIONS"] = "1"
         app.open(link)
         waitFor("pair.ask.yes").tap()
         // Now it dials, and nobody can be there.
@@ -108,7 +117,7 @@ final class SmoothFlowUITests: XCTestCase {
         }
         var link = ""
         vault()
-        XCTAssertTrue(mac.wait(timeout: 10) { m in
+        XCTAssertTrue(mac.wait(timeout: 30) { m in
             guard m["type"] as? String == "flow.mock.vault.ok", let l = m["link"] as? String else { return false }
             link = l
             return true
@@ -124,34 +133,34 @@ final class SmoothFlowUITests: XCTestCase {
         keepShot("approvals-question")
         app.buttons.containing(NSPredicate(format: "label CONTAINS 'work.example'")).firstMatch.tap()
         waitFor("signin.yes").tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("signin.yes").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("signin.yes").exists })
 
         vault(["agent": "bob"])
         waitForText(containing: "bob wants to sign in to github.com")
         let title = waitFor("signin.title").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         title.press(forDuration: 0.05, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 400)))
         let later = waitFor("signin.later")
-        XCTAssertTrue(waitUntil(timeout: 5) { later.isHittable })
+        XCTAssertTrue(waitUntil(timeout: 30) { later.isHittable })
         keepShot("approvals-later")
         later.tap()
         waitFor("signin.no").tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("signin.no").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("signin.no").exists })
 
         // While another sheet is open, it waits for that to close.
         waitFor("home.start").tap()
         let said = waitFor("start.said")
         vault(["agent": "eve"])
-        XCTAssertTrue(mac.wait(timeout: 10) { $0["type"] as? String == "flow.mock.vault.ok" })
+        XCTAssertTrue(mac.wait(timeout: 30) { $0["type"] as? String == "flow.mock.vault.ok" })
         XCTAssertFalse(waitUntil(timeout: 2) { self.element("signin.no").isHittable })
         XCTAssertTrue(said.exists)
         app.navigationBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         waitForText(containing: "eve wants to sign in to github.com")
         waitFor("signin.no").tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("signin.no").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("signin.no").exists })
 
         vault()
-        XCTAssertTrue(mac.wait(timeout: 10) { $0["type"] as? String == "flow.mock.vault.ok" && ($0["log"] as? [String]) == ["yes l2", "no", "no"] })
+        XCTAssertTrue(mac.wait(timeout: 30) { $0["type"] as? String == "flow.mock.vault.ok" && ($0["log"] as? [String]) == ["yes l2", "no", "no"] })
     }
 
     private func keepShot(_ name: String) {
@@ -169,7 +178,7 @@ final class SmoothFlowUITests: XCTestCase {
         func ask(_ with: [String: Any] = [:]) {
             asked += 1
             mac.send(["channel": "flow", "type": "flow.mock.screen", "ref": asked].merging(with) { $1 })
-            XCTAssertTrue(mac.wait(timeout: 10) { m in
+            XCTAssertTrue(mac.wait(timeout: 30) { m in
                 guard m["type"] as? String == "flow.mock.screen.ok", m["ref"] as? Int == asked else { return false }
                 told = m
                 return true
@@ -198,42 +207,42 @@ final class SmoothFlowUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         app.activate()
-        XCTAssertTrue(waitUntil(timeout: 20) { self.element("screen.digits").exists && self.element("screen.digits").label != digits }, "it asks again by itself")
+        XCTAssertTrue(waitUntil(timeout: 30) { self.element("screen.digits").exists && self.element("screen.digits").label != digits }, "it asks again by itself")
         XCUIDevice.shared.press(.home)
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         ask(["allow": true])
         app.activate()
         let canvas = waitFor("screen.canvas")
-        XCTAssertTrue(waitUntil(timeout: 10) { isShown(canvas) }, "the Mac sent a picture, but it isn't on the screen")
-        XCTAssertTrue(waitUntil(timeout: 5) { !looks().isEmpty && told["drew"] as? Int ?? 0 > 0 })
+        XCTAssertTrue(waitUntil(timeout: 30) { isShown(canvas) }, "the Mac sent a picture, but it isn't on the screen")
+        XCTAssertTrue(waitUntil(timeout: 30) { !looks().isEmpty && told["drew"] as? Int ?? 0 > 0 })
         keepShot("screen-live")
         // It goes after the pointer by itself.
         let start = looks().count
-        XCTAssertTrue(waitUntil(timeout: 15) { looks().count > start + 5 }, "it doesn't follow the pointer")
+        XCTAssertTrue(waitUntil(timeout: 30) { looks().count > start + 5 }, "it doesn't follow the pointer")
 
         let follow = waitFor("screen.follow")
         XCTAssertTrue(follow.isSelected)
         canvas.swipeLeft()
-        XCTAssertTrue(waitUntil(timeout: 5) { !follow.isSelected }, "moving it by hand has to stop the following")
+        XCTAssertTrue(waitUntil(timeout: 30) { !follow.isSelected }, "moving it by hand has to stop the following")
         let wide = { ((looks().last?["rect"] as? [[Double]])?.last?.first) ?? 0 }
         let before = wide()
         canvas.pinch(withScale: 2.5, velocity: 2)
-        XCTAssertTrue(waitUntil(timeout: 5) { wide() < before * 0.8 }, "a pinch shows less of it, larger")
+        XCTAssertTrue(waitUntil(timeout: 30) { wide() < before * 0.8 }, "a pinch shows less of it, larger")
         keepShot("screen-close-up")
         canvas.doubleTap()
-        XCTAssertTrue(waitUntil(timeout: 5) { wide() >= 1919 }, "a double tap shows all of it")
+        XCTAssertTrue(waitUntil(timeout: 30) { wide() >= 1919 }, "a double tap shows all of it")
         keepShot("screen-whole")
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        XCTAssertTrue(waitUntil(timeout: 5) { canvas.frame.width > canvas.frame.height })
+        XCTAssertTrue(waitUntil(timeout: 30) { canvas.frame.width > canvas.frame.height })
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         let turned = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         (turned.name, turned.lifetime) = ("screen-landscape", .keepAlways)
         add(turned)
         waitFor("screen.displays").tap()
         app.buttons["Studio Display"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { looks().last?["display"] as? Int == 2 })
-        XCTAssertTrue(waitUntil(timeout: 5) { isShown(canvas) })
+        XCTAssertTrue(waitUntil(timeout: 30) { looks().last?["display"] as? Int == 2 })
+        XCTAssertTrue(waitUntil(timeout: 30) { isShown(canvas) })
         waitFor("screen.close").tap()
         XCUIDevice.shared.orientation = .portrait
 
@@ -241,7 +250,7 @@ final class SmoothFlowUITests: XCTestCase {
         waitFor("home.screen").tap()
         let again = waitFor("screen.canvas")
         XCTAssertFalse(element("screen.digits").exists)
-        XCTAssertTrue(waitUntil(timeout: 5) { isShown(again) })
+        XCTAssertTrue(waitUntil(timeout: 30) { isShown(again) })
         waitFor("screen.close").tap()
         _ = waitFor("sessions.list")
     }
@@ -252,16 +261,16 @@ final class SmoothFlowUITests: XCTestCase {
         defer { mac.close() }
         func ask(_ ref: Int, _ with: [String: Any]) {
             mac.send(["channel": "flow", "type": "flow.mock.screen", "ref": ref].merging(with) { $1 })
-            XCTAssertTrue(mac.wait(timeout: 10) { $0["type"] as? String == "flow.mock.screen.ok" && $0["ref"] as? Int == ref })
+            XCTAssertTrue(mac.wait(timeout: 30) { $0["type"] as? String == "flow.mock.screen.ok" && $0["ref"] as? Int == ref })
         }
         ask(4001, ["agents": ["question": ["id": UUID().uuidString, "agent": "ivy", "app": "Notes", "isSensitive": false]]])
         app.terminate()
         app.launchEnvironment["SMOOTHFLOW_TAPPED"] = "smoothflow://mac"
         app.launch()
-        XCTAssertTrue(waitUntil(timeout: 20) { self.element("screen.digits").exists || self.element("screen.canvas").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { self.element("screen.digits").exists || self.element("screen.canvas").exists })
         if element("screen.digits").exists { ask(4002, ["allow": true]) }
         waitFor("screen.question.once").tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { self.element("screen.agent").exists && self.element("screen.agent").label.contains("ivy is using Notes") })
+        XCTAssertTrue(waitUntil(timeout: 30) { self.element("screen.agent").exists && self.element("screen.agent").label.contains("ivy is using Notes") })
         // Once: closing it doesn't bring it back.
         waitFor("screen.close").tap()
         _ = waitFor("sessions.list")
@@ -277,7 +286,7 @@ final class SmoothFlowUITests: XCTestCase {
         func ask(_ with: [String: Any] = [:]) {
             asked += 1
             mac.send(["channel": "flow", "type": "flow.mock.screen", "ref": asked].merging(with) { $1 })
-            XCTAssertTrue(mac.wait(timeout: 10) { m in
+            XCTAssertTrue(mac.wait(timeout: 30) { m in
                 guard m["type"] as? String == "flow.mock.screen.ok", m["ref"] as? Int == asked else { return false }
                 told = m
                 return true
@@ -285,7 +294,7 @@ final class SmoothFlowUITests: XCTestCase {
         }
         func display() -> Int? { ask(); return (told["looks"] as? [[String: Any]])?.last?["display"] as? Int }
         func said() -> [String] { ask(); return (told["said"] as? [[String: Any]] ?? []).compactMap { $0.keys.first } }
-        func words(_ id: String, _ s: String) { XCTAssertTrue(waitUntil(timeout: 10) { self.element(id).exists && self.element(id).label.contains(s) }, "\(id) should say \(s)") }
+        func words(_ id: String, _ s: String) { XCTAssertTrue(waitUntil(timeout: 30) { self.element(id).exists && self.element(id).label.contains(s) }, "\(id) should say \(s)") }
         let window: [String: Any] = ["id": 4_294_967_295, "name": "Notes", "size": [1200, 800], "scale": 2, "origin": [2100, 150], "takesInput": false]
         let q = UUID().uuidString, sensitive = UUID().uuidString
 
@@ -295,7 +304,7 @@ final class SmoothFlowUITests: XCTestCase {
         words("home.agent", "ivy wants to use Notes")
         keepShot("agent-home-asks")
         element("home.agent").tap()
-        XCTAssertTrue(waitUntil(timeout: 15) { self.element("screen.digits").exists || self.element("screen.canvas").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { self.element("screen.digits").exists || self.element("screen.canvas").exists })
         if element("screen.digits").exists { ask(["allow": true]) }
         words("screen.question", "ivy wants to use Notes")
         XCTAssertTrue(element("screen.question.always").exists)
@@ -307,19 +316,19 @@ final class SmoothFlowUITests: XCTestCase {
 
         // It came for the agent, so it goes to its window once there is one.
         ask(["agents": ["window": window]])
-        XCTAssertTrue(waitUntil(timeout: 5) { display() == 4_294_967_295 })
+        XCTAssertTrue(waitUntil(timeout: 30) { display() == 4_294_967_295 })
         _ = waitFor("screen.agent.whole")
         XCTAssertFalse(element("screen.keyboard").exists, "only to look at")
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         keepShot("agent-watch")
         element("screen.agent.whole").tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { display() == 0 })
+        XCTAssertTrue(waitUntil(timeout: 30) { display() == 0 })
         waitFor("screen.agent.watch").tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { display() == 4_294_967_295 })
+        XCTAssertTrue(waitUntil(timeout: 30) { display() == 4_294_967_295 })
 
         element("screen.agent.takeOver").tap()
         words("screen.agent", "You have taken over. ivy waits.")
-        XCTAssertTrue(waitUntil(timeout: 5) { display() == 2 }, "the display the window is on")
+        XCTAssertTrue(waitUntil(timeout: 30) { display() == 2 }, "the display the window is on")
         ask()
         XCTAssertEqual(told["pointer"] as? [Double], [780, 550], "in the middle of the window")
         _ = waitFor("screen.keyboard")
@@ -327,7 +336,7 @@ final class SmoothFlowUITests: XCTestCase {
         keepShot("agent-taken-over")
         element("screen.agent.handBack").tap()
         words("screen.agent", "ivy is using Notes")
-        XCTAssertTrue(waitUntil(timeout: 5) { display() == 4_294_967_295 })
+        XCTAssertTrue(waitUntil(timeout: 30) { display() == 4_294_967_295 })
 
         ask(["agents": ["question": ["id": sensitive, "agent": "bob", "app": "Mail", "isSensitive": true]]])
         words("screen.question", "bob wants to use Mail")
@@ -339,16 +348,16 @@ final class SmoothFlowUITests: XCTestCase {
         (turned.name, turned.lifetime) = ("agent-question-landscape", .keepAlways)
         add(turned)
         element("screen.question.no").tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { !self.element("screen.question").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("screen.question").exists })
         XCUIDevice.shared.orientation = .portrait
 
         waitFor("screen.agent.stop").tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { !self.element("screen.agent").exists })
-        XCTAssertTrue(waitUntil(timeout: 5) { display() == 0 })
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("screen.agent").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { display() == 0 })
         XCTAssertEqual(said(), ["answer", "takeOver", "handBack", "answer", "stopAgents"])
         waitFor("screen.close").tap()
         _ = waitFor("sessions.list")
-        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("home.agent").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("home.agent").exists })
     }
 
     /// Fingers are the Mac's mouse, and the keyboard is its keyboard.
@@ -359,7 +368,7 @@ final class SmoothFlowUITests: XCTestCase {
         func ask(_ with: [String: Any] = [:]) {
             asked += 1
             mac.send(["channel": "flow", "type": "flow.mock.screen", "ref": asked].merging(with) { $1 })
-            XCTAssertTrue(mac.wait(timeout: 10) { m in
+            XCTAssertTrue(mac.wait(timeout: 30) { m in
                 guard m["type"] as? String == "flow.mock.screen.ok", m["ref"] as? Int == asked else { return false }
                 told = m
                 return true
@@ -387,7 +396,7 @@ final class SmoothFlowUITests: XCTestCase {
 
         ask(["looking": false])
         waitFor("home.screen").tap()
-        XCTAssertTrue(waitUntil(timeout: 15) { self.element("screen.digits").exists || self.element("screen.canvas").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { self.element("screen.digits").exists || self.element("screen.canvas").exists })
         if element("screen.digits").exists { ask(["allow": true]) }
         let canvas = waitFor("screen.canvas")
         _ = waitFor("screen.keyboard")
@@ -399,7 +408,7 @@ final class SmoothFlowUITests: XCTestCase {
         let start = pointer()
         let middle = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         middle.press(forDuration: 0.02, thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
-        XCTAssertTrue(waitUntil(timeout: 5) { pointer()[0] > start[0] + 60 }, "it moved from \(start) to \(pointer())")
+        XCTAssertTrue(waitUntil(timeout: 30) { pointer()[0] > start[0] + 60 }, "it moved from \(start) to \(pointer())")
         XCTAssertEqual(new(), [], "moving isn't clicking")
 
         canvas.tap()
@@ -417,14 +426,14 @@ final class SmoothFlowUITests: XCTestCase {
         func wide() -> Double { ask(); return ((told["looks"] as? [[String: Any]])?.last?["rect"] as? [[Double]])?.last?.first ?? 0 }
         let close = wide()
         canvas.pinch(withScale: 0.4, velocity: -2)
-        XCTAssertTrue(waitUntil(timeout: 5) { wide() > close * 1.4 }, "a pinch shows more")
+        XCTAssertTrue(waitUntil(timeout: 30) { wide() > close * 1.4 }, "a pinch shows more")
         waitFor("screen.fit").tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { wide() >= 3839 }, "both displays fit")
+        XCTAssertTrue(waitUntil(timeout: 30) { wide() >= 3839 }, "both displays fit")
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         keepShot("control-both-displays")
         XCTAssertEqual(new().filter { $0 != "scroll" }, [], "a pinch clicks nothing")
         waitFor("screen.fit").tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { wide() < 1000 }, "and back to reading size")
+        XCTAssertTrue(waitUntil(timeout: 30) { wide() < 1000 }, "and back to reading size")
 
         waitFor("screen.mouse").tap()
         waitFor("screen.button.middle").tap()
@@ -433,7 +442,7 @@ final class SmoothFlowUITests: XCTestCase {
         waitFor("screen.mouse").tap()
 
         waitFor("screen.keyboard").tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 30))
         XCTAssertTrue(waitFor("screen.canvas").frame.maxY <= app.keyboards.firstMatch.frame.minY, "the picture ends above the keyboard")
         app.typeText("hi")
         expect(["type h", "type i"], "letters")
@@ -447,16 +456,16 @@ final class SmoothFlowUITests: XCTestCase {
         expect(["key escape", "key return"], "keys")
         keepShot("control-keyboard")
         waitFor("screen.keyboard").tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { !self.app.keyboards.firstMatch.exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.app.keyboards.firstMatch.exists })
 
         waitFor("screen.help").tap()
         waitForText(containing: "Drags and drops")
         keepShot("control-help")
         app.swipeDown(velocity: .fast)
         app.swipeDown(velocity: .fast)
-        XCTAssertTrue(waitUntil(timeout: 5) { !self.app.staticTexts["Your fingers"].exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.app.staticTexts["Your fingers"].exists })
         waitFor("screen.hide").tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { !self.element("screen.close").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("screen.close").exists })
         keepShot("control-hidden")
         waitFor("screen.show").tap()
         waitFor("screen.close").tap()
@@ -482,20 +491,20 @@ final class SmoothFlowUITests: XCTestCase {
     /// the working row is scrolled to and the done row reached through its chip.
     func testSessionsListRendersFixtureWithStates() {
         _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
-        _ = waitFor("sessions.row.fs-3041bbbb.limited", timeout: 5)
-        waitForText(containing: "usage limit · resumes at", timeout: 5)
-        waitForText(containing: "allow: git push", timeout: 5)
-        let connection = waitFor("sessions.connection", timeout: 5)
-        XCTAssertTrue(waitUntil(timeout: 5) { connection.label.contains("· connected") }, "header never said connected: \(connection.label)")
+        _ = waitFor("sessions.row.fs-3041bbbb.limited", timeout: 30)
+        waitForText(containing: "usage limit · resumes at", timeout: 30)
+        waitForText(containing: "allow: git push", timeout: 30)
+        let connection = waitFor("sessions.connection", timeout: 30)
+        XCTAssertTrue(waitUntil(timeout: 30) { connection.label.contains("· connected") }, "header never said connected: \(connection.label)")
         // The needs-you chip carries its count (the permission row, plus the limited one on this fixture).
-        let chip = waitFor("sessions.filter.needs_you", timeout: 5)
-        XCTAssertTrue(waitUntil(timeout: 5) { chip.label.hasPrefix("Needs you · ") && chip.label != "Needs you · 0" }, "needs-you chip: \(chip.label)")
+        let chip = waitFor("sessions.filter.needs_you", timeout: 30)
+        XCTAssertTrue(waitUntil(timeout: 30) { chip.label.hasPrefix("Needs you · ") && chip.label != "Needs you · 0" }, "needs-you chip: \(chip.label)")
         _ = scrollTo("sessions.row.fs-1b8e05cc.working")
-        waitFor("sessions.filter.done", timeout: 5).tap()
-        _ = waitFor("sessions.row.fs-3033eeee.done", timeout: 5)
-        waitForText(containing: "PR #2901 green", timeout: 5)
+        waitFor("sessions.filter.done", timeout: 30).tap()
+        _ = waitFor("sessions.row.fs-3033eeee.done", timeout: 30)
+        waitForText(containing: "PR #2901 green", timeout: 30)
         element("sessions.filter.done").tap() // clear the filter
-        _ = waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 5)
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 30)
     }
 
     /// The list is grouped (th-741245, Client Spec §4): every needs-you session
@@ -505,17 +514,17 @@ final class SmoothFlowUITests: XCTestCase {
     /// fresher than the smooth rows. Empty groups hide under a filter.
     func testSessionsGroupedByProjectShellsLast() {
         let pinned = waitFor("sessions.group.needs-you")
-        let needs = waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 5)
+        let needs = waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 30)
         XCTAssertGreaterThan(needs.frame.minY, pinned.frame.minY, "the permission row sits under the pinned header")
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "sessions.row.fs-d3e842aa.needs_you").count, 1, "a pinned row is not repeated under its project")
 
-        waitFor("sessions.filter.working", timeout: 5).tap()
-        let smooai = waitFor("sessions.group.smooai", timeout: 5)
-        let smooth = waitFor("sessions.group.smooth", timeout: 5)
-        let shells = waitFor("sessions.group.shells", timeout: 5)
-        let relay = waitFor("sessions.row.fs-3040dddd.working", timeout: 5)
-        let supervisor = waitFor("sessions.row.fs-1b8e05cc.working", timeout: 5)
-        let shell = waitFor("sessions.row.fs-devshell.working", timeout: 5)
+        waitFor("sessions.filter.working", timeout: 30).tap()
+        let smooai = waitFor("sessions.group.smooai", timeout: 30)
+        let smooth = waitFor("sessions.group.smooth", timeout: 30)
+        let shells = waitFor("sessions.group.shells", timeout: 30)
+        let relay = waitFor("sessions.row.fs-3040dddd.working", timeout: 30)
+        let supervisor = waitFor("sessions.row.fs-1b8e05cc.working", timeout: 30)
+        let shell = waitFor("sessions.row.fs-devshell.working", timeout: 30)
         XCTAssertFalse(element("sessions.group.needs-you").exists, "an empty group hides under a filter")
         XCTAssertTrue(relay.frame.minY > smooai.frame.minY && relay.frame.minY < smooth.frame.minY, "the smooai row sits under its header")
         XCTAssertTrue(supervisor.frame.minY > smooth.frame.minY && supervisor.frame.minY < shells.frame.minY, "the smooth row sits under its header")
@@ -523,7 +532,7 @@ final class SmoothFlowUITests: XCTestCase {
         XCTAssertGreaterThan(shells.frame.minY, smooai.frame.minY, "shells last")
         XCTAssertGreaterThan(shell.frame.minY, shells.frame.minY, "the shell sits under shells")
         element("sessions.filter.working").tap() // clear the filter
-        _ = waitFor("sessions.group.needs-you", timeout: 5)
+        _ = waitFor("sessions.group.needs-you", timeout: 30)
     }
 
     /// A session that another client started reaches needs-you (the mock asks for
@@ -543,23 +552,23 @@ final class SmoothFlowUITests: XCTestCase {
             .matching(NSPredicate(format: "identifier BEGINSWITH 'sessions.row.' AND identifier ENDSWITH '.needs_you'"))
             .containing(NSPredicate(format: "label CONTAINS %@", title))
             .firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "the new session never reached needs_you")
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "the new session never reached needs_you")
         row.descendants(matching: .any).matching(identifier: "approval.allow").firstMatch.tap()
-        let seen = observer.wait(timeout: 10) { frame in
+        let seen = observer.wait(timeout: 30) { frame in
             guard frame["type"] as? String == "flow.session", let session = frame["session"] as? [String: Any] else { return false }
             return (session["title"] as? String)?.contains(title) == true && session["state"] as? String == "working" && session["detail"] as? String == "pushing"
         }
         XCTAssertTrue(seen, "the mock never broadcast the new session → working after Allow")
         // 3 s after an allow the mock finishes the session; the done filter brings its row on screen.
-        waitFor("sessions.filter.done", timeout: 5).tap()
+        waitFor("sessions.filter.done", timeout: 30).tap()
         let done = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'sessions.row.' AND identifier ENDSWITH '.done'"))
             .containing(NSPredicate(format: "label CONTAINS %@", title))
             .firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 15), "the app row never showed the allowed session as done")
+        XCTAssertTrue(done.waitForExistence(timeout: 30), "the app row never showed the allowed session as done")
         element("sessions.filter.done").tap() // clear the filter
         // The seeded permission row is still pending — this test did not consume it.
-        _ = waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 5)
+        _ = waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 30)
     }
 
     /// (SMOODEV-4136) An engine `flow.error` — here the one `flow.new` gets for a
@@ -573,15 +582,15 @@ final class SmoothFlowUITests: XCTestCase {
         defer { observer.close() }
         observer.send(["channel": "flow", "type": "flow.mock.emit",
                        "frame": ["type": "flow.error", "code": "harness_unavailable", "message": "opencode is not on PATH"]])
-        let banner = waitFor("flow.error", timeout: 10)
+        let banner = waitFor("flow.error", timeout: 30)
         XCTAssertTrue(banner.label.contains("opencode is not on PATH"), "banner: \(banner.label)")
-        waitFor("flow.error.dismiss", timeout: 5).tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { !self.element("flow.error").exists }, "the banner stayed after Dismiss")
+        waitFor("flow.error.dismiss", timeout: 30).tap()
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("flow.error").exists }, "the banner stayed after Dismiss")
 
         observer.send(["channel": "flow", "type": "flow.mock.emit",
                        "frame": ["type": "flow.session", "session": ["id": "fs-sparse01", "state": "working"]]])
-        waitFor("sessions.filter.working", timeout: 5).tap()
-        _ = waitFor("sessions.row.fs-sparse01.working", timeout: 10)
+        waitFor("sessions.filter.working", timeout: 30).tap()
+        _ = waitFor("sessions.row.fs-sparse01.working", timeout: 30)
         element("sessions.filter.working").tap() // clear the filter
     }
 
@@ -591,14 +600,14 @@ final class SmoothFlowUITests: XCTestCase {
         _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
         scrollTo("sessions.row.fs-1b8e05cc.working").tap()
         _ = waitFor("session.state.working")
-        for tab in ["chat", "terminal", "diff", "pearl"] { _ = waitFor("session.tab.\(tab)", timeout: 5) }
+        for tab in ["chat", "terminal", "diff", "pearl"] { _ = waitFor("session.tab.\(tab)", timeout: 30) }
         element("session.tab.terminal").tap()
         let screen = waitFor("session.terminal.screen")
-        XCTAssertTrue(waitUntil(timeout: 10) { (screen.label).contains("claude · th-1b8e05-supervisor") }, "terminal pane never showed the mock screen: \(screen.label)")
+        XCTAssertTrue(waitUntil(timeout: 30) { (screen.label).contains("claude · th-1b8e05-supervisor") }, "terminal pane never showed the mock screen: \(screen.label)")
         element("session.tab.pearl").tap()
-        waitForText(containing: "th-1b8e05", timeout: 5)
+        waitForText(containing: "th-1b8e05", timeout: 30)
         element("session.tab.diff").tap()
-        _ = waitFor("diff.summary", timeout: 10)
+        _ = waitFor("diff.summary", timeout: 30)
     }
 
     /// The Diff tab (th-26f5b9, Client Spec §14) against the mock's fixture: the
@@ -612,71 +621,71 @@ final class SmoothFlowUITests: XCTestCase {
         let observer = try MockObserver(url: mockURL)
         defer { observer.close() }
         scrollTo("sessions.row.fs-3040dddd.working").tap()
-        waitFor("session.tab.diff", timeout: 5).tap()
+        waitFor("session.tab.diff", timeout: 30).tap()
 
         // Last turn (an agent's default): just the two files the turn touched.
         _ = waitFor("diff.summary")
-        XCTAssertTrue(waitFor("diff.base.turn", timeout: 5).isSelected, "an agent opens on its last turn")
-        _ = waitFor("diff.file.crates/smooth-pearls/src/store.rs", timeout: 5)
-        _ = waitFor("diff.file.crates/smooth-pearls/src/migrate.rs", timeout: 5)
+        XCTAssertTrue(waitFor("diff.base.turn", timeout: 30).isSelected, "an agent opens on its last turn")
+        _ = waitFor("diff.file.crates/smooth-pearls/src/store.rs", timeout: 30)
+        _ = waitFor("diff.file.crates/smooth-pearls/src/migrate.rs", timeout: 30)
         XCTAssertFalse(element("diff.file.Cargo.lock").exists, "the lockfile is not part of the turn")
 
         // Uncommitted: the lockfile collapsed as noise; the budget stub opens by paging.
         element("diff.base.uncommitted").tap()
         let lock = waitFor("diff.file.Cargo.lock")
         XCTAssertEqual(lock.value as? String, "collapsed", "noise starts collapsed")
-        waitFor("diff.file.docs/Decisions/ADR-012-pearls-sqlite.md", timeout: 5).tap()
-        _ = waitFor("diff.hunk.h-adr-1", timeout: 10) // fetched with flow.diff{path}
+        waitFor("diff.file.docs/Decisions/ADR-012-pearls-sqlite.md", timeout: 30).tap()
+        _ = waitFor("diff.hunk.h-adr-1", timeout: 30) // fetched with flow.diff{path}
         element("diff.files.back").tap()
 
         // Stage → the hunk reads staged (after flow.diff.changed → refresh) → Unstage.
-        waitFor("diff.file.crates/smooth-pearls/src/store.rs", timeout: 5).tap()
-        waitFor("diff.hunk.h-store-open.stage", timeout: 5).tap()
-        XCTAssertTrue(observer.wait(timeout: 10) { $0["type"] as? String == "flow.diff.changed" && $0["id"] as? String == "fs-3040dddd" }, "no flow.diff.changed after stage")
-        _ = waitFor("diff.hunk.h-store-open.staged", timeout: 10)
-        waitFor("diff.hunk.h-store-open.unstage", timeout: 5).tap()
-        _ = waitFor("diff.hunk.h-store-open.stage", timeout: 10)
+        waitFor("diff.file.crates/smooth-pearls/src/store.rs", timeout: 30).tap()
+        waitFor("diff.hunk.h-store-open.stage", timeout: 30).tap()
+        XCTAssertTrue(observer.wait(timeout: 30) { $0["type"] as? String == "flow.diff.changed" && $0["id"] as? String == "fs-3040dddd" }, "no flow.diff.changed after stage")
+        _ = waitFor("diff.hunk.h-store-open.staged", timeout: 30)
+        waitFor("diff.hunk.h-store-open.unstage", timeout: 30).tap()
+        _ = waitFor("diff.hunk.h-store-open.stage", timeout: 30)
 
         // Revert confirms: Cancel keeps the hunk; confirming reverts it.
-        waitFor("diff.hunk.h-store-close.revert", timeout: 5).tap()
+        waitFor("diff.hunk.h-store-close.revert", timeout: 30).tap()
         let cancel = app.buttons["Cancel"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5), "revert asks first")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 30), "revert asks first")
         cancel.tap()
-        XCTAssertTrue(element("diff.hunk.h-store-close").waitForExistence(timeout: 2))
+        XCTAssertTrue(element("diff.hunk.h-store-close").waitForExistence(timeout: 30))
         element("diff.hunk.h-store-close.revert").tap()
         let confirm = app.buttons["Revert hunk"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirm.waitForExistence(timeout: 30))
         confirm.tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("diff.hunk.h-store-close").exists }, "the reverted hunk never left the diff")
-        waitForText(containing: "Reverted a hunk", timeout: 5)
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("diff.hunk.h-store-close").exists }, "the reverted hunk never left the diff")
+        waitForText(containing: "Reverted a hunk", timeout: 30)
 
         // Long-press a line → comment → Send review: one steer, and the pending list clears.
-        waitFor("diff.line.h-store-open.2", timeout: 5).press(forDuration: 1.0)
-        let field = waitFor("diff.comment.field", timeout: 5)
+        waitFor("diff.line.h-store-open.2", timeout: 30).press(forDuration: 1.0)
+        let field = waitFor("diff.comment.field", timeout: 30)
         field.tap()
         field.typeText("why WAL here?")
-        waitFor("diff.comment.add", timeout: 5).tap()
-        _ = waitFor("diff.comment", timeout: 5)
-        waitFor("diff.review.send", timeout: 5).tap()
-        XCTAssertTrue(observer.wait(timeout: 10) { frame in
+        waitFor("diff.comment.add", timeout: 30).tap()
+        _ = waitFor("diff.comment", timeout: 30)
+        waitFor("diff.review.send", timeout: 30).tap()
+        XCTAssertTrue(observer.wait(timeout: 30) { frame in
             frame["type"] as? String == "flow.event" && frame["id"] as? String == "fs-3040dddd" && (frame["text"] as? String)?.contains("why WAL here?") == true
         }, "the review never reached the agent as a steer")
-        waitForText(containing: "Review sent", timeout: 10)
+        waitForText(containing: "Review sent", timeout: 30)
         XCTAssertFalse(element("diff.review.send").exists, "a sent review clears the pending comments")
 
         // An agent waiting on an approval refuses a review — said verbatim, comments kept.
         app.navigationBars.buttons.firstMatch.tap()
-        waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 5).tap()
-        waitFor("session.tab.diff", timeout: 5).tap()
-        waitFor("diff.file.crates/smooth-pearls/src/store.rs", timeout: 10).tap()
-        waitFor("diff.file.comment", timeout: 5).tap()
-        let general = waitFor("diff.comment.field", timeout: 5)
+        waitFor("sessions.row.fs-d3e842aa.needs_you", timeout: 30).tap()
+        waitFor("session.tab.diff", timeout: 30).tap()
+        waitFor("diff.file.crates/smooth-pearls/src/store.rs", timeout: 30).tap()
+        waitFor("diff.file.comment", timeout: 30).tap()
+        let general = waitFor("diff.comment.field", timeout: 30)
         general.tap()
         general.typeText("split this file")
-        waitFor("diff.comment.add", timeout: 5).tap()
-        waitFor("diff.review.send", timeout: 5).tap()
-        let notice = waitFor("diff.notice", timeout: 10)
-        XCTAssertTrue(waitUntil(timeout: 5) { notice.label.hasPrefix("blocked:") && notice.label.contains("answer its approval first") }, "blocked reason: \(notice.label)")
+        waitFor("diff.comment.add", timeout: 30).tap()
+        waitFor("diff.review.send", timeout: 30).tap()
+        let notice = waitFor("diff.notice", timeout: 30)
+        XCTAssertTrue(waitUntil(timeout: 30) { notice.label.hasPrefix("blocked:") && notice.label.contains("answer its approval first") }, "blocked reason: \(notice.label)")
         XCTAssertTrue(element("diff.review.send").exists, "a refused review keeps its comments")
     }
 
@@ -706,14 +715,14 @@ final class SmoothFlowUITests: XCTestCase {
         scrollTo("sessions.row.fs-1b8e05cc.working").tap()
         let observer = try MockObserver(url: mockURL)
         defer { observer.close() }
-        waitFor("session.tab.terminal", timeout: 5).tap()
+        waitFor("session.tab.terminal", timeout: 30).tap()
         let screen = waitFor("session.terminal.screen")
-        XCTAssertTrue(waitUntil(timeout: 20) { screen.value as? String == "live" }, "the surface never went live (flow.attach → flow.output): \(String(describing: screen.value))")
-        XCTAssertTrue(waitUntil(timeout: 10) { screen.label.contains("claude · th-1b8e05-supervisor") }, "libghostty's viewport never showed the redraw: \(screen.label)")
-        XCTAssertTrue(waitUntil(timeout: 10) { self.isDrawn(screen) }, "the terminal has text, but nothing of it is on the screen")
-        waitFor("session.terminal.key.ctrlC", timeout: 5).tap()
+        XCTAssertTrue(waitUntil(timeout: 30) { screen.value as? String == "live" }, "the surface never went live (flow.attach → flow.output): \(String(describing: screen.value))")
+        XCTAssertTrue(waitUntil(timeout: 30) { screen.label.contains("claude · th-1b8e05-supervisor") }, "libghostty's viewport never showed the redraw: \(screen.label)")
+        XCTAssertTrue(waitUntil(timeout: 30) { self.isDrawn(screen) }, "the terminal has text, but nothing of it is on the screen")
+        waitFor("session.terminal.key.ctrlC", timeout: 30).tap()
         let ctrlC = Data([0x03]).base64EncodedString()
-        let seen = observer.wait(timeout: 10) { frame in
+        let seen = observer.wait(timeout: 30) { frame in
             frame["type"] as? String == "flow.output" && frame["id"] as? String == "fs-1b8e05cc" && frame["data_b64"] as? String == ctrlC
         }
         XCTAssertTrue(seen, "^C from the accessory bar never reached the mock as flow.input")
@@ -748,54 +757,54 @@ final class SmoothFlowUITests: XCTestCase {
         scrollTo("home.agent.ivy").tap()
         let observer = try MockObserver(url: mockURL)
         defer { observer.close() }
-        waitFor("agent.tab.terminal", timeout: 5).tap()
+        waitFor("agent.tab.terminal", timeout: 30).tap()
         let screen = waitFor("session.terminal.screen")
-        XCTAssertTrue(waitUntil(timeout: 20) { screen.label.contains("Watching ivy") }, "nothing arrived: \(screen.label)")
-        XCTAssertTrue(waitUntil(timeout: 10) { self.isDrawn(screen) }, "the terminal has text, but nothing of it is on the screen")
-        waitFor("session.terminal.key.ctrlC", timeout: 5).tap()
+        XCTAssertTrue(waitUntil(timeout: 30) { screen.label.contains("Watching ivy") }, "nothing arrived: \(screen.label)")
+        XCTAssertTrue(waitUntil(timeout: 30) { self.isDrawn(screen) }, "the terminal has text, but nothing of it is on the screen")
+        waitFor("session.terminal.key.ctrlC", timeout: 30).tap()
         let ctrlC = Data([0x03]).base64EncodedString()
-        XCTAssertTrue(observer.wait(timeout: 10) { $0["id"] as? String == "agent:ivy" && $0["data_b64"] as? String == ctrlC }, "the key never arrived")
+        XCTAssertTrue(observer.wait(timeout: 30) { $0["id"] as? String == "agent:ivy" && $0["data_b64"] as? String == ctrlC }, "the key never arrived")
         // An agent is written to with autocorrect, which corrects before anything is sent.
-        let line = waitFor("session.terminal.writer", timeout: 5)
+        let line = waitFor("session.terminal.writer", timeout: 30)
         line.tap()
         // Text put in by a test isn't corrected, taps on the keys are.
         for key in ["T", "e", "h", "space"] {
-            XCTAssertTrue(app.keys[key].firstMatch.waitForExistence(timeout: 5), "no \(key) on the keyboard")
+            XCTAssertTrue(app.keys[key].firstMatch.waitForExistence(timeout: 30), "no \(key) on the keyboard")
             app.keys[key].firstMatch.tap()
         }
-        XCTAssertTrue(waitUntil(timeout: 5) { (line.value as? String)?.lowercased() == "the " }, "not corrected: \(line.value ?? "nothing")")
+        XCTAssertTrue(waitUntil(timeout: 30) { (line.value as? String)?.lowercased() == "the " }, "not corrected: \(line.value ?? "nothing")")
         line.typeText("plan ")
         shoot("start-writer")
-        waitFor("session.terminal.writer.send", timeout: 5).tap()
-        XCTAssertTrue(observer.wait(timeout: 10) { frame in
+        waitFor("session.terminal.writer.send", timeout: 30).tap()
+        XCTAssertTrue(observer.wait(timeout: 30) { frame in
             guard frame["id"] as? String == "agent:ivy", let b64 = frame["data_b64"] as? String, let data = Data(base64Encoded: b64) else { return false }
             return String(decoding: data, as: UTF8.self).contains(" plan ")
         }, "what was written never arrived")
-        XCTAssertTrue(observer.wait(timeout: 10) { $0["id"] as? String == "agent:ivy" && $0["data_b64"] as? String == Data([0x0D]).base64EncodedString() }, "nor did Return")
+        XCTAssertTrue(observer.wait(timeout: 30) { $0["id"] as? String == "agent:ivy" && $0["data_b64"] as? String == Data([0x0D]).base64EncodedString() }, "nor did Return")
         // Return right after a typo: it is corrected first, then sent.
         for key in ["T", "e", "h"] {
-            XCTAssertTrue(app.keys[key].firstMatch.waitForExistence(timeout: 5), "no \(key) on the keyboard")
+            XCTAssertTrue(app.keys[key].firstMatch.waitForExistence(timeout: 30), "no \(key) on the keyboard")
             app.keys[key].firstMatch.tap()
         }
         app.keyboards.buttons["Send"].firstMatch.tap()
-        XCTAssertTrue(observer.wait(timeout: 10) { frame in
+        XCTAssertTrue(observer.wait(timeout: 30) { frame in
             guard frame["id"] as? String == "agent:ivy", let b64 = frame["data_b64"] as? String, let data = Data(base64Encoded: b64) else { return false }
             return String(decoding: data, as: UTF8.self).contains("The")
         }, "Return sent it uncorrected")
         // The key that puts the keyboard away is in sight without scrolling the others.
-        let keyboard = waitFor("session.terminal.key.keyboard", timeout: 5)
+        let keyboard = waitFor("session.terminal.key.keyboard", timeout: 30)
         XCTAssertEqual(keyboard.label, "Hide keyboard")
         XCTAssertTrue(app.frame.contains(keyboard.frame), "out of sight at \(keyboard.frame)")
         shoot("terminal-keyboard-up")
         keyboard.tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { !self.app.keyboards.firstMatch.exists }, "the keyboard stayed")
-        XCTAssertTrue(waitUntil(timeout: 5) { keyboard.label == "Show keyboard" }, keyboard.label)
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.app.keyboards.firstMatch.exists }, "the keyboard stayed")
+        XCTAssertTrue(waitUntil(timeout: 30) { keyboard.label == "Show keyboard" }, keyboard.label)
         shoot("terminal-keyboard-away")
-        waitFor("session.terminal.writes", timeout: 5).tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { !line.exists })
-        waitFor("session.terminal.writes", timeout: 5).tap()
-        waitFor("agent.tab.chat", timeout: 5).tap()
-        _ = waitFor("agent.composer.field", timeout: 5)
+        waitFor("session.terminal.writes", timeout: 30).tap()
+        XCTAssertTrue(waitUntil(timeout: 30) { !line.exists })
+        waitFor("session.terminal.writes", timeout: 30).tap()
+        waitFor("agent.tab.chat", timeout: 30).tap()
+        _ = waitFor("agent.composer.field", timeout: 30)
     }
 
     /// A closed agent goes on where it left off, from its row and from its page,
@@ -808,21 +817,21 @@ final class SmoothFlowUITests: XCTestCase {
         waitFor("agent.composer.field").tap()
         element("agent.composer.field").typeText("Look at this")
         element("agent.composer.send").tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("attached.item").exists }, "it went with the message")
-        let said = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'phone-files' AND label CONTAINS 'Look at this'"))
-        XCTAssertTrue(waitUntil(timeout: 15) { said.firstMatch.exists }, "the agent reads where it is")
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("attached.item").exists }, "it went with the message")
+        XCTAssertTrue(app.staticTexts["Look at this"].waitForExistence(timeout: 30))
+        XCTAssertTrue(element("talk.file").label.hasPrefix("Photo"), "by its name, not by where it is")
         shoot("attach-sent")
         element("agent.tab.terminal").tap()
         // The connection is lost halfway, and the photo gets there all the same.
         let mac = try MockObserver(url: mockURL)
         mac.send(["channel": "flow", "type": "flow.mock.lose"])
-        XCTAssertTrue(mac.wait(timeout: 10) { $0["type"] as? String == "flow.mock.lose.ok" })
+        XCTAssertTrue(mac.wait(timeout: 30) { $0["type"] as? String == "flow.mock.lose.ok" })
         mac.close()
         pickAPhoto("session.terminal.attach")
         shoot("attach-terminal")
         XCTAssertEqual(element("session.terminal.writer.send").label, "Send")
         element("session.terminal.writer.send").tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { !self.element("attached.item").exists })
+        XCTAssertTrue(waitUntil(timeout: 30) { !self.element("attached.item").exists })
     }
 
     private func pickAPhoto(_ button: String) {
@@ -841,7 +850,7 @@ final class SmoothFlowUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165)).tap()
         // A slow machine takes a while to read the photo, and only then it shows.
         let item = waitFor("attached.item", timeout: 30)
-        XCTAssertTrue(waitUntil(timeout: 20) { item.label.contains("On your Mac") }, item.label)
+        XCTAssertTrue(waitUntil(timeout: 30) { item.label.contains("On your Mac") }, item.label)
     }
 
     func testAClosedAgentIsResumedAndItsTerminalIsOneTapAway() throws {
@@ -851,26 +860,90 @@ final class SmoothFlowUITests: XCTestCase {
         scrollTo("home.agent.max").tap()
         // Home has a Resume of its own, so only the way back says the page is open.
         let back = app.navigationBars.buttons.firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 15), "the agent's page did not open")
-        waitFor("resume.max", timeout: 5)
+        XCTAssertTrue(back.waitForExistence(timeout: 30), "the agent's page did not open")
+        waitFor("resume.max", timeout: 30)
         XCTAssertFalse(app.descendants(matching: .any)["agent.composer.field"].exists, "nobody would read a message")
         shoot("agent-closed")
         back.tap()
         scrollTo("resume.max").tap()
         scrollTo("home.terminal.max").tap()
         let screen = waitFor("session.terminal.screen")
-        XCTAssertTrue(waitUntil(timeout: 20) { screen.label.contains("Watching max") }, "nothing arrived: \(screen.label)")
+        XCTAssertTrue(waitUntil(timeout: 30) { screen.label.contains("Watching max") }, "nothing arrived: \(screen.label)")
         shoot("agent-resumed")
+    }
+
+    /// SMOODEV-4341: what was said, what it did, a word back, a question, and stop.
+    func testAnAgentIsTalkedToWithoutItsTerminal() throws {
+        scrollTo("home.project.th-login1").tap()
+        waitFor("project.crew.ada", timeout: 30).tap()
+        let working = waitFor("talk.working", timeout: 30)
+        XCTAssertTrue(waitUntil(timeout: 30) { working.isHittable }, "it opens at the end")
+        shoot("talk")
+        app.swipeDown()
+        // What comes now doesn't take the page away from somebody who reads further up.
+        XCTAssertTrue(waitFor("talk.end", timeout: 30).isHittable)
+        shoot("talk-table")
+        let first = app.staticTexts["Earlier question 11"]
+        for _ in 1 ... 4 where !first.isHittable { app.swipeDown() }
+        waitFor("talk.earlier", timeout: 30).tap()
+        XCTAssertTrue(app.staticTexts["Earlier question 7"].waitForExistence(timeout: 30))
+        XCTAssertTrue(waitUntil(timeout: 30) { first.isHittable }, "what was on the screen stays there")
+        shoot("talk-earlier")
+        waitFor("talk.end", timeout: 30).tap()
+        let work = app.descendants(matching: .any).matching(identifier: "talk.work")
+        work.element(boundBy: work.count - 1).tap()
+        let steps = app.descendants(matching: .any).matching(identifier: "talk.step")
+        XCTAssertTrue(waitUntil(timeout: 30) { steps.count == 2 }, "\(steps.count) steps")
+        shoot("talk-steps")
+        steps.element(boundBy: 1).tap()
+        XCTAssertTrue(app.staticTexts["The file changed since it was read"].waitForExistence(timeout: 30))
+        shoot("talk-step")
+        waitFor("talk.step.done").tap()
+
+        waitFor("agent.composer.stop", timeout: 30).tap()
+        XCTAssertTrue(app.staticTexts["Stopped"].waitForExistence(timeout: 30))
+        let field = waitFor("agent.composer.field")
+        field.tap()
+        field.typeText("Please run the tests")
+        shoot("talk-writing")
+        waitFor("agent.composer.send").tap()
+        let yes = waitFor("talk.option.0", timeout: 30)
+        XCTAssertFalse(element("agent.composer.send").isEnabled, "this one takes no words")
+        XCTAssertTrue(waitUntil(timeout: 30) { self.element("talk.option.2").isHittable }, "the question is in sight, above the keyboard")
+        shoot("talk-question")
+        yes.tap()
+        XCTAssertTrue(app.staticTexts["You chose Yes. Done."].waitForExistence(timeout: 30))
+        _ = waitFor("talk.copy", timeout: 30)
+        shoot("talk-answered")
+        XCTAssertFalse(element("talk.option.0").exists)
+    }
+
+    func testAQuestionTakesTheWordsOfThePersonOrOpensTheTerminal() throws {
+        scrollTo("board.ask.open.bob").tap()
+        XCTAssertTrue(waitFor("talk.option.0", timeout: 30).label.contains("Shared by every server"))
+        XCTAssertFalse(element("talk.end").exists)
+        XCTAssertFalse(element("talk.option.2").exists, "that one is the composer")
+        shoot("talk-own-words")
+        let field = waitFor("agent.composer.field")
+        field.tap()
+        field.typeText("In the keychain")
+        waitFor("agent.composer.send").tap()
+        XCTAssertTrue(app.staticTexts["Answered: In the keychain"].waitForExistence(timeout: 30))
+        app.navigationBars.buttons.firstMatch.tap()
+        scrollTo("home.project.th-login1").tap()
+        waitFor("project.crew.eve", timeout: 30).tap()
+        waitFor("talk.terminal", timeout: 30).tap()
+        _ = waitFor("session.terminal.screen")
     }
 
     /// An agent on no pearl still has the steps and the files it wrote.
     func testAnAgentWithoutAPearlShowsItsStepsAndDocs() throws {
         scrollTo("home.agent.ivy").tap()
-        waitFor("agent.tab.task", timeout: 5).tap()
-        XCTAssertTrue(app.staticTexts["Measure it"].waitForExistence(timeout: 10))
+        waitFor("agent.tab.task", timeout: 30).tap()
+        XCTAssertTrue(app.staticTexts["Measure it"].waitForExistence(timeout: 30))
         shoot("agent-steps")
-        waitFor("agent.tab.docs", timeout: 5).tap()
-        XCTAssertTrue(app.staticTexts["findings.md"].waitForExistence(timeout: 5))
+        waitFor("agent.tab.docs", timeout: 30).tap()
+        XCTAssertTrue(app.staticTexts["findings.md"].waitForExistence(timeout: 30))
         shoot("agent-docs")
     }
 
@@ -878,24 +951,24 @@ final class SmoothFlowUITests: XCTestCase {
     func testAPearlIsFoundInTheSpaceAndStarted() throws {
         scrollTo("home.pearls").tap()
         let search = app.textFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 15))
-        XCTAssertTrue(waitUntil(timeout: 10) { self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'smooth, '")).firstMatch.exists }, "no project has its name")
+        XCTAssertTrue(search.waitForExistence(timeout: 30))
+        XCTAssertTrue(waitUntil(timeout: 30) { self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'smooth, '")).firstMatch.exists }, "no project has its name")
         shoot("pearls-far")
         search.tap()
         search.typeText("Quieter\n")
         let open = app.buttons["Open Quieter alerts"].firstMatch
-        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        XCTAssertTrue(open.waitForExistence(timeout: 30))
         // The flight there takes 0.7 s.
-        XCTAssertTrue(waitUntil(timeout: 5) { self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Quieter alerts, '")).firstMatch.exists }, "the pearl has no name")
+        XCTAssertTrue(waitUntil(timeout: 30) { self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Quieter alerts, '")).firstMatch.exists }, "the pearl has no name")
         shoot("pearls-card")
         open.tap()
         waitFor("project.composer.field").tap()
         shoot("pearls-start")
         element("project.composer.field").typeText("go")
         waitFor("project.composer.send").tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { (self.element("project.composer.field").value as? String)?.contains("go") != true || self.element("project.composer.field").value as? String == "Anything it should know? Or just: go" })
+        XCTAssertTrue(waitUntil(timeout: 30) { (self.element("project.composer.field").value as? String)?.contains("go") != true || self.element("project.composer.field").value as? String == "Anything it should know? Or just: go" })
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(open.waitForExistence(timeout: 10), "the pearls are where they were")
+        XCTAssertTrue(open.waitForExistence(timeout: 30), "the pearls are where they were")
         app.buttons["Done"].firstMatch.tap()
         _ = waitFor("sessions.list")
     }
@@ -905,68 +978,68 @@ final class SmoothFlowUITests: XCTestCase {
     func testAFolderOpensAndAnAgentStartsThere() throws {
         scrollTo("home.folders").tap()
         scrollTo("home.folder.smooth").tap()
-        _ = waitFor("folder.title", timeout: 5)
-        XCTAssertTrue(app.staticTexts["Where things stand"].waitForExistence(timeout: 10))
+        _ = waitFor("folder.title", timeout: 30)
+        XCTAssertTrue(app.staticTexts["Where things stand"].waitForExistence(timeout: 30))
         shoot("folder")
         scrollTo("folder.file.login-plan.md", on: "folder.page").tap()
-        XCTAssertTrue(app.staticTexts["The profile can wait."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["The profile can wait."].waitForExistence(timeout: 30))
         shoot("folder-markdown")
         app.buttons["Done"].firstMatch.tap()
         scrollTo("folder.file.before.html", on: "folder.page").tap()
-        XCTAssertTrue(app.staticTexts["This file is 17 MB, too big to send to a phone. Open it on the Mac."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["This file is 17 MB, too big to send to a phone. Open it on the Mac."].waitForExistence(timeout: 30))
         shoot("folder-files")
         scrollTo("folder.file.login-audit.pdf", on: "folder.page").tap()
-        XCTAssertTrue(app.navigationBars["login-audit"].waitForExistence(timeout: 15) || app.navigationBars["login-audit.pdf"].exists, "the PDF is not on screen")
+        XCTAssertTrue(app.navigationBars["login-audit"].waitForExistence(timeout: 30) || app.navigationBars["login-audit.pdf"].exists, "the PDF is not on screen")
         shoot("folder-pdf")
         // Its label is iOS's: a word before 26, a cross since.
         app.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close', 'close'}")).firstMatch.tap()
         element("folder.page").swipeDown()
         element("folder.page").swipeDown()
-        waitFor("folder.start", timeout: 5).tap()
-        XCTAssertTrue(waitFor("start.folder.smooth", timeout: 5).isSelected)
+        waitFor("folder.start", timeout: 30).tap()
+        XCTAssertTrue(waitFor("start.folder.smooth", timeout: 30).isSelected)
         shoot("start-in-folder")
-        waitFor("start.said", timeout: 5).tap()
+        waitFor("start.said", timeout: 30).tap()
         element("start.said").typeText("tidy folder")
-        waitFor("start.go", timeout: 5).tap()
+        waitFor("start.go", timeout: 30).tap()
         // The agent's own page, which says where it is.
-        _ = waitFor("agent.composer.field", timeout: 10)
-        XCTAssertTrue(app.staticTexts["tidy-folder"].firstMatch.waitForExistence(timeout: 5))
+        _ = waitFor("agent.composer.field", timeout: 30)
+        XCTAssertTrue(app.staticTexts["tidy-folder"].firstMatch.waitForExistence(timeout: 30))
         shoot("started")
     }
 
     /// One sentence, a folder that isn't there yet, and a team.
     func testATeamStartsInANewFolder() throws {
         waitFor("home.start").tap()
-        waitFor("start.said", timeout: 5).tap()
+        waitFor("start.said", timeout: 30).tap()
         element("start.said").typeText("Build a recipe scaler")
-        waitFor("start.new", timeout: 5).tap()
-        waitForText(containing: "/dev/recipe-scaler", timeout: 5)
+        waitFor("start.new", timeout: 30).tap()
+        waitForText(containing: "/dev/recipe-scaler", timeout: 30)
         XCTAssertEqual(element("start.go").label, "Start in recipe-scaler")
         XCTAssertEqual(app.switches["start.trust"].firstMatch.value as? String, "1", "nothing is in it to distrust")
         app.swipeUp()
         shoot("start-new-folder")
-        waitFor("start.change", timeout: 5).tap()
-        let build = waitFor("start.who.build", timeout: 10)
-        XCTAssertTrue(waitUntil(timeout: 3) { build.frame.maxY < self.element("start.go").frame.minY }, "the choices are in sight")
+        waitFor("start.change", timeout: 30).tap()
+        let build = waitFor("start.who.build", timeout: 30)
+        XCTAssertTrue(waitUntil(timeout: 30) { build.frame.maxY < self.element("start.go").frame.minY }, "the choices are in sight")
         shoot("start-choices")
         build.tap()
-        XCTAssertTrue(waitUntil(timeout: 3) { self.element("start.who").label.contains("1 helper") })
+        XCTAssertTrue(waitUntil(timeout: 30) { self.element("start.who").label.contains("1 helper") })
         shoot("start-team")
         element("start.go").tap()
-        _ = waitFor("project.composer.field", timeout: 10)
+        _ = waitFor("project.composer.field", timeout: 30)
         app.navigationBars.buttons.firstMatch.tap()
 
         // What the Mac refuses is said on the sheet, and nothing that was typed is lost.
         waitFor("home.start").tap()
-        waitFor("start.said", timeout: 5).tap()
+        waitFor("start.said", timeout: 30).tap()
         element("start.said").typeText("look")
         pickAPhoto("start.attach")
         shoot("attach-start")
-        waitFor("start.clone", timeout: 5).tap()
-        waitFor("start.clone.from", timeout: 5).tap()
+        waitFor("start.clone", timeout: 30).tap()
+        waitFor("start.clone.from", timeout: 30).tap()
         element("start.clone.from").typeText("nonsense")
         element("start.go").tap()
-        waitForText(containing: "is not a repository", timeout: 10)
+        waitForText(containing: "is not a repository", timeout: 30)
         XCTAssertEqual(element("start.said").value as? String, "look")
         XCTAssertTrue(element("attached.item").exists)
         shoot("start-refused")
@@ -975,11 +1048,11 @@ final class SmoothFlowUITests: XCTestCase {
     func testSearchFindsEverything() throws {
         waitFor("home.search").tap()
         let field = waitFor("search.field")
-        _ = waitFor("search.project.th-login1", timeout: 5)
+        _ = waitFor("search.project.th-login1", timeout: 30)
         shoot("search-start")
         field.typeText("quieter")
         let pearl = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'search.pearl.'")).firstMatch
-        XCTAssertTrue(pearl.waitForExistence(timeout: 10), "the pearl isn't found")
+        XCTAssertTrue(pearl.waitForExistence(timeout: 30), "the pearl isn't found")
         XCTAssertFalse(element("search.project.th-login1").exists)
         shoot("search-pearl")
         pearl.tap()
@@ -987,7 +1060,7 @@ final class SmoothFlowUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         waitFor("search.clear").tap()
         waitFor("search.field").typeText("ivy")
-        waitFor("search.agent.ivy", timeout: 5).tap()
+        waitFor("search.agent.ivy", timeout: 30).tap()
         _ = waitFor("agent.composer.field")
     }
 
@@ -1002,14 +1075,14 @@ final class SmoothFlowUITests: XCTestCase {
     /// flips the row to working, then replies as the agent.
     func testSteerSendsFlowSend() {
         _ = waitFor("sessions.row.fs-d3e842aa.needs_you")
-        waitFor("sessions.filter.working", timeout: 5).tap() // the row sits below the fold unfiltered
+        waitFor("sessions.filter.working", timeout: 30).tap() // the row sits below the fold unfiltered
         waitFor("sessions.row.fs-3040dddd.working").tap()
         let field = waitFor("session.steer.field")
         field.tap()
         field.typeText("run the tests")
-        waitFor("session.steer.send", timeout: 5).tap()
-        waitForText(containing: "run the tests", timeout: 10)
-        waitForText(containing: "On it — \"run the tests\"", timeout: 10)
+        waitFor("session.steer.send", timeout: 30).tap()
+        waitForText(containing: "run the tests", timeout: 30)
+        waitForText(containing: "On it — \"run the tests\"", timeout: 30)
     }
 
     /// A plain terminal needs no words, and opens on the Mac.
@@ -1017,11 +1090,11 @@ final class SmoothFlowUITests: XCTestCase {
         let observer = try MockObserver(url: mockURL)
         defer { observer.close() }
         waitFor("home.start").tap()
-        waitFor("start.shell", timeout: 5).tap()
+        waitFor("start.shell", timeout: 30).tap()
         XCTAssertFalse(element("start.said").exists)
-        waitFor("start.folder.smooth", timeout: 5).tap()
+        waitFor("start.folder.smooth", timeout: 30).tap()
         element("start.go").tap()
-        XCTAssertTrue(observer.wait(timeout: 10) { frame in
+        XCTAssertTrue(observer.wait(timeout: 30) { frame in
             let s = frame["session"] as? [String: Any]
             return s?["kind"] as? String == "shell" && s?["worktree"] as? String == "/Users/you/dev/smooai/smooth"
         }, "no terminal was opened in the folder")
@@ -1090,7 +1163,7 @@ final class MockObserver: @unchecked Sendable {
             let socket = try MockObserver(url: url)
             defer { socket.close() }
             socket.send(["channel": "flow", "type": "flow.mock.reset"])
-            if socket.wait(timeout: 10, { $0["type"] as? String == "flow.mock.reset.ok" }) { return }
+            if socket.wait(timeout: 30, { $0["type"] as? String == "flow.mock.reset.ok" }) { return }
             whys.append(socket.why ?? "no answer")
         }
         throw NSError(domain: "MockObserver", code: 2, userInfo: [NSLocalizedDescriptionKey: "the mock never acknowledged flow.mock.reset: \(whys)"])

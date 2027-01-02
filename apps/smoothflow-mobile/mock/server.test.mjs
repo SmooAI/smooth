@@ -349,6 +349,46 @@ test('flow.board: the projects, one card, and a question that gets its answer', 
     }
 });
 
+test('flow.board talk: pages, a step, and a question that gets its answer', async () => {
+    const server = createMockFlowServer({ port: 0, host: '127.0.0.1', quiet: true });
+    await server.listening;
+    const c = await connect(server.port());
+    let seq = 0;
+    const ask = async (what, w) => {
+        c.send({ type: 'flow.board', ask: what, with: { agent: 'ada', ...w }, seq: ++seq });
+        return c.next((m) => m.type === 'flow.board' && m.ref === seq);
+    };
+    const until = async (after, is) => {
+        for (let i = 0; i < 40; i += 1) {
+            const { data } = await ask('talk', { after });
+            if (is(data)) return data;
+            await new Promise((r) => setTimeout(r, 100));
+        }
+        throw new Error('it never came');
+    };
+    try {
+        const { data: last } = await ask('talk', {});
+        assert.deepEqual([last.is_start, last.is_working, last.items.length], [false, true, 10]);
+        const { data: earlier } = await ask('talk', { before: last.from });
+        assert.ok(!earlier.items.some((i) => last.items.some((l) => l.id === i.id)));
+        const [failed] = last.items.flatMap((i) => i.steps).filter((s) => s.is_failed);
+        assert.match((await ask('talk', { step: failed.id })).data.came_back, /changed/);
+        assert.equal((await ask('stop', {})).status, 200);
+        assert.equal((await ask('talk', { after: last.to })).data.is_working, false);
+
+        assert.equal((await ask('say', { text: 'run it' })).status, 200);
+        const { question } = await until(last.to, (d) => d.question);
+        assert.equal((await ask('say', { text: 'hm' })).status, 400);
+        assert.equal((await ask('answer', { question: 'another', option: 0 })).status, 400);
+        assert.equal((await ask('answer', { question: question.id, option: 0 })).status, 200);
+        const done = await until(last.to, (d) => d.items.at(-1).by === 'agent');
+        assert.match(done.items.at(-1).text, /\*\*Yes\*\*/);
+    } finally {
+        c.ws.close();
+        await server.close();
+    }
+});
+
 test('flow.board vault: only the scanned code gets in, and nobody answers for the phone', async () => {
     const server = createMockFlowServer({ port: 0, host: '127.0.0.1', quiet: true });
     await server.listening;

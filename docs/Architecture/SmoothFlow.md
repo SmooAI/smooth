@@ -563,7 +563,7 @@ A phone behind the relay has only this socket, so it reads and works the board
 through it. `flow.board {ask, with, seq}` → `flow.board {ref, status, data}`,
 to the asking client only. `ask` is what follows `/api/board/` on HTTP: empty
 for the overview, else `card`, `graph`, `folder`, `file`, `teams`, `send`,
-`start`, `begin`, `create`, `rename`, `team` or `template`. `with` is that route's query or body, and `status` and
+`start`, `begin`, `create`, `rename`, `team`, `template`, `talk`, `say`, `stop` or `answer`. `with` is that route's query or body, and `status` and
 `data` are what it answers (`data.error` says why when `status` is not 200).
 
 `begin` starts something new: `said`, one of `root` (a folder), `folder` (the name of a
@@ -584,6 +584,41 @@ session's frames, with `agent:<name>` as the `id`: `flow.attach`, `flow.output`,
 attach starts a new view, whose first output resets the screen and draws it all.
 Detaching or hanging up leaves the agent running. An older daemon answers the
 attach with `flow.error`.
+
+### An agent's conversation (SMOODEV-4341) {#conversation}
+
+The Chat page of the apps shows what an agent and its person said, whichever harness
+runs it. It is read from the harness's own log and typed into the agent's own
+terminal (`crates/smooth-cli/src/agent_talk.rs`), so it needs nothing from the
+vendor's remote control and shows what was said there too.
+
+| Ask      | With                                        | Does                                                                            |
+| -------- | ------------------------------------------- | ------------------------------------------------------------------------------- |
+| `talk`   | `agent`, one of `before`, `after` or `step` | A page: `items`, `from`, `to`, `is_start`, `is_working`, `can_type`, `question` |
+| `say`    | `agent`, `text`                             | Types it, or answers a question that takes words                                |
+| `stop`   | `agent`                                     | Escape, only while it works and asks nothing                                    |
+| `answer` | `agent`, `question`, `option`               | Picks an option (from 0). Refused when the screen asks something else by now    |
+
+- **Items** are `you`, `agent` (Markdown), `work` (steps with no words in between,
+  titled by `th`) or `note`. What was not finished comes again on the next `after`:
+  replace by `id`. `is_start` on an answer to `after` means another log: start anew.
+- **A step** is only a title until it is asked for with `step`, which gives `asked`
+  and `came_back`.
+- **A question** is read from the terminal's screen. Without `options` it can only be
+  answered there. An option's first line is its name. With `takes_words` the option
+  "Type something" is the composer.
+- **Without a terminal of ours** `can_type` is false, and `say` sends a message with
+  `th msg` instead; the `note` says so.
+- Answers come whole, not word by word.
+
+| Harness     | Log                                                                      |
+| ----------- | ------------------------------------------------------------------------ |
+| Claude Code | `~/.claude/projects/*/<session>.jsonl`                                   |
+| Codex       | the rollout named in `~/.codex/state_N.sqlite`                           |
+| OpenCode    | `session_message` and `session_part` in its database                     |
+| Antigravity | `transcript_full.jsonl` of the session under `~/.gemini/antigravity-cli` |
+
+`Messages` beside it is only what was sent with `th msg`.
 
 ### `flow.handoff` over WS
 

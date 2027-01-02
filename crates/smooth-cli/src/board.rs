@@ -19,6 +19,7 @@ use smooth_flow_client::title::split_reference;
 use smooth_pearls::team_store::one_line;
 use smooth_pearls::{AgentStatus, MailAgent, MailStore, Pearl, PearlQuery, PearlStatus, PearlStore, PearlType};
 
+use crate::agent_talk::{self, Part};
 use crate::board_screen::Job;
 use crate::folder_page::Here;
 use crate::mail_backend::Mail;
@@ -103,6 +104,26 @@ enum Api {
     /// Open a closed agent again, in the background
     #[command(hide = true)]
     Resume { agent: String },
+    /// A page of an agent's conversation, or one step of it
+    #[command(hide = true)]
+    Talk {
+        agent: String,
+        #[arg(long, conflicts_with = "after")]
+        before: Option<u64>,
+        #[arg(long)]
+        after: Option<u64>,
+        #[arg(long)]
+        step: Option<String>,
+    },
+    /// Write to an agent as if in its terminal
+    #[command(hide = true)]
+    Say { agent: String, text: String },
+    /// Stop what an agent does now
+    #[command(hide = true)]
+    Stop { agent: String },
+    /// Choose from the list that an agent's terminal shows
+    #[command(hide = true)]
+    Answer { agent: String, question: String, option: usize },
     /// Become the terminal of a background agent
     #[command(hide = true)]
     Terminal { agent: String },
@@ -1013,7 +1034,16 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
     // What is sent here is delivered as the person's own words.
     if matches!(
         what,
-        Api::Send { .. } | Api::Start { .. } | Api::Begin(_) | Api::Rename { .. } | Api::Team { .. } | Api::Template { .. } | Api::Create { team: Some(_), .. }
+        Api::Send { .. }
+            | Api::Say { .. }
+            | Api::Stop { .. }
+            | Api::Answer { .. }
+            | Api::Start { .. }
+            | Api::Begin(_)
+            | Api::Rename { .. }
+            | Api::Team { .. }
+            | Api::Template { .. }
+            | Api::Create { team: Some(_), .. }
     ) && crate::mail::current_session_id().is_some()
     {
         anyhow::bail!("this speaks for your user. To write to an agent yourself: th msg send <name> \"…\"");
@@ -1090,6 +1120,24 @@ async fn api(what: Api, cwd: &std::path::Path) -> Result<()> {
             })?
         }
         Api::Resume { agent } => note(crate::agent_session::open_again(crate::agent_session::local(&mail)?, &agent)?),
+        Api::Talk { agent, before, after, step } => {
+            let store = crate::agent_session::local(&mail)?;
+            if let Some(step) = step {
+                serde_json::to_string(&agent_talk::detail(store, &agent, &step)?)?
+            } else {
+                let part = before.map(Part::Before).or_else(|| after.map(Part::After)).unwrap_or(Part::End);
+                serde_json::to_string(&agent_talk::talk(store, &agent, part)?)?
+            }
+        }
+        Api::Say { agent, text } => note(agent_talk::say(crate::agent_session::local(&mail)?, &me, &agent, &text)?),
+        Api::Stop { agent } => {
+            agent_talk::stop(crate::agent_session::local(&mail)?, &agent)?;
+            note(String::new())
+        }
+        Api::Answer { agent, question, option } => {
+            agent_talk::answer(crate::agent_session::local(&mail)?, &agent, &question, option)?;
+            note(String::new())
+        }
         Api::Folder | Api::File { .. } => {
             let roster = look().await?;
             let known = mail.local().map(MailStore::list_agents).transpose()?.unwrap_or_default();

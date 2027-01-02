@@ -51,6 +51,7 @@ import { begin, teams } from './board/begin.mjs';
 import { takeFile } from './board/files.mjs';
 import { fileAnswer, folder } from './board/folder.mjs';
 import { Screen } from './board/screen.mjs';
+import { Talks } from './board/talk.mjs';
 import { Vault } from './board/vault.mjs';
 import { BASES, MockDiffState, reviewMessage } from './diff-fixture.mjs';
 import { DaemonSession, createDaemonPairing, errorFrame, unb64 } from './flow-e2e.mjs';
@@ -285,7 +286,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
     const sessions = new Map();
     const events = new Map();
     const screens = new Map();
-    let board, card, vault, shared;
+    let board, card, vault, shared, talks;
     // th-26f5b9: one diff world per session, made on first ask.
     const diffs = new Map();
     // Bumped by flow.mock.reset; a timer from an older generation does nothing.
@@ -295,6 +296,7 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
     const seed = () => {
         [board, card] = ['board', 'card'].map((f) => JSON.parse(readFileSync(new URL(`./board/${f}.json`, import.meta.url), 'utf8')));
         vault = new Vault();
+        talks = new Talks();
         shared = new Screen();
         sessions.clear();
         for (const s of seedSessions()) sessions.set(s.id, s);
@@ -485,6 +487,8 @@ export function createMockFlowServer({ port = 8787, host = '0.0.0.0', quiet = fa
             const say = (status, data) => ws.send(frame('flow.board', { ref: m.seq ?? null, status, data }));
             const w = m.with ?? {};
             if (!m.ask) return say(200, board);
+            const talk = talks.answer(m.ask, w);
+            if (talk) return say(...talk);
             if (m.ask === 'screen') return say(200, shared.ticket());
             if (m.ask === 'agents') return say(200, shared.names);
             if (m.ask === 'vault') return Promise.resolve(vault.answer(w)).then((a) => say(...a));

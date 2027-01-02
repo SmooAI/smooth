@@ -50,18 +50,17 @@ struct BoardPanel: View {
 }
 
 enum PanelTab: String {
-    case chat = "Chat", tasks = "Tasks", task = "Task", team = "Team", docs = "Docs", changes = "Changes"
-
-    /// Only what was sent with `th msg`, not the whole conversation.
-    var title: String { self == .chat ? "Messages" : rawValue }
+    /// `messages` is only what was sent with `th msg`; an agent's whole conversation is its `chat`.
+    case chat = "Chat", messages = "Messages", tasks = "Tasks", task = "Task", team = "Team", docs = "Docs", changes = "Changes"
 
     /// The tabs to show and the one that is open. `all`: those with something in
     /// them. While that is still being read, the one picked last stays.
     static func choose(_ picked: PanelTab, of all: [PanelTab], isReading: Bool) -> (all: [PanelTab], shown: PanelTab) {
         // An agent has a task where a project has tasks.
-        let wanted = picked == .task || picked == .tasks ? all.first { $0 == .task || $0 == .tasks } ?? .chat : picked
+        let wanted = picked == .task || picked == .tasks ? all.first { $0 == .task || $0 == .tasks } ?? all[0] : picked
         guard !all.contains(wanted) else { return (all, wanted) }
-        return isReading ? (all + [wanted], wanted) : (all, .chat)
+        // A project has no conversation, however long it is read.
+        return isReading && wanted != .chat ? (all + [wanted], wanted) : (all, all[0])
     }
 }
 
@@ -77,7 +76,7 @@ private struct Tabs<Content: View>: View {
         if all.count > 1 {
             HStack(spacing: Theme.Space.lg) {
                 ForEach(all, id: \.self) { tab in
-                    PanelTabButton(title: tab.title, isSelected: tab == shown) { picked = tab }
+                    PanelTabButton(title: tab.rawValue, isSelected: tab == shown) { picked = tab }
                         .accessibilityIdentifier("panel.tab.\(tab.rawValue)")
                         .accessibilityAddTraits(tab == shown ? .isSelected : [])
                 }
@@ -166,7 +165,7 @@ struct ProjectPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task { await actions.store.follow(key) }
         let tabs: [(PanelTab, Bool)] = [
-            (.chat, true), (.tasks, (story?.tasks.count ?? card.total) > 0), (.team, true),
+            (.messages, true), (.tasks, (story?.tasks.count ?? card.total) > 0), (.team, true),
             (.docs, story?.docs.isEmpty == false), (.changes, story?.changes.isEmpty == false),
         ]
         Tabs(all: tabs.filter(\.1).map(\.0), isReading: story == nil) { tab in
@@ -175,7 +174,7 @@ struct ProjectPanel: View {
             case .team: Page { TeamPage(project: project, story: story, lead: lead, actions: actions) }
             case .docs: DocsPage(docs: story?.docs)
             case .changes: ChangesPage(story: story)
-            case .chat: chat(story)
+            case .chat, .messages: messages(story)
             }
         }
     }
@@ -183,7 +182,7 @@ struct ProjectPanel: View {
     /// The leader, while it runs.
     private var lead: String? { project.crew.first { $0.name == project.lead }?.name }
 
-    private func chat(_ story: Story?) -> some View {
+    private func messages(_ story: Story?) -> some View {
         VStack(spacing: 0) {
             StoryLog(about: story?.about ?? "", lines: story?.lines) {
                 if story == nil, let problem = actions.store.stories.problem { none(problem) }
@@ -312,7 +311,7 @@ struct AgentPanel: View {
         // Without a pearl, what it changed where it works.
         let changes = work == nil ? story : done
         let tabs: [(PanelTab, Bool)] = [
-            (.chat, true),
+            (.chat, true), (.messages, story?.lines.isEmpty == false),
             (leads == nil ? .task : .tasks, leads.map { (done?.tasks.count ?? $0.card.total) > 0 } ?? (job.card != nil || story?.tasks.isEmpty == false)),
             (.docs, !docs.isEmpty), (.changes, changes?.changes.isEmpty == false),
         ]
@@ -322,12 +321,13 @@ struct AgentPanel: View {
             case .task, .tasks, .team: task(done, steps: story?.tasks ?? [])
             case .docs: DocsPage(docs: done == nil && story == nil ? nil : docs)
             case .changes: ChangesPage(story: changes)
-            case .chat: chat(story)
+            case .messages: messages(story)
+            case .chat: TalkPage(talking: actions.store.talking(with: who.name), job: job, actions: actions, reread: [said, work])
             }
         }
     }
 
-    private func chat(_ story: Story?) -> some View {
+    private func messages(_ story: Story?) -> some View {
         VStack(spacing: 0) {
             StoryLog(about: "", lines: story?.lines) {
                 if story == nil, let problem = actions.store.stories.problem { none(problem) }
@@ -336,10 +336,10 @@ struct AgentPanel: View {
             }
             PresenceDivider()
             if job.who.isLive {
-                Composer(crew: [job.who], actions: actions, draftId: "to:\(job.who.name)") { to, text in
+                Composer(crew: [job.who], actions: actions, draftId: "to:\(job.who.name)", send: { to, text in
                     guard let root else { return false }
                     return await actions.act("send", BoardStore.SendBody(root: root, to: to, body: text, about: job.card?.id), then: [said, work]) != nil
-                }
+                })
                 .padding(Theme.Space.md)
             } else {
                 ResumeButton(agent: job.who, actions: actions)

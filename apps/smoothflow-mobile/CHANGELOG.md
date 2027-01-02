@@ -1,5 +1,12 @@
 # SmoothFlow for iPhone
 
+## 0.29.0
+
+- Chat: every agent as a conversation, whether it runs in Claude Code, Codex, OpenCode or Antigravity. Its answers read as text, what it did is one line that opens, and its questions are buttons.
+- Write to it, or stop it, without its terminal. The terminal is still one tap away.
+- Needs SmoothFlow 0.2.32 on the Mac.
+- A scanned code or a link always asks right away. When iOS was slow to answer about notifications, the app opened and nothing else happened.
+
 ## 0.28.1
 
 - In a terminal, the key that puts the keyboard away is always there, at the right end of the keys. It used to be the last one, and out of sight.

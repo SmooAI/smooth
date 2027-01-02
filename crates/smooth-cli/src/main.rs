@@ -41,6 +41,7 @@ mod imessage_setup;
 mod install_prompt;
 use smooth_tools::mcp_config;
 mod agent_session;
+mod agent_talk;
 mod agent_terminal;
 mod agent_work;
 mod board;

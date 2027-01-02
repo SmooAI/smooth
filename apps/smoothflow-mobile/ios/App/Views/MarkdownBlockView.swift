@@ -1,162 +1,94 @@
 import SwiftUI
 
-/// Lightweight block-level Markdown renderer (zero external dependencies) for
-/// project/agent chat messages and docs. Supports headings, fenced code blocks,
-/// ordered/unordered lists, and inline bold/italic/code/links via AttributedString.
+/// Markdown an agent wrote, drawn natively. Nothing in it is ever fetched.
 struct MarkdownBlockView: View {
     let source: String
     var font: Font = FlowTheme.TextStyle.callout
 
     var body: some View {
         VStack(alignment: .leading, spacing: FlowTheme.Space.sm) {
-            ForEach(Array(Self.parse(source).enumerated()), id: \.offset) { _, block in
-                switch block {
-                case let .heading(level, text):
-                    inlineText(text)
-                        .font(headingFont(level))
-                        .foregroundStyle(FlowTheme.ink)
-                        .padding(.top, level == 1 ? FlowTheme.Space.xs : 2)
-                case let .paragraph(text):
-                    inlineText(text)
-                        .font(font)
-                        .foregroundStyle(FlowTheme.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                case let .bullet(text):
-                    HStack(alignment: .firstTextBaseline, spacing: FlowTheme.Space.sm) {
-                        Text("•")
-                            .font(font)
-                            .foregroundStyle(FlowTheme.muted)
-                            .accessibilityHidden(true)
-                        inlineText(text)
-                            .font(font)
-                            .foregroundStyle(FlowTheme.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                case let .numbered(number, text):
-                    HStack(alignment: .firstTextBaseline, spacing: FlowTheme.Space.sm) {
-                        Text("\(number).")
+            ForEach(Markdown.blocks(of: source)) { block in
+                HStack(alignment: .firstTextBaseline, spacing: FlowTheme.Space.sm) {
+                    if let marker = block.marker {
+                        Text(marker)
                             .font(font.monospacedDigit())
                             .foregroundStyle(FlowTheme.muted)
-                            .frame(minWidth: 18, alignment: .trailing)
-                        inlineText(text)
-                            .font(font)
-                            .foregroundStyle(FlowTheme.ink)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(minWidth: marker == "•" ? nil : 18, alignment: .trailing)
+                            .accessibilityHidden(marker == "•")
                     }
-                case let .code(code):
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(code)
-                            .font(FlowTheme.mono)
-                            .foregroundStyle(FlowTheme.ink)
-                            .textSelection(.enabled)
-                            .padding(FlowTheme.Space.sm + 2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .background(FlowTheme.fieldGround, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.sm, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.sm, style: .continuous).strokeBorder(FlowTheme.border, lineWidth: 1))
+                    content(block)
                 }
+                .padding(.leading, CGFloat(block.indent) * FlowTheme.Space.lg)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.openURL, OpenURLAction { ["http", "https"].contains($0.scheme?.lowercased()) ? .systemAction : .discarded })
     }
 
-    private func headingFont(_ level: Int) -> Font {
-        switch level {
-        case 1: .headline.weight(.bold)
-        case 2: .subheadline.weight(.bold)
-        default: .subheadline.weight(.semibold)
-        }
-    }
-
-    private func inlineText(_ text: String) -> Text {
-        if let parsed = try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            return Text(parsed)
-        }
-        return Text(text)
-    }
-
-    private enum Block {
-        case heading(Int, String)
-        case paragraph(String)
-        case bullet(String)
-        case numbered(String, String)
-        case code(String)
-    }
-
-    private static func parse(_ input: String) -> [Block] {
-        let lines = input.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var blocks: [Block] = []
-        var paragraphLines: [String] = []
-        var inCode = false
-        var codeLines: [String] = []
-
-        func flushParagraph() {
-            let joined = paragraphLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !joined.isEmpty { blocks.append(.paragraph(joined)) }
-            paragraphLines.removeAll()
-        }
-
-        for raw in lines {
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") {
-                if inCode {
-                    blocks.append(.code(codeLines.joined(separator: "\n")))
-                    codeLines.removeAll()
-                    inCode = false
-                } else {
-                    flushParagraph()
-                    inCode = true
+    @ViewBuilder
+    private func content(_ block: Markdown.Block) -> some View {
+        switch block.kind {
+        case .text:
+            words(block.text)
+        case let .heading(level):
+            Text(block.text)
+                .font(level == 1 ? .headline.weight(.bold) : .subheadline.weight(level == 2 ? .bold : .semibold))
+                .foregroundStyle(FlowTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, FlowTheme.Space.xxs)
+                .accessibilityAddTraits(.isHeader)
+        case .quote:
+            words(block.text)
+                .foregroundStyle(FlowTheme.muted)
+                .padding(.leading, FlowTheme.Space.md)
+                .overlay(alignment: .leading) { Capsule().fill(FlowTheme.borderStrong).frame(width: 2.5) }
+        case .code:
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(block.text)
+                    .font(FlowTheme.mono)
+                    .foregroundStyle(FlowTheme.ink)
+                    .textSelection(.enabled)
+                    .fixedSize()
+                    .padding(FlowTheme.Space.sm + 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .boxed(FlowTheme.fieldGround)
+        case .rule:
+            FlowHairline().padding(.vertical, FlowTheme.Space.xxs)
+        case let .table(rows):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Grid(alignment: .topLeading, horizontalSpacing: FlowTheme.Space.lg, verticalSpacing: FlowTheme.Space.xs) {
+                    ForEach(rows.indices, id: \.self) { i in
+                        GridRow {
+                            ForEach(rows[i].indices, id: \.self) { j in
+                                Text(rows[i][j])
+                                    .font(i == 0 ? FlowTheme.TextStyle.label : FlowTheme.TextStyle.caption)
+                                    .foregroundStyle(i == 0 ? FlowTheme.ink : FlowTheme.muted)
+                                    // A long one wraps, and the rest stays in reach.
+                                    .frame(maxWidth: 220, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
                 }
-                continue
+                .padding(FlowTheme.Space.sm + 2)
             }
-            if inCode {
-                codeLines.append(raw)
-                continue
-            }
-            if trimmed.isEmpty {
-                flushParagraph()
-                continue
-            }
-            if let heading = parseHeading(trimmed) {
-                flushParagraph()
-                blocks.append(heading)
-            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                flushParagraph()
-                blocks.append(.bullet(String(trimmed.dropFirst(2))))
-            } else if let numbered = parseNumbered(trimmed) {
-                flushParagraph()
-                blocks.append(numbered)
-            } else {
-                paragraphLines.append(raw)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .boxed(FlowTheme.surface)
         }
-
-        if inCode && !codeLines.isEmpty {
-            blocks.append(.code(codeLines.joined(separator: "\n")))
-        }
-        flushParagraph()
-        return blocks
     }
 
-    private static func parseHeading(_ line: String) -> Block? {
-        var level = 0
-        for ch in line {
-            if ch == "#" { level += 1 } else { break }
-        }
-        guard (1 ... 3).contains(level), line.dropFirst(level).hasPrefix(" ") else { return nil }
-        return .heading(level, String(line.dropFirst(level + 1)).trimmingCharacters(in: .whitespaces))
+    private func words(_ text: AttributedString) -> some View {
+        Text(text)
+            .font(font)
+            .foregroundStyle(FlowTheme.ink)
+            .fixedSize(horizontal: false, vertical: true)
     }
+}
 
-    private static func parseNumbered(_ line: String) -> Block? {
-        guard let dot = line.firstIndex(of: ".") else { return nil }
-        let prefix = line[..<dot]
-        guard !prefix.isEmpty, prefix.allSatisfy(\.isNumber) else { return nil }
-        let after = line.index(after: dot)
-        guard after < line.endIndex, line[after] == " " else { return nil }
-        let rest = String(line[line.index(after: after)...])
-        return .numbered(String(prefix), rest)
+private extension View {
+    func boxed(_ ground: Color) -> some View {
+        background(ground, in: RoundedRectangle(cornerRadius: FlowTheme.Radius.sm, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: FlowTheme.Radius.sm, style: .continuous).strokeBorder(FlowTheme.border, lineWidth: 1))
     }
 }

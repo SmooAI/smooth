@@ -55,8 +55,9 @@ final class BoardPanelTests: XCTestCase {
 
     func testATabWithNothingInItIsNotShown() {
         func open(_ picked: PanelTab, _ all: [PanelTab], isReading: Bool = false) -> PanelTab { PanelTab.choose(picked, of: all, isReading: isReading).shown }
-        XCTAssertEqual(open(.docs, [.chat, .docs]), .docs)
+        XCTAssertEqual(open(.docs, [.messages, .docs]), .docs)
         XCTAssertEqual(open(.docs, [.chat]), .chat)
+        XCTAssertEqual(open(.chat, [.messages, .team], isReading: true), .messages, "a project has no conversation of its own")
         XCTAssertEqual(open(.docs, [.chat], isReading: true), .docs, "it may yet have some")
         XCTAssertEqual(PanelTab.choose(.docs, of: [.chat], isReading: true).all, [.chat, .docs])
         XCTAssertEqual(open(.tasks, [.chat, .task]), .task, "a project has tasks, an agent a task")
@@ -187,7 +188,7 @@ final class BoardPanelTests: XCTestCase {
     private func plain(_ b: Prose.Block) -> String { String(b.text.characters) }
 
     func testMarkdownBecomesNativeBlocks() {
-        let b = Prose.parse("# Plan\n\nKeys **first**.\n\n- one\n- two\n  1. inner\n\n> said\n\n```rust\nlet a = 1;\n\nlet b = 2;\n```\n\n---\n")
+        let b = Markdown.parse("# Plan\n\nKeys **first**.\n\n- one\n- two\n  1. inner\n\n> said\n\n```rust\nlet a = 1;\n\nlet b = 2;\n```\n\n---\n")
         XCTAssertEqual(b.map(\.kind), [.heading(1), .text, .text, .text, .text, .quote, .code, .rule])
         XCTAssertEqual(b.map(\.marker), [nil, nil, "•", "•", "1.", nil, nil, nil])
         XCTAssertEqual(b.map(\.indent), [0, 0, 0, 0, 1, 0, 0, 0])
@@ -196,13 +197,13 @@ final class BoardPanelTests: XCTestCase {
     }
 
     func testAnItemHasItsMarkerOnce() {
-        let b = Prose.parse("1. first\n\n   more of it\n2. second")
+        let b = Markdown.parse("1. first\n\n   more of it\n2. second")
         XCTAssertEqual(b.map(\.marker), ["1.", nil, "2."])
         XCTAssertEqual(b.map(plain), ["first", "more of it", "second"])
     }
 
     func testATableKeepsItsRows() {
-        let b = Prose.parse("Before\n\n| a | b |\n|---|---|\n| 1 | **2** |\n| 3 | 4 |\n\nAfter")
+        let b = Markdown.parse("Before\n\n| a | b |\n|---|---|\n| 1 | **2** |\n| 3 | 4 |\n\nAfter")
         XCTAssertEqual(b.count, 3)
         guard case let .table(rows) = b[1].kind else { return XCTFail("\(b)") }
         XCTAssertEqual(rows.map { $0.map { String($0.characters) } }, [["a", "b"], ["1", "2"], ["3", "4"]])
@@ -210,7 +211,7 @@ final class BoardPanelTests: XCTestCase {
     }
 
     func testPlainTextStaysAsItIs() {
-        XCTAssertEqual(Prose.parse("Which cache?").map(plain), ["Which cache?"])
-        XCTAssertEqual(Prose.parse(""), [])
+        XCTAssertEqual(Markdown.parse("Which cache?").map(plain), ["Which cache?"])
+        XCTAssertEqual(Markdown.parse(""), [])
     }
 }
