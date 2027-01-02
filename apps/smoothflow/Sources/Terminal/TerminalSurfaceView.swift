@@ -126,7 +126,12 @@ final class TerminalSurfaceView: NSView, NSTextInputClient {
         // Moving between panes or tabs of the same window passes through
         // here (often twice); the display, scale and size have not changed,
         // so redoing them only costs the tab switch time (SMOODEV-4127).
-        guard let window, window !== observedWindow else { return }
+        guard let window else { return }
+        guard window !== observedWindow else {
+            // Out of the window (another tab) while its screen changed.
+            if window.backingScaleFactor != appliedScale { screenChanged() }
+            return
+        }
         observedWindow = window
         observeScreen()
         screenChanged()
@@ -157,6 +162,8 @@ final class TerminalSurfaceView: NSView, NSTextInputClient {
     }
 
     private func screenChanged() {
+        // Without a window there is no screen to fit; coming back to one does this.
+        guard window != nil else { return }
         updateDisplayID()
         updateScale()
         updateSize(force: true)
@@ -185,7 +192,13 @@ final class TerminalSurfaceView: NSView, NSTextInputClient {
         guard let surface else { return }
         let scale = window?.backingScaleFactor ?? 2
         appliedScale = scale
-        (layer as? CAMetalLayer)?.contentsScale = scale
+        // Ghostty puts its own layer in place of ours, so this must not ask for
+        // a kind of layer: one left at the old scale shows the text at twice or
+        // half its size after undocking.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.contentsScale = scale
+        CATransaction.commit()
         ghostty_surface_set_content_scale(surface, scale, scale)
     }
 
