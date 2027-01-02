@@ -1,5 +1,11 @@
 # @smooai/smooth
 
+## 0.117.1
+
+### Patch Changes
+
+- eb5e5c7: SmoothFlow for Mac 0.2.33: terminal text keeps its size when the window moves between a Retina and a normal screen, for example after undocking.
+
 ## 0.117.0
 
 ### Minor Changes
