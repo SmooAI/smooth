@@ -28,6 +28,10 @@ final class SmoothFlowUITests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["SMOOTHFLOW_MOCK_URL"] = url
         app.launchEnvironment["SMOOTHFLOW_UI_TEST"] = "1"
+        // Xcode asks for every log line of the app on its output as well, XCTest's own among
+        // them: over a million a run. On a busy machine the app then waits for somebody to
+        // read them until the test times out.
+        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
         app.launch()
     }
 
