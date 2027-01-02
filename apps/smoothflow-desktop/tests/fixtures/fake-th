@@ -44,7 +44,7 @@ def kept():
         with open(KEPT) as f:
             return json.load(f)
     except FileNotFoundError:
-        return {"calls": [], "said": [], "names": {}, "live": [], "team": None, "templates": [], "made": []}
+        return {"calls": [], "said": [], "names": {}, "live": [], "team": None, "templates": [], "made": [], "talks": {}}
 
 
 def stamp(ago):
@@ -125,6 +125,106 @@ def show(k, what):
     return {"about": "Find *shoes* when somebody types *sheos*.", "log": [log(86400, "Written down")], "tasks": [], "docs": [], "messages": says(k, [what]), "changes": []}
 
 
+ANSWER = """The payment takes **1.9 s**, and two calls make up most of it:
+
+| Call | Time | Can go |
+| --- | --- | --- |
+| `GET /session` | 820 ms | yes, it is asked twice |
+| `GET /bank` | 640 ms | no, but it can wait |
+
+What I would do:
+
+1. Ask for the session once and keep it
+2. Load the bank after the page is there
+    - the button shows a placeholder until then
+
+```rust
+let session = once("session", || api.get("/session")).await?;
+```
+
+> Nothing else reads it before the page.
+
+Shall I go on?"""
+
+PERMISSION = {"id": "q-run", "text": "Bash command\n\ncargo test payment\n\nDo you want to proceed?",
+              "options": ["Yes", "Yes, and don't ask again for cargo test", "No"], "takes_words": False}
+ASKS = {
+    "Moss": {"id": "q-store", "text": "Where should the prices be kept?", "takes_words": True,
+             "options": ["Redis\nShared by every server, one more thing to run", "In memory\nNothing to run, gone after a restart", "Type something"]},
+    "Iris": {"id": "q-plan", "text": "Which of these notes should it read? Several can be ticked.", "options": [], "takes_words": False},
+}
+
+
+def first(name):
+    """What was said before anybody looked."""
+    step = lambda title, back="ok", **more: {"title": title, "asked": title, "came_back": back, **more}
+    if name != "Juniper":
+        return [{"by": "you", "text": "Have a look at the prices"}, {"by": "work", "text": "Searched for \"price\"", "steps": [step('Searched for "price"')]},
+                {"by": "agent", "text": "They are in `src/prices.rs`."}]
+    talk = [i for n in range(1, 13) for i in ({"by": "you", "text": f"Earlier question {n}"}, {"by": "agent", "text": f"Earlier answer {n}."})]
+    return talk + [
+        {"by": "you", "text": "Why is the payment so slow?\n/home/me/.smooth/phone-files/A1/Photo-1.jpg"},
+        {"by": "agent", "text": "I'll measure it first."},
+        {"by": "work", "text": "Read 2 files, ran a command", "steps": [
+            step("Read src/checkout/page.rs", "pub fn page() {\n    …\n}"), step("Read src/checkout/total.rs"),
+            step("cargo bench payment", "payment         1.9 s\n  GET /session  820 ms\n  GET /bank     640 ms\n" + "\n".join(f"run {n}" for n in range(1, 30)))]},
+        {"by": "agent", "text": ANSWER},
+        {"by": "you", "text": "Yes, and run the tests after"},
+        {"by": "note", "text": "The conversation was made shorter"},
+        {"by": "work", "text": "Edited 2 files, a step failed", "steps": [
+            step("Edit src/checkout/page.rs"), step("Edit src/checkout/total.rs", "The file changed since it was read", is_failed=True)]},
+    ]
+
+
+def talk_of(k, name):
+    return k.setdefault("talks", {}).setdefault(name, {"items": first(name), "question": ASKS.get(name), "is_working": name == "Juniper"})
+
+
+def talk(k, name, flags):
+    t, now = talk_of(k, name), time.time()
+    due = [(n * 100, i) for n, i in enumerate(t["items"]) if i.get("at", 0) <= now]
+    if "step" in flags:
+        place, n = flags["step"].split(".")
+        s = t["items"][int(place) // 100]["steps"][int(n)]
+        return {"title": s["title"], "asked": s["asked"], "came_back": "" if s.get("until", 0) > now else s["came_back"]}
+    runs = lambda i: any(s.get("until", 0) > now for s in i.get("steps", []))
+    end = len(due) * 100
+    if "after" in flags:
+        page = [(p, i) for p, i in due if p >= int(flags["after"]) or "until" in str(i)]
+    else:
+        page = [(p, i) for p, i in due if p < int(flags.get("before", end))][-10:]
+    items = [{"id": str(p), "by": i["by"], "text": i["text"],
+              **({"steps": [{"id": f"{p}.{n}", "title": s["title"], "is_running": s.get("until", 0) > now, "is_failed": s.get("is_failed", False)}
+                            for n, s in enumerate(i["steps"])]} if "steps" in i else {})} for p, i in page]
+    start = page[0][0] if page else 0
+    waits = len(due) < len(t["items"]) or any(runs(i) for _, i in due)
+    return {"items": items, "from": start, "to": end, "is_start": "after" not in flags and start == 0,
+            "is_working": t["is_working"] or waits, "can_type": True, **({"question": t["question"]} if t["question"] else {})}
+
+
+def type_to(k, what, name, rest):
+    t, now = talk_of(k, name), time.time()
+    say = lambda by, text, wait=0.0, **more: t["items"].append({"by": by, "text": text, "at": now + wait, **more})
+    if what == "stop":
+        t["items"] = [i for i in t["items"] if i.get("at", 0) <= now]
+        t["is_working"] = False
+        say("note", "Stopped")
+    elif t["question"]:
+        q, t["question"] = t["question"], None
+        say("note", f"Answered: {q['options'][int(rest[1])].splitlines()[0] if what == 'answer' else rest[0]}")
+        say("agent", "I will do that.", 2)
+    else:
+        say("you", rest[0], 0.5)
+        t["is_working"] = False
+        if "run" in rest[0].split():
+            t["question"] = PERMISSION
+        elif "long" in rest[0].split():
+            say("work", "Ran cargo test", 1, steps=[{"title": "cargo test", "asked": "cargo test", "came_back": "42 passed", "until": now + 6}])
+        else:
+            say("agent", f"You said: **{rest[0].splitlines()[0]}**", 2)
+    return {"note": ""}
+
+
 TEAMS = {
     "models": {"claude": [{"id": "claude-opus-5-6", "efforts": ["low", "medium", "high"]}, {"id": "claude-sonnet-5-6", "efforts": ["low", "medium", "high"]}],
                "codex": [{"id": "gpt-6.3-astra", "efforts": ["medium", "high"]}], "opencode": []},
@@ -171,6 +271,8 @@ def main():
         said = folder(k)
     elif what == "file":
         said = {"path": rest[0], "data": base64.b64encode(README.encode()).decode()}
+    elif what == "talk":
+        said = talk(k, rest[0], dict(a[2:].split("=", 1) for a in args[1:args.index("--")]))
     elif what == "teams":
         said = {**TEAMS, "templates": k["templates"] + TEAMS["templates"]}
     else:
@@ -179,6 +281,8 @@ def main():
         if what == "send":
             k["said"].append({"to": rest[0], "body": rest[1]})
             said = {"note": f"Sent to {rest[0]}"}
+        elif what in ("say", "stop", "answer"):
+            said = type_to(k, what, rest[0], rest[1:])
         elif what == "rename":
             k["names"][rest[0]] = rest[1]
         elif what == "team":

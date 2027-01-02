@@ -372,7 +372,8 @@ mod tests {
     #[test]
     fn a_failed_clone_leaves_nothing() {
         let tmp = tempfile::tempdir().unwrap();
-        let e = clone(tmp.path(), "https://127.0.0.1:1/x/y", Duration::from_secs(20)).unwrap_err().to_string();
+        // Refused at once; the limit is for a CI machine that stands still.
+        let e = clone(tmp.path(), "https://127.0.0.1:1/x/y", Duration::from_secs(180)).unwrap_err().to_string();
         assert!(e.starts_with("can't clone it: "), "{e}");
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
     }

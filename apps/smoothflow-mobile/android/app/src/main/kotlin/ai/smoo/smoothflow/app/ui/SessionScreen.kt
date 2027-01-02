@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -136,6 +137,9 @@ fun Composer(
     label: String = "Send",
     /** Over the line: whom it goes to. */
     above: (@Composable () -> Unit)? = null,
+    /** In place of sending, while there is something to stop. */
+    onStop: (() -> Unit)? = null,
+    stopLabel: String = "Stop",
     onSend: () -> Unit,
 ) {
     val send = { if (canSend) onSend() }
@@ -150,7 +154,8 @@ fun Composer(
                 actions = KeyboardActions(onSend = { send() }),
                 field = Modifier.testTag("$tag.field"),
             )
-            SquareButton(icon, label, send, Modifier.testTag("$tag.send"), enabled = canSend, main = true)
+            if (onStop != null) SquareButton(Icons.Default.Stop, stopLabel, onStop, Modifier.testTag("$tag.stop"))
+            else SquareButton(icon, label, send, Modifier.testTag("$tag.send"), enabled = canSend, main = true)
         }
     }
 }

@@ -20,7 +20,7 @@ use smooth_flow_client::{Session, SessionState};
 use super::{Connection, Core, Fetch, OpenIn};
 use crate::board_store::{Answer, Ask, Following, StoryKey, Then, START};
 use crate::frames::{self, NewSession};
-use crate::pages::{OpenPearl, Page, Saved, SpotKind};
+use crate::pages::{self, AgentStories, OpenPearl, Page, PanelTab, Saved, SpotKind};
 
 /// Sessions that ended longer ago than this are folded away.
 const ENDED: i64 = 86_400;
@@ -174,7 +174,66 @@ impl Core {
                 Some(Page::Folder(root)) => Some(root.clone()),
                 _ => None,
             },
+            talk: self.talks_with(),
         }
+    }
+
+    /// The agent whose conversation is on screen.
+    #[must_use]
+    pub fn talks_with(&self) -> Option<String> {
+        if self.page.is_some() || !self.saved.panel_visible {
+            return None;
+        }
+        match self.subject()? {
+            Place::Agent(name) => self.is_chat(&name).then_some(name),
+            Place::Project { .. } => None,
+        }
+    }
+
+    fn is_chat(&self, agent: &str) -> bool {
+        self.agent_tabs(agent).is_some_and(|(_, shown)| shown == PanelTab::Chat)
+    }
+
+    /// The tabs of an agent's panel, and the one that is open.
+    #[must_use]
+    pub fn agent_tabs(&self, name: &str) -> Option<(Vec<PanelTab>, PanelTab)> {
+        let board = self.store.board.as_ref()?;
+        let job = board.job_of(board.known(name)?);
+        let keys = self.store.keys_of(&Place::Agent(name.into()));
+        let story = |i: usize| keys.get(i).and_then(|k| self.store.stories.get(k));
+        let stories = AgentStories {
+            own: story(0),
+            work: story(1),
+            has_work: job.about().is_some(),
+        };
+        let leads = self.store.project(&board.home_of(name)).filter(|p| p.lead() == Some(name));
+        let all = pages::agent_tabs(&job, leads.map(|p| &p.card), stories);
+        Some(pages::choose(self.saved.panel_tab, all, stories.is_reading()))
+    }
+
+    // ── an agent's conversation ─────────────────────────────────────────
+
+    pub fn read_earlier(&mut self, agent: &str) {
+        let ask = self.store.read_earlier(agent);
+        self.queue_all(ask);
+    }
+
+    /// What a step was about, unless that is known.
+    pub fn read_step(&mut self, agent: &str, id: &str) {
+        if self.store.talks.get(agent).is_none_or(|k| k.detail(id).is_none()) {
+            let ask = self.store.read_step(agent, id);
+            self.queue_all(ask);
+        }
+    }
+
+    pub fn choose_option(&mut self, agent: &str, question: &str, place: usize) {
+        let ask = self.store.choose(Instant::now(), agent, question, place);
+        self.queue_all(ask);
+    }
+
+    pub fn stop_agent(&mut self, agent: &str) {
+        let ask = self.store.stop(Instant::now(), agent);
+        self.queue_all(ask);
     }
 
     /// Called about every second: reads what is due.
@@ -767,6 +826,14 @@ impl Core {
     /// the agent that starts on it (`on` a harness, or as its team says).
     pub fn say(&mut self, place: &Place, to: Option<&str>, on: Option<&str>, said: &str) {
         let now = Instant::now();
+        if let (Some(to), Place::Agent(name)) = (to, place) {
+            // In its conversation it is typed into its terminal.
+            if self.is_chat(name) {
+                let ask = self.store.talk(now, to, said);
+                self.queue_all(ask);
+                return;
+            }
+        }
         let (root, about) = match place {
             Place::Project { root, id } => (Some(root.clone()), Some(id.clone())),
             Place::Agent(name) => self
@@ -918,6 +985,7 @@ mod tests {
     use smooth_flow_client::board::Board;
     use smooth_flow_client::keymap::{Keymap, Platform};
     use smooth_flow_client::pane::Rect;
+    use smooth_flow_client::story::{Line, Story};
 
     type Sent = tokio::sync::mpsc::UnboundedReceiver<String>;
 
@@ -1308,6 +1376,45 @@ mod tests {
         c.answer("Rust", "asks nothing");
         c.say(&Place::Agent("Kim".into()), Some("Kim"), None, "  ");
         assert!(bodies(&mut c).is_empty());
+    }
+
+    #[test]
+    fn an_agents_conversation_goes_to_its_terminal_and_is_read_while_it_shows() {
+        let (mut c, _rx) = core("");
+        let talks = |c: &mut Core| asked(c).into_iter().any(|p| p.starts_with("/api/board/talk"));
+        c.open(&project(), None);
+        assert!(!talks(&mut c), "a project has no conversation");
+        c.open_agent("Solo");
+        assert_eq!(c.agent_tabs("Solo").expect("tabs").1, PanelTab::Chat);
+        assert_eq!(c.talks_with().as_deref(), Some("Solo"));
+        c.tick(Instant::now(), true);
+        assert!(talks(&mut c));
+        let solo = Place::Agent("Solo".into());
+        c.say(&solo, Some("Solo"), None, "go on");
+        assert_eq!(asked(&mut c), ["/api/board/say"]);
+        c.stop_agent("Solo");
+        assert_eq!(asked(&mut c), ["/api/board/stop"]);
+        c.read_step("Solo", "1.0");
+        assert_eq!(asked(&mut c), ["/api/board/talk?agent=Solo&step=1.0"]);
+        c.save(|s| s.panel_visible = false);
+        assert_eq!(c.talks_with(), None, "nobody sees it");
+        c.save(|s| (s.panel_visible, s.panel_tab) = (true, PanelTab::Messages));
+        let line = Line {
+            id: "1".into(),
+            at: String::new(),
+            text: "hi".into(),
+            said: None,
+        };
+        let story = Story {
+            lines: vec![line],
+            ..Story::default()
+        };
+        let key = c.store.keys_of(&solo)[0].clone();
+        c.store.stories.insert(key, story);
+        c.store.busy.clear();
+        assert_eq!(c.talks_with(), None, "only its messages");
+        c.say(&solo, Some("Solo"), None, "by message");
+        assert_eq!(asked(&mut c), ["/api/board/send"]);
     }
 
     #[test]

@@ -289,17 +289,13 @@ fun FlowErrorBanner(error: String?, onDismiss: () -> Unit) {
 
 /** The top of a page: back, its name, and what else can be done. */
 @Composable
-fun TopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
+fun TopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier, under: String? = null, underColor: Color = Flow.muted, actions: @Composable RowScope.() -> Unit = {}) {
     Row(modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) IconButton(onBack, Modifier.testTag("nav.back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Flow.ink) }
-        if (title.isEmpty()) Spacer(Modifier.weight(1f)) else Text(
-            title,
-            Modifier.weight(1f).padding(start = if (onBack == null) 12.dp else 4.dp).semantics { heading() },
-            style = Type.title,
-            color = Flow.ink,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (title.isEmpty()) Spacer(Modifier.weight(1f)) else Column(Modifier.weight(1f).padding(start = if (onBack == null) 12.dp else 4.dp)) {
+            Text(title, Modifier.semantics { heading() }, style = Type.title, color = Flow.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (under != null) Text(under, style = Type.micro, color = underColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         actions()
     }
 }

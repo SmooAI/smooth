@@ -14,6 +14,7 @@ mod panel;
 mod pearls_view;
 mod settings_view;
 mod sidebar;
+mod talk_view;
 mod team_view;
 mod typing;
 mod ui;

@@ -67,6 +67,11 @@ class BoardStore(
     /** Photos and files that go along with them. */
     private val attached = mutableMapOf<String, PhoneFiles>()
 
+    /** What was said with each agent, by its name. */
+    private val conversations = mutableMapOf<String, Talking>()
+
+    fun talking(agent: String): Talking = synchronized(lock) { conversations.getOrPut(agent) { Talking(agent) { what, with -> ask(what, with) } } }
+
     fun files(draft: String): PhoneFiles = attached.getOrPut(draft) { checkNotNull(filesFor) { "no files here" }(ask) }
 
     /** Answers can overtake each other; an old one must not undo a new one. */
@@ -81,6 +86,7 @@ class BoardStore(
     fun reset() = synchronized(lock) {
         turn++
         mac++
+        conversations.clear()
         storyTurns.keys.toList().forEach { storyTurns[it] = storyTurns.getValue(it) + 1 }
         _state.update { BoardState(resuming = it.resuming) }
     }
@@ -197,27 +203,6 @@ class BoardStore(
 
     private suspend fun act(what: String, with: JsonObject): Outcome<Answer> = outcome { thJson.decodeFromJsonElement<Answer>(ask(what, with)) }.also { if (it is Outcome.Done) refresh() }
 
-    private sealed interface Attempt<out T> {
-        data class Got<T>(val value: T) : Attempt<T>
-        data class Refused(val text: String) : Attempt<Nothing>
-        data object Lost : Attempt<Nothing>
-    }
-
-    private suspend fun <T> attempt(work: suspend () -> T): Attempt<T> = try {
-        Attempt.Got(work())
-    } catch (e: Refusal) {
-        Attempt.Refused(e.text)
-    } catch (_: IllegalArgumentException) {
-        // A `SerializationException` is one too.
-        Attempt.Refused(UNREADABLE)
-    } catch (_: CancellationException) {
-        // Whoever asked has gone, or the connection has.
-        currentCoroutineContext().ensureActive()
-        Attempt.Lost
-    } catch (_: Exception) {
-        Attempt.Lost
-    }
-
     private suspend fun <T> outcome(lost: String = LOST, work: suspend () -> T): Outcome<T> = when (val got = attempt(work)) {
         is Attempt.Got -> Outcome.Done(got.value)
         is Attempt.Refused -> Outcome.Failed(got.text)
@@ -230,4 +215,26 @@ class BoardStore(
 
         private fun with(vararg pairs: Pair<String, String?>) = JsonObject(pairs.associate { (key, value) -> key to (value?.let(::JsonPrimitive) ?: JsonNull) })
     }
+}
+
+/** How asking the Mac for something went. */
+internal sealed interface Attempt<out T> {
+    data class Got<T>(val value: T) : Attempt<T>
+    data class Refused(val text: String) : Attempt<Nothing>
+    data object Lost : Attempt<Nothing>
+}
+
+internal suspend fun <T> attempt(work: suspend () -> T): Attempt<T> = try {
+    Attempt.Got(work())
+} catch (e: Refusal) {
+    Attempt.Refused(e.text)
+} catch (_: IllegalArgumentException) {
+    // A `SerializationException` is one too.
+    Attempt.Refused(BoardStore.UNREADABLE)
+} catch (_: CancellationException) {
+    // Whoever asked has gone, or the connection has.
+    currentCoroutineContext().ensureActive()
+    Attempt.Lost
+} catch (_: Exception) {
+    Attempt.Lost
 }

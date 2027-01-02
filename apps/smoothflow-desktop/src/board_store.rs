@@ -16,11 +16,19 @@ use smooth_flow_client::team::{Start, Team, Teams};
 use crate::discovery::Endpoint;
 use crate::http;
 use crate::pearls::space::Graph;
+use crate::talking::{Conversation, Detail, Did, Part, Talking};
 
 /// How often the board and a story are read while the window can be seen.
 const OFTEN: Duration = Duration::from_secs(3);
 /// The board when it can't: the count of who waits stays right.
 const HIDDEN: Duration = Duration::from_secs(18);
+/// A conversation while something happens in it, and while nothing does. Both
+/// are a little less than the second or two they stand for: the clock that
+/// asks is never exact.
+const LIVELY: Duration = Duration::from_millis(800);
+const QUIET: Duration = Duration::from_millis(1800);
+/// A daemon that can't is too old to; it isn't asked all the time.
+const CANT: Duration = Duration::from_secs(15);
 /// A folder's page: the daemon reads logs and asks GitHub for it.
 const FOLDER: Duration = Duration::from_secs(15);
 /// Good news goes away by itself.
@@ -61,6 +69,8 @@ pub struct Then {
     pub open: Option<Place>,
     /// Open what the answer names (Start).
     pub opens_answer: bool,
+    /// Whose conversation it was done in, and what.
+    pub talk: Option<Box<(String, Did)>>,
 }
 
 /// One question to the daemon.
@@ -76,6 +86,11 @@ pub enum Question {
         path: String,
     },
     Teams(Option<String>),
+    /// A part of an agent's conversation.
+    Talk {
+        agent: String,
+        part: Part,
+    },
     Act {
         what: &'static str,
         body: Value,
@@ -132,6 +147,8 @@ pub enum Said {
     Graph(Box<Graph>),
     File(String),
     Teams(Box<Teams>),
+    Talk(Box<Conversation>),
+    Step(Detail),
     Done(Done),
 }
 
@@ -191,6 +208,15 @@ impl Question {
             Self::File { root, path } => format!("/api/board/file?root={}&path={}", q(root), q(path)),
             Self::Teams(None) => "/api/board/teams".into(),
             Self::Teams(Some(root)) => format!("/api/board/teams?root={}", q(root)),
+            Self::Talk { agent, part } => {
+                let part = match part {
+                    Part::Now(None) => String::new(),
+                    Part::Now(Some(place)) => format!("&after={place}"),
+                    Part::Before(place) => format!("&before={place}"),
+                    Part::Step(id) => format!("&step={}", q(id)),
+                };
+                format!("/api/board/talk?agent={}{part}", q(agent))
+            }
             Self::Act { what, .. } => format!("/api/board/{what}"),
         }
     }
@@ -207,6 +233,8 @@ impl Question {
                 Said::File(String::from_utf8_lossy(&bytes).into_owned())
             }
             Self::Teams(_) => Said::Teams(Box::new(serde_json::from_slice(data).ok()?)),
+            Self::Talk { part: Part::Step(_), .. } => Said::Step(serde_json::from_slice(data).ok()?),
+            Self::Talk { .. } => Said::Talk(Box::new(serde_json::from_slice(data).ok()?)),
             Self::Act { .. } => Said::Done(serde_json::from_slice(data).ok()?),
         })
     }
@@ -256,6 +284,8 @@ pub struct Following {
     pub folder: Option<String>,
     /// Until it is there; it doesn't change under who flies through it.
     pub graph: bool,
+    /// The agent whose conversation is open.
+    pub talk: Option<String>,
 }
 
 /// The lists every page and the sidebar draw, made once per change of the
@@ -287,6 +317,8 @@ pub struct BoardStore {
     pub files: HashMap<String, Result<String, String>>,
     /// Which models and templates there are, by the repo asked for.
     pub teams: HashMap<Option<String>, Result<Teams, String>>,
+    /// The conversations looked at, by agent.
+    pub talks: HashMap<String, Talking>,
     pub notice: Option<Notice>,
     /// Drafts being sent right now (see [`Then::draft`]).
     pub busy: HashSet<String>,
@@ -301,6 +333,7 @@ enum Fresh {
     Story(StoryKey),
     Folder(String),
     Graph,
+    Talk(String),
 }
 
 impl Fresh {
@@ -310,16 +343,21 @@ impl Fresh {
             Question::Story(k) => Some(Self::Story(k.clone())),
             Question::Folder(r) => Some(Self::Folder(r.clone())),
             Question::Graph => Some(Self::Graph),
+            Question::Talk { agent, part: Part::Now(_) } => Some(Self::Talk(agent.clone())),
             _ => None,
         }
     }
 
-    fn question(&self) -> Question {
+    fn question(&self, talks: &HashMap<String, Talking>) -> Question {
         match self {
             Self::Board => Question::Board,
             Self::Story(k) => Question::Story(k.clone()),
             Self::Folder(r) => Question::Folder(r.clone()),
             Self::Graph => Question::Graph,
+            Self::Talk(agent) => Question::Talk {
+                agent: agent.clone(),
+                part: talks.get(agent).map_or(Part::Now(None), Talking::next),
+            },
         }
     }
 }
@@ -331,6 +369,7 @@ impl BoardStore {
         if self.endpoint != endpoint {
             self.readings.clear();
             self.teams.clear();
+            self.talks.clear();
         }
         self.endpoint = endpoint;
     }
@@ -349,7 +388,7 @@ impl BoardStore {
         r.asked += 1;
         r.due = Some(now + again);
         let turn = r.asked;
-        self.ask(what.question(), turn)
+        self.ask(what.question(&self.talks), turn)
     }
 
     /// What is due to be read now. Called every second or so, and whenever
@@ -372,6 +411,14 @@ impl BoardStore {
         }
         if following.graph && self.graph.is_none() {
             wanted.push((Fresh::Graph, OFTEN));
+        }
+        if let Some(agent) = following.talk.as_ref().filter(|a| is_visible || !self.talks.contains_key(*a)) {
+            let again = match self.talks.get(agent) {
+                Some(t) if t.problem.is_some() => CANT,
+                Some(t) if !t.is_lively() => QUIET,
+                _ => LIVELY,
+            };
+            wanted.push((Fresh::Talk(agent.clone()), again));
         }
         wanted
             .into_iter()
@@ -493,11 +540,31 @@ impl BoardStore {
             (Question::Teams(root), Err(f)) => {
                 self.teams.insert(root, Err(f.text().into()));
             }
+            (Question::Talk { agent, part }, Ok(Said::Talk(page))) => {
+                let again = self.talks.entry(agent.clone()).or_default().read(&part, *page, now);
+                out.asks.extend(again.into_iter().filter_map(|id| self.read_step(&agent, &id)));
+            }
+            (Question::Talk { agent, part: Part::Step(id) }, Ok(Said::Step(detail))) => {
+                self.talks.entry(agent).or_default().read_step(&id, detail);
+            }
+            (Question::Talk { agent, part: Part::Now(_) }, Err(Failure::Refused(why))) => {
+                self.talks.entry(agent).or_default().problem = Some(why);
+            }
+            // The connection has its own line.
+            (Question::Talk { part: Part::Now(_), .. }, Err(Failure::Silent)) => {}
+            (Question::Talk { agent, .. }, Err(f)) => {
+                self.talks.entry(agent).or_default().is_reading_earlier = false;
+                self.tell(f.text(), true, now);
+            }
             (Question::Act { then, .. }, Ok(Said::Done(done))) => {
                 self.busy.remove(&then.draft);
-                match &done.note {
+                match done.note.as_ref().filter(|n| !n.is_empty()) {
                     Some(note) => self.tell(note, false, now),
                     None => self.notice = None,
+                }
+                if let Some((agent, did)) = then.talk.map(|t| *t) {
+                    self.talks.entry(agent.clone()).or_default().done(did, now);
+                    out.asks.extend(self.read(Fresh::Talk(agent), now, LIVELY));
                 }
                 out.open = then.open;
                 if then.opens_answer {
@@ -632,6 +699,56 @@ impl BoardStore {
         self.send(now, &root, &ask.who.name, said, ask.about().map(|c| c.id.as_str()), then)
     }
 
+    // ── a conversation ──────────────────────────────────────────────────
+
+    pub fn read_earlier(&mut self, agent: &str) -> Option<Ask> {
+        self.endpoint.as_ref()?;
+        let part = self.talks.get_mut(agent)?.earlier()?;
+        self.ask(Question::Talk { agent: agent.into(), part }, 0)
+    }
+
+    pub fn read_step(&self, agent: &str, id: &str) -> Option<Ask> {
+        let part = Part::Step(id.into());
+        self.ask(Question::Talk { agent: agent.into(), part }, 0)
+    }
+
+    /// Type something to an agent, or answer what it asks in words of one's own.
+    pub fn talk(&mut self, now: Instant, agent: &str, said: &str) -> Option<Ask> {
+        let (said, at) = (said.trim(), self.talks.get(agent));
+        if said.is_empty() || at.is_some_and(Talking::is_held) {
+            return None;
+        }
+        let did = Did::Said {
+            text: said.into(),
+            answers: at.and_then(Talking::question).map(|q| q.id.clone()),
+        };
+        let then = Then {
+            draft: format!("to:{agent}"),
+            talk: Some(Box::new((agent.into(), did))),
+            ..Then::default()
+        };
+        self.act(now, "say", json!({ "agent": agent, "text": said }), PATIENCE, then)
+    }
+
+    /// Take an option of the question `id`.
+    pub fn choose(&mut self, now: Instant, agent: &str, id: &str, place: usize) -> Option<Ask> {
+        let then = Then {
+            draft: talk_draft(agent),
+            talk: Some(Box::new((agent.into(), Did::Chose(id.into())))),
+            ..Then::default()
+        };
+        self.act(now, "answer", json!({ "agent": agent, "question": id, "option": place }), PATIENCE, then)
+    }
+
+    pub fn stop(&mut self, now: Instant, agent: &str) -> Option<Ask> {
+        let then = Then {
+            draft: talk_draft(agent),
+            talk: Some(Box::new((agent.into(), Did::Stopped))),
+            ..Then::default()
+        };
+        self.act(now, "stop", json!({ "agent": agent }), PATIENCE, then)
+    }
+
     /// Put an agent on a card; `on` is a harness, or nothing for the leader
     /// its team names.
     pub fn start(&mut self, now: Instant, root: &str, id: &str, said: &str, on: Option<&str>, then: Then) -> Option<Ask> {
@@ -714,6 +831,12 @@ pub const START: &str = "start";
 #[must_use]
 pub fn answer_draft(name: &str) -> String {
     format!("answer:{name}")
+}
+
+/// Busy while an agent is stopped, or an option of its question is taken.
+#[must_use]
+pub fn talk_draft(name: &str) -> String {
+    format!("talk:{name}")
 }
 
 /// Busy while a closed agent is being opened.
@@ -856,7 +979,7 @@ mod tests {
         let open = Following {
             stories: vec![StoryKey::new("/r", "th-1")],
             folder: Some("/r".into()),
-            graph: false,
+            ..Following::default()
         };
         assert_eq!(s.due(t, false, &open).len(), 3, "once, even behind another window");
         assert_eq!(s.due(t, false, &open).len(), 0);
@@ -904,6 +1027,100 @@ mod tests {
         let mut nobody = BoardStore::default();
         assert!(nobody.resume(t, "ada").is_none());
         assert_eq!(nobody.notice.map(|n| n.text).as_deref(), Some(NOT_CONNECTED));
+    }
+
+    fn page(more: &str) -> Said {
+        let page = format!(r#"{{"items":[],"from":5,"to":9,"is_start":false,"is_working":false,"can_type":true{more}}}"#);
+        let q = Question::Talk {
+            agent: "ada".into(),
+            part: Part::Now(None),
+        };
+        q.read(page.as_bytes()).expect("page")
+    }
+
+    #[test]
+    fn a_conversation_is_read_on_while_it_is_open() {
+        let (mut s, t) = (store(), Instant::now());
+        let open = Following {
+            talk: Some("ada b".into()),
+            ..Following::default()
+        };
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let next = |s: &mut BoardStore, ms: u64, is_visible: bool| {
+            let all = s.due(at(ms), is_visible, &open);
+            all.into_iter().find(|a| matches!(a.question, Question::Talk { .. }))
+        };
+        let ask = next(&mut s, 0, true).expect("ask");
+        assert_eq!(ask.question.path(), "/api/board/talk?agent=ada%20b");
+        s.answered(answer(&ask, Ok(page(""))), t);
+        // It was asked for before anybody knew that nothing happens in it.
+        let ask = next(&mut s, 1000, true).expect("ask");
+        assert_eq!(ask.question.path(), "/api/board/talk?agent=ada%20b&after=9");
+        assert!(next(&mut s, 9000, true).is_none(), "one question at a time");
+        s.answered(answer(&ask, Ok(page(""))), at(1000));
+        assert!(next(&mut s, 2000, true).is_none(), "nothing happens in it");
+        let ask = next(&mut s, 3000, true).expect("ask");
+        s.answered(answer(&ask, Err(Failure::Silent)), at(3000));
+        assert!(next(&mut s, 9000, false).is_none(), "nobody looks");
+        let ask = next(&mut s, 9000, true).expect("ask");
+        s.answered(answer(&ask, Err(Failure::Refused("Update Smooth on it.".into()))), at(9000));
+        assert_eq!(s.talks["ada b"].problem.as_deref(), Some("Update Smooth on it."));
+        assert!(s.talks["ada b"].conversation.is_some(), "what was read stays");
+        s.connect(None);
+        assert!(s.talks.is_empty(), "another computer has other agents");
+    }
+
+    #[test]
+    fn what_is_done_in_a_conversation_goes_to_its_terminal() {
+        let (mut s, t) = (store(), Instant::now());
+        let body = |a: &Ask| match &a.question {
+            Question::Act { what, body, .. } => (*what, body.clone()),
+            other => panic!("{other:?}"),
+        };
+        assert!(s.talk(t, "ada", " ").is_none());
+        let ask = s.talk(t, "ada", " Go on ").expect("ask");
+        assert_eq!(body(&ask), ("say", json!({"agent": "ada", "text": "Go on"})));
+        let done = || {
+            Ok(Said::Done(Done {
+                note: Some(String::new()),
+                ..Done::default()
+            }))
+        };
+        let out = s.answered(answer(&ask, done()), t);
+        assert_eq!((out.cleared.as_deref(), s.notice.is_none()), (Some("to:ada"), true));
+        assert_eq!(s.talks["ada"].sent().collect::<Vec<_>>(), ["Go on"]);
+        let look = out.asks.iter().find(|a| matches!(a.question, Question::Talk { .. })).expect("read at once");
+        let asks = r#","question":{"id":"q","text":"Which?","options":["A","B"],"takes_words":false}"#;
+        s.answered(answer(look, Ok(page(asks))), t);
+        assert!(s.talk(t, "ada", "B").is_none(), "this one takes no words");
+        let ask = s.choose(t, "ada", "q", 1).expect("ask");
+        assert_eq!(body(&ask), ("answer", json!({"agent": "ada", "question": "q", "option": 1})));
+        assert!(s.stop(t, "ada").is_none(), "one thing at a time");
+        s.answered(answer(&ask, Err(Failure::Refused("It asks something else now".into()))), t);
+        assert!(s.talks["ada"].question().is_some(), "not answered");
+        let ask = s.choose(t, "ada", "q", 1).expect("ask");
+        s.answered(answer(&ask, done()), t);
+        assert!(s.talks["ada"].question().is_none());
+        let ask = s.stop(t, "ada").expect("ask");
+        assert_eq!(body(&ask), ("stop", json!({"agent": "ada"})));
+    }
+
+    #[test]
+    fn what_was_before_and_a_step_are_read_when_asked_for() {
+        let (mut s, t) = (store(), Instant::now());
+        assert!(s.read_earlier("ada").is_none(), "nothing is read yet");
+        let look = s.read(Fresh::Talk("ada".into()), t, LIVELY).expect("ask");
+        s.answered(answer(&look, Ok(page(""))), t);
+        let ask = s.read_earlier("ada").expect("ask");
+        assert_eq!(ask.question.path(), "/api/board/talk?agent=ada&before=5");
+        assert!(s.talks["ada"].is_reading_earlier && s.read_earlier("ada").is_none());
+        s.answered(answer(&ask, Err(Failure::Silent)), t);
+        assert!(!s.talks["ada"].is_reading_earlier && s.notice.as_ref().is_some_and(|n| n.is_bad));
+        let ask = s.read_step("ada", "7.1").expect("ask");
+        assert_eq!(ask.question.path(), "/api/board/talk?agent=ada&step=7.1");
+        let said = ask.question.read(br#"{"title":"npm test","asked":"npm test","came_back":"ok"}"#).expect("step");
+        s.answered(answer(&ask, Ok(said)), t);
+        assert_eq!(s.talks["ada"].detail("7.1").map(|d| d.came_back.as_str()), Some("ok"));
     }
 
     #[test]

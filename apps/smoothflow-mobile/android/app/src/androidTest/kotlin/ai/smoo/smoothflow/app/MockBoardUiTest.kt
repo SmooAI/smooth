@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -21,6 +22,8 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
@@ -77,6 +80,7 @@ class MockBoardUiTest : MockTest() {
         // An agent's page is a page further, and its project one back from there.
         scrollToTag("project.crew.ada", list = "project.page")
         tap("project.crew.ada")
+        tap("agent.tab.task")
         waitForTag("agent.project")
         back()
         waitForTag("project.composer.field")
@@ -178,7 +182,7 @@ class MockBoardUiTest : MockTest() {
             tap("agent.composer.send")
             gone("attached.item")
             waitForText("Look at this")
-            waitForText("phone-files")
+            waitForText("Photo-")
             tap("agent.tab.terminal")
             // The connection is lost halfway, and the photo gets there all the same.
             MockObserver(mockUrl).use { mac ->
@@ -239,6 +243,74 @@ class MockBoardUiTest : MockTest() {
         return inked > 50
     }
 
+    private fun count(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    @Test
+    fun anAgentIsTalkedToWithoutItsTerminal() {
+        scrollToTag("home.project.th-login1")
+        tap("home.project.th-login1")
+        scrollToTag("project.crew.ada", list = "project.page")
+        tap("project.crew.ada")
+        waitForTag("talk.working").assertIsDisplayed()
+        assertFalse("it opens at the end", has("talk.end"))
+        snap("talk")
+        val question = hasText("Earlier question 11")
+        scrollTo(question, "an earlier question", "talk.page")
+        snap("talk-table")
+        scrollToTag("talk.earlier", list = "talk.page")
+        val first = compose.onNode(hasText("Earlier question 11"), useUnmergedTree = true)
+        first.assertIsDisplayed()
+        tap("talk.earlier")
+        until("what came before") { has(hasText("Earlier answer 10.")) }
+        first.assertIsDisplayed()
+        snap("talk-earlier")
+        // It is still working, and that doesn't take the page away from somebody who reads.
+        tap("talk.end")
+        waitForTag("talk.working").assertIsDisplayed()
+        compose.onAllNodesWithTag("talk.work", useUnmergedTree = true).onFirst().performClick()
+        until("the steps") { count("talk.step") == 2 }
+        snap("talk-steps")
+        compose.onAllNodesWithTag("talk.step", useUnmergedTree = true)[1].performClick()
+        waitForText("The file changed since it was read")
+        snap("talk-step")
+        tap("talk.step.done")
+        gone("talk.step.done")
+
+        tap("agent.composer.stop")
+        waitForText("Stopped")
+        type("agent.composer.field", "Please run the tests")
+        tap("agent.composer.send")
+        waitForTag("talk.option.0")
+        waitForTag("agent.composer.send").assertIsNotEnabled()
+        node("talk.option.2").assertIsDisplayed()
+        snap("talk-question")
+        tap("talk.option.0")
+        waitForText("Done.")
+        waitForTag("talk.copy")
+        snap("talk-answered")
+        assertFalse(has("talk.option.0"))
+    }
+
+    @Test
+    fun aQuestionTakesTheWordsOfThePersonOrOpensTheTerminal() {
+        scrollToTag("board.ask.open.bob")
+        tap("board.ask.open.bob")
+        waitForTag("talk.option.0")
+        waitForText("Shared by every server")
+        assertFalse("that one is the composer", has("talk.option.2"))
+        snap("talk-own-words")
+        type("agent.composer.field", "In the keychain")
+        tap("agent.composer.send")
+        waitForText("Answered: In the keychain")
+        tap("nav.back")
+        scrollToTag("home.project.th-login1")
+        tap("home.project.th-login1")
+        scrollToTag("project.crew.eve", list = "project.page")
+        tap("project.crew.eve")
+        tap("talk.terminal")
+        waitForTag("session.terminal.screen")
+    }
+
     /** An agent on no pearl still has the steps and the files it wrote. */
     @Test
     fun anAgentWithoutAPearlShowsItsStepsAndDocs() {
@@ -281,7 +353,7 @@ class MockBoardUiTest : MockTest() {
         tap("start.go")
         // The agent's own page, which says where it is.
         waitForTag("agent.composer.field")
-        assertTrue(says("agent.name", "tidy-folder"))
+        waitForText("tidy-folder")
     }
 
     /** One sentence, a folder that isn't there yet, and a team. */
