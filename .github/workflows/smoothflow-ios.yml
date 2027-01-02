@@ -72,12 +72,27 @@ jobs:
                   node mock/server.mjs 8787 > "$RUNNER_TEMP/mock.log" 2>&1 &
                   cd ios
                   xcodegen generate
-                  # Only a test that failed runs again, once. One that stands still is stopped after
-                  # 8 minutes, and the result then holds what every thread was doing.
-                  time xcodebuild test -project SmoothFlow.xcodeproj -scheme SmoothFlow -destination "id=$UDID" \
-                      -resultBundlePath build/SmoothFlow.xcresult -retry-tests-on-failure -test-iterations 2 \
-                      -test-timeouts-enabled YES -default-test-execution-time-allowance 480 \
-                      CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/xcodebuild.log" | xcbeautify
+                  # A test that stands still is stopped after 8 minutes, and the result then holds
+                  # what every thread was doing.
+                  run() {
+                      xcodebuild "$@" -project SmoothFlow.xcodeproj -scheme SmoothFlow -destination "id=$UDID" \
+                          -test-timeouts-enabled YES -default-test-execution-time-allowance 480 CODE_SIGNING_ALLOWED=NO \
+                          | tee -a "$RUNNER_TEMP/xcodebuild.log" | xcbeautify
+                  }
+                  time run test -resultBundlePath build/SmoothFlow.xcresult && exit 0
+                  # A few tests that failed run once more. Xcode's own -retry-tests-on-failure never
+                  # did it here. The first try stays in the results, and the run says so.
+                  failed=$(xcrun xcresulttool get test-results tests --path build/SmoothFlow.xcresult | jq -r '
+                      .. | objects | select(.nodeType == "Test Case" and .result == "Failed") | .nodeIdentifierURL
+                      | sub("^test://com.apple.xcode/[^/]+/"; "")')
+                  n=$(grep -c . <<< "$failed" || true)
+                  if [ "$n" -lt 1 ] || [ "$n" -gt 3 ]; then exit 1; fi
+                  again=()
+                  while read -r t; do
+                      echo "::warning title=Failed the first time::$t"
+                      again+=("-only-testing:$t")
+                  done <<< "$failed"
+                  run test-without-building "${again[@]}" -resultBundlePath build/SmoothFlow-again.xcresult
 
             # Screenshots live in the result bundle.
             - name: Upload test results
@@ -87,6 +102,7 @@ jobs:
                   name: smoothflow-ios-xcresult
                   path: |
                       apps/smoothflow-mobile/ios/build/SmoothFlow.xcresult
+                      apps/smoothflow-mobile/ios/build/SmoothFlow-again.xcresult
                       ${{ runner.temp }}/mock.log
                       ${{ runner.temp }}/xcodebuild.log
                   if-no-files-found: ignore
