@@ -27,7 +27,7 @@ jobs:
     build:
         # Same as smoothflow-ios-release.yml, so that what is tested is what is sent.
         runs-on: xcode-27
-        timeout-minutes: 60
+        timeout-minutes: 90
         defaults:
             run:
                 working-directory: apps/smoothflow-mobile
@@ -72,10 +72,12 @@ jobs:
                   node mock/server.mjs 8787 > "$RUNNER_TEMP/mock.log" 2>&1 &
                   cd ios
                   xcodegen generate
-                  # Only a test that failed runs again, once.
+                  # Only a test that failed runs again, once. One that stands still is stopped after
+                  # 8 minutes, and the result then holds what every thread was doing.
                   time xcodebuild test -project SmoothFlow.xcodeproj -scheme SmoothFlow -destination "id=$UDID" \
                       -resultBundlePath build/SmoothFlow.xcresult -retry-tests-on-failure -test-iterations 2 \
-                      CODE_SIGNING_ALLOWED=NO | xcbeautify
+                      -test-timeouts-enabled YES -default-test-execution-time-allowance 480 \
+                      CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/xcodebuild.log" | xcbeautify
 
             # Screenshots live in the result bundle.
             - name: Upload test results
@@ -86,5 +88,6 @@ jobs:
                   path: |
                       apps/smoothflow-mobile/ios/build/SmoothFlow.xcresult
                       ${{ runner.temp }}/mock.log
+                      ${{ runner.temp }}/xcodebuild.log
                   if-no-files-found: ignore
                   retention-days: 3
