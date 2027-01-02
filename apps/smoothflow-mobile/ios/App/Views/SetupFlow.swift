@@ -50,6 +50,10 @@ final class NotificationStatusStore {
     }
 
     func refresh() async {
+        // As on a phone that has just started, where iOS takes its time to answer.
+        if isUITest, ProcessInfo.processInfo.environment["SMOOTHFLOW_SLOW_NOTIFICATIONS"] == "1" {
+            try? await Task.sleep(for: .seconds(60))
+        }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         status = settings.authorizationStatus
         hasChecked = true

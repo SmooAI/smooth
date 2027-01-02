@@ -94,6 +94,8 @@ final class SmoothFlowUITests: XCTestCase {
         _ = waitFor("sessions.list")
         XCTAssertFalse(element("connect.pair").exists)
 
+        // Nor does it wait for iOS to say whether notifications are allowed.
+        app.launchEnvironment["SMOOTHFLOW_SLOW_NOTIFICATIONS"] = "1"
         app.open(link)
         waitFor("pair.ask.yes").tap()
         // Now it dials, and nobody can be there.

@@ -163,13 +163,15 @@ struct RootView: View {
             }
         }
         .task {
-            await notifications.refresh()
             if notifications.shouldPresentSetupOnLaunch {
                 showSetup = true
             }
+            // What opened the app comes first: iOS can take many seconds to say whether
+            // notifications are allowed, and a link must not wait for that.
             consumePendingSession()
             consumePendingPairing()
             consumePendingApprovals()
+            await notifications.refresh()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {

@@ -5,6 +5,7 @@
 - Chat: every agent as a conversation, whether it runs in Claude Code, Codex, OpenCode or Antigravity. Its answers read as text, what it did is one line that opens, and its questions are buttons.
 - Write to it, or stop it, without its terminal. The terminal is still one tap away.
 - Needs SmoothFlow 0.2.32 on the Mac.
+- A scanned code or a link always asks right away. When iOS was slow to answer about notifications, the app opened and nothing else happened.
 
 ## 0.28.1
 
